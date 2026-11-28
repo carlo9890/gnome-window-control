@@ -15,7 +15,11 @@ PROJECT_ROOT="$(dirname "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)")"
 EXTENSION_DIR="$PROJECT_ROOT/window-control@carlo9890.github.io"
 ALLOWLIST="$PROJECT_ROOT/tests/shexli-allowlist.txt"
 
-highest_shell_version=$(jq -r '."shell-version" | map(tonumber) | max' "$EXTENSION_DIR/metadata.json")
+# An entry that is no string of digits gives "unreadable", which meets no
+# highest-shell-version: EGO-M-004 is also the code for an invalid entry.
+highest_shell_version=$(jq -r '."shell-version"
+    | if all(.[]; type == "string" and test("^[0-9]+$")) then map(tonumber) | max else "unreadable" end' \
+    "$EXTENSION_DIR/metadata.json")
 
 accepted=" "
 while read -r code reason || [[ -n "$code" ]]; do
