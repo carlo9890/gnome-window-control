@@ -93,9 +93,6 @@ jobs:
           fi
           GI_TYPELIB_PATH=$(dirname "$typelib") gjs -m tests/check-extension-headless.js
 
-      - name: Make build script executable
-        run: chmod +x scripts/build.sh
-
       - name: Build extension
         run: ./scripts/build.sh all
 
