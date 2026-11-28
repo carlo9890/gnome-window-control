@@ -38,6 +38,12 @@ the user's call: name the record and ask.
 read [docs/DOCUMENTING.md](docs/DOCUMENTING.md) before creating or editing ANY `*.md`
 file.** Each doc tree has its own owner and reader.
 
+### Issues
+
+**MUST call the Skill tool with `tasks:tasks-core` before filing, picking,
+updating or closing an issue in the taskmgr store `gnome-window-control`.**
+The store adds rules for an issue body and for a close.
+
 ### Testing
 
 **MUST read [docs/TESTING.md](docs/TESTING.md) before writing a test, before
