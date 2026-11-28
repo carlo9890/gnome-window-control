@@ -12,6 +12,7 @@ on:
       - 'tests/**'
       - '.github/workflows/build.yml'
       - 'docs/user-guide/dbus.md'
+      - 'docs/user-guide/wctl.md'
   pull_request:
     branches: [main]
     paths:
@@ -23,6 +24,7 @@ on:
       - 'tests/**'
       - '.github/workflows/build.yml'
       - 'docs/user-guide/dbus.md'
+      - 'docs/user-guide/wctl.md'
   workflow_dispatch:  # Allow manual trigger
 
 jobs:
@@ -33,8 +35,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check that the D-Bus method table in the user guide matches the interface XML
-        run: ./tests/check-dbus-doc-table.sh
+      - name: Check that the user guide matches the interface XML, the commands and the error names
+        run: |
+          ./tests/check-dbus-doc-table.sh
+          ./tests/check-name-copies.sh
 
       - name: Set up Python
         uses: actions/setup-python@v5
