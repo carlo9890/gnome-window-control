@@ -1,0 +1,10 @@
+# The shexli findings that tests/check-shexli.sh accepts, one per line:
+#   <code> [highest-shell-version=<N>] <reason>
+# With highest-shell-version, the finding is accepted only while <N> is the
+# highest shell-version entry in metadata.json.
+#
+# Each entry mirrors one in "Out of scope" of docs/REVIEWING.md, which belongs
+# to the maintainer. A new entry or a higher <N> needs the maintainer's approval.
+EGO-C49-003 The calls sit behind the feature test in window-helpers.js and do not run on GNOME 49.
+EGO-C49-004 The calls sit behind the feature test in window-helpers.js and do not run on GNOME 49.
+EGO-M-004 highest-shell-version=51 GNOME 51 is released; shexli 0.2.1 takes every major above 50 as a future release.

@@ -8,6 +8,7 @@ dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) 
     GI_TYPELIB_PATH=${dir:?no Meta-*.typelib installed} gjs -m tests/check-extension-headless.js
 ./tests/check-dbus-doc-table.sh                          # the method table in docs/user-guide/dbus.md
 ./tests/run-all-query-tests.sh                           # read-only, against a running extension
+./tests/check-shexli.sh                                  # the extensions.gnome.org analyzer; needs the network
 ./tests/run-all-modification-tests.sh                    # state-changing: headless shell or VM guest only
 ```
 
@@ -27,7 +28,7 @@ Coverage is not measured. The minimum-checks table below is the whole bar.
 ## CI gate
 
 `.github/workflows/build.yml` runs two jobs on a bare `ubuntu-latest`: `extension`
-(the three headless `gjs` checks and the method-table check) and `cli` (`mise run ci` and the release
+(the three headless `gjs` checks, the method-table check and the shexli check) and `cli` (`mise run ci` and the release
 checks). Run the release checks locally before a push that changes a version or
 a dependency:
 
