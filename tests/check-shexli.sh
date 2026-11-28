@@ -4,7 +4,8 @@
 # extensions.gnome.org, is in tests/shexli-allowlist.txt. shexli exits 0 with
 # findings, so the result is read from its JSON output.
 #
-# It needs the network, jq and, on Debian or Ubuntu, the python3-venv package.
+# It needs the network, jq, Python 3.12 or later and, on Debian or Ubuntu, the
+# python3-venv package.
 #
 
 set -euo pipefail
@@ -41,7 +42,8 @@ VENV=$(mktemp -d)
 trap 'rm -rf "$VENV"' EXIT
 python3 -m venv "$VENV"
 # tree-sitter 0.26.0 segfaults shexli 0.2.1.
-"$VENV/bin/pip" install -q --disable-pip-version-check 'shexli==0.2.1' 'tree-sitter==0.25.2'
+"$VENV/bin/pip" install -q --disable-pip-version-check \
+    'shexli==0.2.1' 'tree-sitter==0.25.2' 'tree-sitter-javascript==0.25.0'
 
 report=$("$VENV/bin/shexli" --format json "$EXTENSION_DIR")
 if ! jq -e '.summary.finding_count == (.findings | length)' <<<"$report" >/dev/null; then
