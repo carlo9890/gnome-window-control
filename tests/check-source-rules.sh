@@ -18,7 +18,7 @@ cd "$PROJECT_ROOT"
 # Untracked files too, so that a new file fails before it is committed. A file
 # deleted but not staged is still listed, and is skipped.
 source_files() {
-    git ls-files --cached --others --exclude-standard -- "$@" |
+    git -c core.quotePath=false ls-files --cached --others --exclude-standard -- "$@" |
         while IFS= read -r file; do
             if [[ -f "$file" ]]; then echo "$file"; fi
         done
@@ -74,7 +74,7 @@ scan "prefs.js and prefs/ never import Meta, St, Clutter or Shell: docs/CODING.m
 # Allowed: window-helpers.js, which defines addTimeout and addIdle, and the
 # preferences process, which disable() does not clean up.
 scan "start a timeout or an idle with addTimeout or addIdle: docs/CODING.md#the-extension" \
-    '\bGLib\.(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\s*(\?\.)?\(' "window-helpers\.js|$PREFERENCES"
+    '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\s*(\?\.)?\(' "window-helpers\.js|$PREFERENCES"
 
 # Allowed: window-helpers.js, which defines WindowPlacer.
 scan "send a frame request through WindowPlacer: docs/CODING.md#the-extension" \
@@ -88,7 +88,7 @@ scan "console.log() is for the enable/disable lifecycle only: docs/REVIEWING.md#
 scan "no dynamic code: docs/REVIEWING.md#quality-rules" \
     '\b(eval|Function)\s*(\?\.)?\(' ''
 scan "no processes: docs/REVIEWING.md#quality-rules" \
-    '\bGLib\.spawn|\bUtil\.(spawn|trySpawn)|\bGio\.Subprocess|\bmisc/util\.js|\.launch(_action|_uris|_default_for_uri)?(_async|_as_manager\w*)?\s*(\?\.)?\(' ''
+    '\bspawn_|\bUtil\.(spawn|trySpawn)|\bSubprocess|\bmisc/util\.js|\.launch(_action|_uris|_default_for_uri)?(_async|_as_manager\w*)?\s*(\?\.)?\(' ''
 
 while IFS= read -r file; do
     if [[ "$(head -n 2 "$file")" != "$SPDX_HEADER" ]]; then
