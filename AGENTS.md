@@ -42,7 +42,8 @@ file.** Each doc tree has its own owner and reader.
 
 **MUST call the Skill tool with `tasks:tasks-core` before filing, picking,
 updating or closing an issue in the taskmgr store `gnome-window-control`.**
-The store adds rules for an issue body and for a close.
+The store adds rules for an issue body and for a close. In a
+worktree outside the main checkout, pass `--store-name gnome-window-control`.
 
 ### Testing
 
