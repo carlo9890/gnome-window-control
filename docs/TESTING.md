@@ -6,6 +6,7 @@ env -u GI_TYPELIB_PATH gjs -m tests/check-rules-format.js   # rules grammar, no 
 env -u GI_TYPELIB_PATH gjs -m tests/check-prefs.js          # preferences logic
 dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) &&
     GI_TYPELIB_PATH=${dir:?no Meta-*.typelib installed} gjs -m tests/check-extension-headless.js
+./tests/check-markdown-links.py                          # links, anchors and record citations in the docs
 ./tests/check-dbus-doc-table.sh                          # the method table in docs/user-guide/dbus.md
 ./tests/run-all-query-tests.sh                           # read-only, against a running extension
 ./tests/run-all-modification-tests.sh                    # state-changing: headless shell or VM guest only
@@ -37,6 +38,8 @@ a dependency:
 ./tests/check-release-notes-path.sh
 mise run build:musl
 ```
+
+`.github/workflows/docs.yml` runs `./tests/check-markdown-links.py` on every PR.
 
 ## Query and modification tests
 
@@ -131,10 +134,10 @@ These stub answers are not obvious from the scripts:
 
 ## Minimum checks before a PR
 
-| Action | `mise run ci` | Rules grammar | Preferences | Fake windows | Query | Reload-and-run | Modification |
-|---|---|---|---|---|---|---|---|
-| Before commit or push | MUST | MUST | MUST | MUST | MUST | MUST¹ | Optional |
-| Before release | MUST | MUST | MUST | MUST | MUST | MUST | MUST |
+| Action | `mise run ci` | Rules grammar | Preferences | Fake windows | Query | Reload-and-run | Modification | Markdown links |
+|---|---|---|---|---|---|---|---|---|
+| Before commit or push | MUST | MUST | MUST | MUST | MUST | MUST¹ | Optional | MUST |
+| Before release | MUST | MUST | MUST | MUST | MUST | MUST | MUST | MUST |
 
 ¹ MUST pass, or record the skip in the PR when the user gives no consent for a
 shell ([RUNNING.md](RUNNING.md#hard-rules)).
@@ -151,6 +154,8 @@ Which change brings in which column:
   JavaScript until the user logs out and in.
 - Reload-and-run: a JavaScript change. Reload it in a nested or headless shell
   or a VM guest ([RUNNING.md](RUNNING.md)) and run the query suite there.
+- Markdown links (`./tests/check-markdown-links.py`): a `*.md` file, a renamed
+  or removed file, or a source comment that cites a decision record.
 
 A JavaScript change also passes the `node --check` gate in
 [CODING.md](CODING.md). A change to `dbus-interface.js` or
