@@ -68,6 +68,9 @@ jobs:
         timeout-minutes: 5
         run: env -u GI_TYPELIB_PATH gjs -m tests/check-prefs.js
 
+      - name: Check the source rules that a text scan can check
+        run: ./tests/check-source-rules.sh
+
       # dbus-service.js, rules.js and keybindings.js import gi://Meta, so this
       # check needs the mutter typelib. The package name carries the mutter
       # API version (gir1.2-mutter-14 on Ubuntu 24.04), so take the newest

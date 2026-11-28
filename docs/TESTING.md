@@ -7,6 +7,7 @@ env -u GI_TYPELIB_PATH gjs -m tests/check-prefs.js          # preferences logic
 dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) &&
     GI_TYPELIB_PATH=${dir:?no Meta-*.typelib installed} gjs -m tests/check-extension-headless.js
 ./tests/check-dbus-doc-table.sh                          # the method table in docs/user-guide/dbus.md
+./tests/check-source-rules.sh                            # source rules of CODING.md and REVIEWING.md
 ./tests/run-all-query-tests.sh                           # read-only, against a running extension
 ./tests/run-all-modification-tests.sh                    # state-changing: headless shell or VM guest only
 ```
@@ -27,7 +28,7 @@ Coverage is not measured. The minimum-checks table below is the whole bar.
 ## CI gate
 
 `.github/workflows/build.yml` runs two jobs on a bare `ubuntu-latest`: `extension`
-(the three headless `gjs` checks and the method-table check) and `cli` (`mise run ci` and the release
+(the three headless `gjs` checks, the method-table check and the source scan) and `cli` (`mise run ci` and the release
 checks). Run the release checks locally before a push that changes a version or
 a dependency:
 
@@ -131,16 +132,18 @@ These stub answers are not obvious from the scripts:
 
 ## Minimum checks before a PR
 
-| Action | `mise run ci` | Rules grammar | Preferences | Fake windows | Query | Reload-and-run | Modification |
-|---|---|---|---|---|---|---|---|
-| Before commit or push | MUST | MUST | MUST | MUST | MUST | MUST¹ | Optional |
-| Before release | MUST | MUST | MUST | MUST | MUST | MUST | MUST |
+| Action | `mise run ci` | Source scan | Rules grammar | Preferences | Fake windows | Query | Reload-and-run | Modification |
+|---|---|---|---|---|---|---|---|---|
+| Before commit or push | MUST | MUST | MUST | MUST | MUST | MUST | MUST¹ | Optional |
+| Before release | MUST | MUST | MUST | MUST | MUST | MUST | MUST | MUST |
 
 ¹ MUST pass, or record the skip in the PR when the user gives no consent for a
 shell ([RUNNING.md](RUNNING.md#hard-rules)).
 
 Which change brings in which column:
 
+- Source scan (`./tests/check-source-rules.sh`): a `.js` or `.rs` file under
+  `window-control@carlo9890.github.io/` or `cli/`.
 - Rules grammar: `rules-format.js`, `cli/src/rules.rs`, `tests/vectors/`.
 - Preferences: `prefs.js`, `prefs/`, `rules-files.js`, the schema.
 - Fake windows: `extension.js`, `dbus-service.js`, `rules.js`,
