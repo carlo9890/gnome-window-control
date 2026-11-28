@@ -3,7 +3,10 @@
 Markdown files resolves, and every docs/decisions/NNNN citation in any file
 names a record. Code spans and fences hold no links and are skipped; a citation
 counts there too. An external URL is not checked. Not supported: setext
-headings, <a> anchors, indented code blocks, and emphasis or HTML in a heading.
+headings, <a> anchors, indented code blocks, emphasis, HTML or an image in a
+heading, a heading in a list or a quote, an anchor on a folder, an unpaired
+backtick in a table cell, escaped brackets, a query string, a parenthesis or a
+space in a target, srcset, and a reference with no definition.
 """
 
 import posixpath
@@ -15,16 +18,21 @@ from urllib.parse import unquote
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-FENCE = re.compile(r"^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)", re.M | re.S)
-CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)((?:(?!\n[ \t]*(?:\n|[-*+][ \t]|\d+[.)][ \t]|\|)).)+?)(?<!`)\1(?!`)", re.S)
-COMMENT = re.compile(r"<!--.*?-->", re.S)
+LIST_MARKER = r"(?:[-*+]|\d+[.)])[ \t]"
+# Fences, comments and code spans in one pattern: the one that opens first wins.
+SKIPPED = re.compile(
+    rf"^[ \t>]*(?:{LIST_MARKER}[ \t]*)*(?P<fence>`{{3,}}(?=[^`\n]*$)|~{{3,}})[^\n]*\n.*?(?:^[ \t>]*(?P=fence)[`~]*[ \t]*$|\Z)"
+    r"|<!--.*?-->"
+    rf"|(?<![`\\])(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*(?:\n|{LIST_MARKER}|\||>|#{{1,6}}[ \t])).)+?(?<!`)(?P=ticks)(?!`)",
+    re.M | re.S,
+)
 HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.M)
 # An inline link or image, a reference definition, an HTML attribute.
 LINK = re.compile(
-    r"\]\(\s*<?([^)\s>]+)|^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)|\b(?:href|src)=[\"']([^\"']+)", re.M
+    r"\]\(\s*<?([^)\s>]+)|^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*<?([^\s>]+)|\b(?:href|src)=[\"']([^\"']+)", re.M
 )
-EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:|//", re.I)
-CITATION = re.compile(r"\bdecisions/(\d{4,}(?:-[\w-]+(?:\.md)?)?)")
+EXTERNAL = re.compile(r"[a-z][a-z0-9+-]*:|//", re.I)
+CITATION = re.compile(r"\bdecisions/(\d+(?:-[\w-]+(?:\.md)?)?)")
 
 
 def blank(match):
@@ -32,11 +40,15 @@ def blank(match):
     return "\n" * match.group().count("\n")
 
 
+def blank_unless_code_span(match):
+    return match.group() if match["ticks"] else blank(match)
+
+
 def anchors(markdown):
     """The GitHub heading slugs: a repeated slug gets -1, -2 and so on."""
     seen = {}
     found = set()
-    for heading in HEADING.findall(FENCE.sub(blank, markdown)):
+    for heading in HEADING.findall(SKIPPED.sub(blank_unless_code_span, markdown)):
         text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading)
         slug = re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
         count = seen.get(slug, 0)
@@ -68,7 +80,7 @@ errors = []
 checked = 0
 
 for name in markdown_files:
-    text = COMMENT.sub(blank, CODE_SPAN.sub(blank, FENCE.sub(blank, texts[name])))
+    text = SKIPPED.sub(blank, texts[name])
     for match in LINK.finditer(text):
         target = next(filter(None, match.groups()))
         if EXTERNAL.match(target):

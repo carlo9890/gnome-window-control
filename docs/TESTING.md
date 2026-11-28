@@ -155,7 +155,8 @@ Which change brings in which column:
 - Reload-and-run: a JavaScript change. Reload it in a nested or headless shell
   or a VM guest ([RUNNING.md](RUNNING.md)) and run the query suite there.
 - Markdown links (`./tests/check-markdown-links.py`): a `*.md` file, a renamed
-  or removed file, or a source comment that cites a decision record.
+  or removed file, a source comment that cites a decision record, or the script
+  itself.
 
 A JavaScript change also passes the `node --check` gate in
 [CODING.md](CODING.md). A change to `dbus-interface.js` or
