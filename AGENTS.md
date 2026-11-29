@@ -48,7 +48,7 @@ outside the main checkout, pass `--store-name gnome-window-control`.
 ### Testing
 
 **MUST read [docs/TESTING.md](docs/TESTING.md) before writing a test, before
-your first `mise run`, `gjs -m tests/…` or `./tests/*.sh`, and before you report
+your first `mise run`, `gjs -m tests/…`, `./tests/*.sh` or `./tests/*.py`, and before you report
 a change as verified.** Some suites move windows and press keys.
 
 ### Running the extension by hand

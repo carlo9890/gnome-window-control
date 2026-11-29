@@ -7,7 +7,7 @@ owns each step. AI agents start from [AGENTS.md](AGENTS.md).
 
 You need a GNOME Shell session on Wayland in a version that the `shell-version`
 list of `window-control@carlo9890.github.io/metadata.json` names, the
-`gnome-extensions` CLI, `node`, `gjs` and [mise](https://mise.jdx.dev). Run
+`gnome-extensions` CLI, `node`, `python3`, `gjs` and [mise](https://mise.jdx.dev). Run
 `mise install` in the repository root for the pinned Rust toolchain.
 
 1. Build from source and learn where code goes: see
