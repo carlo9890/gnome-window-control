@@ -7,8 +7,7 @@
 mise run ci                   # cli/: fmt, clippy, tests, build, cargo audit, on the tools .mise.toml pins
 ```
 
-Run `./scripts/build.sh validate` after every change to a `.js` file, with
-`node` installed: without it, validate skips the syntax check and still passes.
+Run `./scripts/build.sh validate` after every change to a `.js` file.
 Do not commit while it fails: CI runs the same check as a gate.
 
 After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as

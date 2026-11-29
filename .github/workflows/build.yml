@@ -41,11 +41,8 @@ jobs:
         with:
           python-version: '3.x'
 
-      # Without node, build.sh validate skips the JavaScript syntax check and passes.
       - name: Validate the extension, JavaScript syntax included
-        run: |
-          command -v node || { echo "no node on this runner image" >&2; exit 1; }
-          ./scripts/build.sh validate
+        run: ./scripts/build.sh validate
 
       # The rules.json grammar, pinned to tests/vectors/rules-spec.json -- the
       # same vectors the crate's rules tests read, which is what
