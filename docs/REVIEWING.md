@@ -35,8 +35,8 @@ queue.
    Fix it in the same PR. A follow-up, a "not applied" outcome or a prepared
    answer for the reviewer leaves it open.
 7. Out of scope and its copy `tests/shexli-allowlist.txt` belong to the
-   maintainer. Flag a change that adds an entry to either or raises a
-   `highest-shell-version`.
+   maintainer. Flag a change that adds an entry to either, or raises or removes
+   a `highest-shell-version`.
 
 The review is done when the extensions.gnome.org reviewer could read every file
 and find nothing to reject.
@@ -105,6 +105,6 @@ with the correct form.
   on GNOME 49; the `Meta.MaximizeFlags` enum still exists on 49 and later as the
   type `get_maximize_flags()` returns
   ([0006](decisions/0006-one-extension-serves-every-gnome-shell-version-from-45.md)).
-- shexli `EGO-M-004` on a `shell-version` entry above 50 is no defect when that
-  GNOME version is released: shexli 0.2.1 takes every major above 50 as a
-  future release. An entry for a version not yet released still blocks.
+- shexli `EGO-M-004` is no defect while 51 is the highest `shell-version` entry:
+  GNOME 51 is released, and shexli 0.2.1 takes every major above 50 as a future
+  release. An entry above 51 blocks until the maintainer approves it here.
