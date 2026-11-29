@@ -168,4 +168,6 @@ A JavaScript change also passes the `node --check` gate in
 [CODING.md](CODING.md). A change to `dbus-interface.js` or
 `docs/user-guide/dbus.md` also passes `./tests/check-dbus-doc-table.sh`. A
 change to a file that `./tests/check-name-copies.sh` names at its top also
-passes that script.
+passes that script. A change under `window-control@carlo9890.github.io/`, to
+`tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh` also passes that
+last script.

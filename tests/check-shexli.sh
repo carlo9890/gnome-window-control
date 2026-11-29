@@ -5,29 +5,34 @@
 # findings, so the result is read from its JSON output.
 #
 # It needs the network, jq, Python 3.12 or later and, on Debian or Ubuntu, the
-# python3-venv package.
+# python3-venv package. Where PyPI has no tree-sitter wheel for that Python, it
+# also needs a C compiler and the Python headers.
 #
 
 set -euo pipefail
 
-PROJECT_ROOT="$(dirname "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)")"
-# An absolute path: shexli fails on a relative one with a ValueError.
+# An absolute path without symlinks: shexli fails on another one with a ValueError.
+PROJECT_ROOT="$(dirname "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)")"
 EXTENSION_DIR="$PROJECT_ROOT/window-control@carlo9890.github.io"
 ALLOWLIST="$PROJECT_ROOT/tests/shexli-allowlist.txt"
 
-# An entry that is no string of digits gives "unreadable", which meets no
+# An entry that is no major version from 45 gives "unreadable", which meets no
 # highest-shell-version: EGO-M-004 is also the code for an invalid entry.
 highest_shell_version=$(jq -r '."shell-version"
-    | if all(.[]; type == "string" and test("^[0-9]+$")) then map(tonumber) | max else "unreadable" end' \
+    | if all(.[]; type == "string" and test("^(4[5-9]|[5-9][0-9])$")) then map(tonumber) | max else "unreadable" end' \
     "$EXTENSION_DIR/metadata.json")
 
 accepted=" "
-while read -r code reason || [[ -n "$code" ]]; do
+while read -r code file reason || [[ -n "$code" ]]; do
     [[ -z "$code" || "$code" == "#"* ]] && continue
     required_version=$highest_shell_version
-    if [[ "$reason" == highest-shell-version* ]]; then
+    if [[ ! "$file" =~ \.(js|json|xml)$ ]]; then
+        echo "Error: $code in tests/shexli-allowlist.txt names no file" >&2
+        exit 1
+    fi
+    if [[ "${reason%% *}" == highest-shell-version* || "${reason%% *}" == *=* ]]; then
         if [[ ! "$reason" =~ ^highest-shell-version=[0-9]+( |$) ]]; then
-            echo "Error: $code in tests/shexli-allowlist.txt has a highest-shell-version that cannot be read" >&2
+            echo "Error: $code in tests/shexli-allowlist.txt has a condition that cannot be read" >&2
             exit 1
         fi
         read -r condition reason <<<"$reason"
@@ -38,7 +43,7 @@ while read -r code reason || [[ -n "$code" ]]; do
         exit 1
     fi
     if [[ "$required_version" == "$highest_shell_version" ]]; then
-        accepted+="$code "
+        accepted+="$code:$file "
     fi
 done < "$ALLOWLIST"
 
@@ -55,15 +60,18 @@ if ! jq -e '.summary.finding_count == (.findings | length)' <<<"$report" >/dev/n
     exit 1
 fi
 
-codes=$(jq -r '.findings[].rule_id' <<<"$report" | sort -u)
+# One <code>:<file> line for each place of a finding. A finding with no place
+# gives <code>:, which no entry accepts.
+places=$(jq -r --arg root "$EXTENSION_DIR/" '.findings[]
+    | .rule_id + ":" + (if .evidence == [] then "" else .evidence[].path | ltrimstr($root) end)' <<<"$report" | sort -u)
 rejected=0
-for code in $codes; do
-    if [[ "$accepted" != *" $code "* ]]; then
-        echo "Error: shexli reports $code, which tests/shexli-allowlist.txt does not accept:" >&2
-        jq --arg code "$code" '.findings[] | select(.rule_id == $code) | .message, .evidence' <<<"$report" >&2
+while IFS= read -r place; do
+    if [[ -n "$place" && "$accepted" != *" $place "* ]]; then
+        echo "Error: shexli reports $place, which tests/shexli-allowlist.txt does not accept:" >&2
+        jq --arg code "${place%%:*}" '.findings[] | select(.rule_id == $code) | .message, .evidence' <<<"$report" >&2
         rejected=1
     fi
-done
+done <<<"$places"
 
 if [[ "$rejected" -ne 0 ]]; then
     exit 1
