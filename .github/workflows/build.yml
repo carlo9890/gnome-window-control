@@ -97,6 +97,9 @@ jobs:
           fi
           GI_TYPELIB_PATH=$(dirname "$typelib") gjs -m tests/check-extension-headless.js
 
+      - name: Check the shexli findings against the allowlist
+        run: ./tests/check-shexli.sh
+
       - name: Build extension
         run: ./scripts/build.sh all
 

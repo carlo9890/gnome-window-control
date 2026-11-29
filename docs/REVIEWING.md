@@ -24,18 +24,9 @@ queue.
    [AI-generated](https://gjs.guide/extensions/review-guidelines/review-guidelines.html#extensions-must-not-be-ai-generated)
    and [Comments](https://gjs.guide/extensions/review-guidelines/best-practices.html#comments)
    rules.
-4. Run shexli, the analyzer of extensions.gnome.org, from the repo root. Pin
-   `tree-sitter`, because 0.26.0 segfaults shexli 0.2.1; pass an absolute path,
-   because a relative one fails with a `ValueError`. Install into a venv in
-   your scratch directory, not into the user's Python; a system `python3` on
-   Debian or Ubuntu needs the `python3-venv` package for it:
-
-   ```bash
-   V=<scratch-dir>/shexli-venv
-   python3 -m venv "$V" && "$V/bin/pip" install -q -U shexli 'tree-sitter==0.25.2'
-   "$V/bin/shexli" "$PWD/window-control@carlo9890.github.io"
-   ```
-
+4. Run `./tests/check-shexli.sh`: it runs shexli, the analyzer of
+   extensions.gnome.org, and fails on a finding that
+   `tests/shexli-allowlist.txt` does not accept.
 5. Where the pages reject a pattern, they win over this repository: its docs,
    a code comment, existing code and a test. A test that pins a rejected
    pattern changes with the code.
@@ -43,8 +34,6 @@ queue.
    [Out of scope](#out-of-scope--non-blocking) does not list, blocks the merge.
    Fix it in the same PR. A follow-up, a "not applied" outcome or a prepared
    answer for the reviewer leaves it open.
-7. Out of scope belongs to the maintainer. Flag a change that adds an entry
-   there.
 
 The review is done when the extensions.gnome.org reviewer could read every file
 and find nothing to reject.
@@ -97,6 +86,9 @@ with the correct form.
   The correct forms: `wctl tile` and `wctl center` compose a layout from
   `Move`, `MoveResize` and `GetWorkarea`; rules and shortcuts take their
   rectangles from `rules-format.js`; `Close` uses `Meta.Window.delete`.
+- [Out of scope](#out-of-scope--non-blocking) and its copy
+  `tests/shexli-allowlist.txt` belong to the maintainer. Flag a change that adds
+  an entry to either, or raises or removes a `highest-shell-version`.
 - A row in the method table of `docs/user-guide/dbus.md` gives the signature
   and the description of the interface XML. `tests/check-dbus-doc-table.sh`
   checks the method names only.
@@ -113,6 +105,7 @@ with the correct form.
   on GNOME 49; the `Meta.MaximizeFlags` enum still exists on 49 and later as the
   type `get_maximize_flags()` returns
   ([0006](decisions/0006-one-extension-serves-every-gnome-shell-version-from-45.md)).
-- shexli `EGO-M-004` on a `shell-version` entry above 50 is no defect when that
-  GNOME version is released: shexli 0.2.1 takes every major above 50 as a
-  future release. An entry for a version not yet released still blocks.
+- shexli `EGO-M-004` for the `shell-version` entry 51 is no defect while 51 is
+  the highest entry: GNOME 51 is released, and shexli 0.2.1 takes every major
+  above 50 as a future release. An entry above 51 blocks until the maintainer
+  approves it here, and an invalid entry always blocks.

@@ -11,6 +11,7 @@ dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) 
 ./tests/check-dbus-doc-table.sh                          # the method table in docs/user-guide/dbus.md
 ./tests/check-source-rules.sh                            # source rules of CODING.md and REVIEWING.md
 ./tests/run-all-query-tests.sh                           # read-only, against a running extension
+./tests/check-shexli.sh                                  # the extensions.gnome.org analyzer; needs the network
 ./tests/run-all-modification-tests.sh                    # state-changing: headless shell or VM guest only
 ```
 
@@ -31,7 +32,7 @@ Coverage is not measured. The minimum-checks table below is the whole bar.
 
 `.github/workflows/build.yml` runs two jobs on a bare `ubuntu-latest`: `extension`
 (the three headless `gjs` checks, the method-table and name-copies checks, the
-source scan, `build.sh validate` and the zip build) and `cli` (`mise run ci` and the release
+source scan, the shexli check, `build.sh validate` and the zip build) and `cli` (`mise run ci` and the release
 checks). Run the release checks locally before a push that changes a version or
 a dependency:
 
@@ -167,4 +168,6 @@ A JavaScript change also passes the `node --check` gate in
 [CODING.md](CODING.md). A change to `dbus-interface.js` or
 `docs/user-guide/dbus.md` also passes `./tests/check-dbus-doc-table.sh`. A
 change to a file that `./tests/check-name-copies.sh` names at its top also
-passes that script.
+passes that script. A change under `window-control@carlo9890.github.io/`, to
+`tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh` also passes that
+last script.
