@@ -67,8 +67,8 @@ and an agent merges only on the user's request.
 ### Reviewing
 
 **MUST read [docs/REVIEWING.md](docs/REVIEWING.md) before you invoke a review
-skill or read a diff under review.** No tool checks the extensions.gnome.org
-review rules.
+skill or read a diff under review.** No tool checks every extensions.gnome.org
+review rule.
 
 ### Releasing
 
