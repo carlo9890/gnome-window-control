@@ -27,7 +27,8 @@ Coverage is not measured. The minimum-checks table below is the whole bar.
 ## CI gate
 
 `.github/workflows/build.yml` runs two jobs on a bare `ubuntu-latest`: `extension`
-(the three headless `gjs` checks and the method-table check) and `cli` (`mise run ci` and the release
+(the three headless `gjs` checks, the method-table check, `build.sh validate`
+and the zip build) and `cli` (`mise run ci` and the release
 checks). Run the release checks locally before a push that changes a version or
 a dependency:
 
