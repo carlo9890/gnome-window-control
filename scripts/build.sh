@@ -86,18 +86,20 @@ validate() {
 
     # Syntax-check every JS source. docs/CODING.md makes this a gate; run it here
     # so `build.sh all` (and therefore CI) fails on a syntax error before packaging.
-    if command -v node >/dev/null 2>&1; then
-        local js
-        for js in "$EXTENSION_DIR"/*.js "$EXTENSION_DIR"/prefs/*.js; do
-            if ! node --check "$js"; then
-                log_error "JavaScript syntax error in: $js"
-                exit 1
-            fi
-        done
-        log_info "JavaScript syntax check passed (node --check)!"
-    else
-        log_warn "node not found; skipping JavaScript syntax check (install node to enable it)"
+    if ! command -v node >/dev/null 2>&1; then
+        log_error "node not found: the JavaScript syntax check needs it"
+        exit 1
     fi
+    # As modules, from stdin: node 20 and 22 exit 0 for `node --check` on a .js file
+    # that is an ES module with a syntax error.
+    local js
+    for js in "$EXTENSION_DIR"/*.js "$EXTENSION_DIR"/prefs/*.js; do
+        if ! node --input-type=module --check < "$js"; then
+            log_error "JavaScript syntax error in: $js"
+            exit 1
+        fi
+    done
+    log_info "JavaScript syntax check passed (node --check)!"
 
     # The interface XML lives inside a JS template literal, so a backtick or a
     # ${...} in one of its comments ends the string early or interpolates. That
