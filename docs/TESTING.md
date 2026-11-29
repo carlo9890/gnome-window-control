@@ -148,7 +148,7 @@ shell ([RUNNING.md](RUNNING.md#hard-rules)).
 Which change brings in which column:
 
 - Source scan (`./tests/check-source-rules.sh`): a `.js` or `.rs` file under
-  `window-control@carlo9890.github.io/` or `cli/`.
+  `window-control@carlo9890.github.io/` or `cli/`, or the script itself.
 - Rules grammar: `rules-format.js`, `cli/src/rules.rs`, `tests/vectors/`.
 - Preferences: `prefs.js`, `prefs/`, `rules-files.js`, the schema.
 - Fake windows: `extension.js`, `dbus-service.js`, `rules.js`,

@@ -5,6 +5,11 @@
 # reads calls and imports in the extension, not comments, and the SPDX header
 # of each .js and .rs file in the extension and in cli/.
 #
+# The review covers what a line scan cannot see: a call or an import that is
+# split over lines or destructured, code after a regex literal that holds a
+# quote, a backtick or a comment opener, and each file a scan allows. Text in a
+# string counts as code.
+#
 
 set -euo pipefail
 
@@ -61,34 +66,53 @@ scan() {
 }
 
 PREFERENCES='prefs\.js|prefs/[^:]*'
-NOT_PREFERENCES='(?!prefs\.js|prefs/)[^:]*'
+SHARED='rules-files\.js|rules-format\.js'
+SHELL_ONLY="(?!prefs\.js|prefs/|$SHARED)[^:]*"
 
 # Allowed: the preferences process, which draws with GTK.
 scan "extension.js and its imports run in GNOME Shell and never import Gtk, Gdk or Adw: docs/CODING.md#the-extension (keep each module in its process)" \
     '(gi://|imports\.gi\.)(Gtk|Gdk|Adw)\b' "$PREFERENCES"
 
-# Allowed: the GNOME Shell process, which has these libraries.
-scan "prefs.js and prefs/ never import Meta, St, Clutter or Shell: docs/CODING.md#the-extension (keep each module in its process)" \
-    '(gi://|imports\.gi\.)(Meta|St|Clutter|Shell)\b' "$NOT_PREFERENCES"
+# Allowed: the modules that load only in GNOME Shell, which has these libraries.
+scan "prefs.js, prefs/ and the modules they import never import Meta, St, Clutter or Shell: docs/CODING.md#the-extension (keep each module in its process)" \
+    '(gi://|imports\.gi\.)(Meta|St|Clutter|Shell)\b' "$SHELL_ONLY"
+
+# Allowed: the preferences process.
+scan "a module of GNOME Shell never imports prefs.js or prefs/: docs/CODING.md#the-extension (keep each module in its process)" \
+    '["\x27]\./prefs(\.js|/)' "$PREFERENCES"
+
+# Allowed: the modules that load only in GNOME Shell. In prefs/, ./ is prefs/.
+scan "the preferences process imports no module of GNOME Shell: docs/CODING.md#the-extension (keep each module in its process)" \
+    "[\"\x27]\./(?!prefs/|(?:$SHARED)[\"\x27])[^\"\x27]*\.js" "prefs/[^:]*|$SHELL_ONLY"
+scan "the preferences process imports no module of GNOME Shell: docs/CODING.md#the-extension (keep each module in its process)" \
+    "[\"\x27]\.\./(?!(?:$SHARED)[\"\x27])[^\"\x27]*\.js" '(?!prefs/)[^:]*'
+
+# Allowed: every other file.
+scan "rules-format.js imports nothing: docs/CODING.md#the-extension (keep each module in its process)" \
+    '\bimport\b|\bimports\.' '(?!rules-format\.js)[^:]*'
 
 # Allowed: window-helpers.js, which defines addTimeout and addIdle, and the
 # preferences process, which disable() does not clean up.
 scan "start a timeout or an idle with addTimeout or addIdle: docs/CODING.md#the-extension" \
-    '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\s*(\?\.)?\(' "window-helpers\.js|$PREFERENCES"
+    '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\b' "window-helpers\.js|$PREFERENCES"
 
 # Allowed: window-helpers.js, which defines WindowPlacer.
 scan "send a frame request through WindowPlacer: docs/CODING.md#the-extension" \
-    '\.move_(resize_)?frame\s*(\?\.)?\(' 'window-helpers\.js'
+    '\.move_(resize_)?frame\b' 'window-helpers\.js'
 
 # Allowed: extension.js, for the enable and disable lifecycle.
 scan "console.log() is for the enable/disable lifecycle only: docs/REVIEWING.md#quality-rules (log levels)" \
-    '\bconsole\.log\s*(\?\.)?\(' 'extension\.js'
+    '\bconsole(\?)?\.log\b' 'extension\.js'
+
+# Allowed: nothing. The GJS globals write lines that are visible by default.
+scan "log with console, not with the GJS globals: docs/REVIEWING.md#quality-rules (log levels)" \
+    '(?<![.\w])(log|logError|print|printerr)\s*(\?\.)?\(' ''
 
 # Allowed: nothing.
 scan "no dynamic code: docs/REVIEWING.md#quality-rules" \
-    '\b(eval|Function)\s*(\?\.)?\(' ''
+    '\beval\b|\bFunction\s*(\?\.)?\(' ''
 scan "no processes: docs/REVIEWING.md#quality-rules" \
-    '\bspawn_|\bUtil\.(spawn|trySpawn)|\bSubprocess|\bmisc/util\.js|\.launch(_action|_uris|_default_for_uri)?(_async|_as_manager\w*)?\s*(\?\.)?\(' ''
+    '\bspawn_|\bUtil(\?)?\.(spawn|trySpawn)|\bopen_new_window\b|\bshow_uri|\bSubprocess|\bmisc/util\.js|\.launch(_action|_uris|_default_for_uri)?(_async|_as_manager\w*)?\s*(\?\.)?\(' ''
 
 while IFS= read -r file; do
     if [[ "$(head -n 2 "$file")" != "$SPDX_HEADER" ]]; then
