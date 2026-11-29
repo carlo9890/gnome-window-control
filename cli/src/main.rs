@@ -48,8 +48,9 @@ pub const MIN_EXTENSION_VERSION: &str = "16";
 /// Every command wctl dispatches, in the order the help text introduces them.
 ///
 /// The help text and both completion scripts are authored by hand, so a unit
-/// test cross-checks all three against this list. Adding a command means adding
-/// it here.
+/// test cross-checks all three against this list, and
+/// `tests/check-name-copies.sh` checks `docs/user-guide/wctl.md`. Adding a
+/// command means adding it here.
 pub const COMMANDS: [&str; 32] = [
     "list",
     "focused",

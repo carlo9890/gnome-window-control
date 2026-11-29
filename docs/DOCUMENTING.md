@@ -79,7 +79,8 @@ each step and restates none.
 
 ## Checks
 
-- No check runs on Markdown. Check links and anchors by hand.
+- `tests/check-markdown-links.py` checks relative links, anchors and record
+  citations. Check external URLs by hand.
 - Source comments cite docs by path, such as `docs/specs/RULES-JSON.md`. When
   you rename or remove a heading, `grep -rn` the old anchor and the file name
   across the tree.

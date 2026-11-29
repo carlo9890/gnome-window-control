@@ -48,8 +48,8 @@ with the correct form.
 
 - **SPDX header**: a new `.js` or `.rs` file starts with
   `// SPDX-FileCopyrightText: 2026 hko9890` and
-  `// SPDX-License-Identifier: MIT`. No gate checks it; flag a new file without
-  them.
+  `// SPDX-License-Identifier: MIT`. `tests/check-source-rules.sh` checks it
+  in the extension and in `cli/`; flag another new file without them.
 - **Log levels**: a per-call handler logs with `console.debug()`.
   `console.log()` is for the enable/disable lifecycle only, because it is
   visible by default and a per-call line outlives the session
