@@ -1,0 +1,21 @@
+name: Check Docs
+
+# No paths filter: a docs-only PR reports this check, and a rename of any file
+# can break a link.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  markdown-links:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check the links, anchors and decision record citations in the docs
+        run: ./tests/check-markdown-links.py

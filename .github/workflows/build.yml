@@ -12,6 +12,7 @@ on:
       - 'tests/**'
       - '.github/workflows/build.yml'
       - 'docs/user-guide/dbus.md'
+      - 'docs/user-guide/wctl.md'
   pull_request:
     branches: [main]
     paths:
@@ -23,6 +24,7 @@ on:
       - 'tests/**'
       - '.github/workflows/build.yml'
       - 'docs/user-guide/dbus.md'
+      - 'docs/user-guide/wctl.md'
   workflow_dispatch:  # Allow manual trigger
 
 jobs:
@@ -33,20 +35,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check that the D-Bus method table in the user guide matches the interface XML
-        run: ./tests/check-dbus-doc-table.sh
+      - name: Check that the user guide matches the interface XML, the commands and the error names
+        run: |
+          ./tests/check-dbus-doc-table.sh
+          ./tests/check-name-copies.sh
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: Check extension JavaScript syntax (node --check)
-        run: |
-          for js in window-control@carlo9890.github.io/*.js; do
-            echo "node --check $js"
-            node --check "$js"
-          done
+      - name: Validate the extension, JavaScript syntax included
+        run: ./scripts/build.sh validate
 
       # The rules.json grammar, pinned to tests/vectors/rules-spec.json -- the
       # same vectors the crate's rules tests read, which is what
@@ -96,9 +96,6 @@ jobs:
             exit 1
           fi
           GI_TYPELIB_PATH=$(dirname "$typelib") gjs -m tests/check-extension-headless.js
-
-      - name: Make build script executable
-        run: chmod +x scripts/build.sh
 
       - name: Build extension
         run: ./scripts/build.sh all
