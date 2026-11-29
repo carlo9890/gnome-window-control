@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # check-name-copies.sh - Fail unless the command table in
-# docs/user-guide/wctl.md names every wctl command in COMMANDS, and the four
-# places that hold the extension's D-Bus error names hold the same names. The
-# copies are kept by hand.
+# docs/user-guide/wctl.md names the wctl commands in COMMANDS and no other, and
+# the four places that hold the extension's D-Bus error names hold the same names.
+# The copies are kept by hand.
 #
 
 set -euo pipefail
@@ -33,6 +33,13 @@ missing=$(comm -23 <(echo "$commands") <(echo "$guide_commands"))
 if [[ -n "$missing" ]]; then
     echo "Error: the Commands table of $WCTL_GUIDE does not name these commands of COMMANDS:" >&2
     echo "$missing" | sed 's/^/  /' >&2
+    failed=1
+fi
+
+extra=$(comm -13 <(echo "$commands") <(echo "$guide_commands"))
+if [[ -n "$extra" ]]; then
+    echo "Error: the Commands table of $WCTL_GUIDE names these commands that are not in COMMANDS, or names them twice:" >&2
+    echo "$extra" | sed 's/^/  /' >&2
     failed=1
 fi
 
