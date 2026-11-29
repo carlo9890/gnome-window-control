@@ -38,12 +38,12 @@ the user's call: name the record and ask.
 read [docs/DOCUMENTING.md](docs/DOCUMENTING.md) before creating or editing ANY `*.md`
 file.** Each doc tree has its own owner and reader.
 
-### Issues
+### taskmgr issues
 
-**MUST call the Skill tool with `tasks:tasks-core` before filing, picking,
-updating or closing an issue in the taskmgr store `gnome-window-control`.**
-The store adds rules for an issue body and for a close. In a
-worktree outside the main checkout, pass `--store-name gnome-window-control`.
+**MUST call the Skill tool with `tasks:tasks-core` before any work on an issue
+in the taskmgr store `gnome-window-control`, its implementation included.**
+The store adds rules for an issue body, its status and its close. In a worktree
+outside the main checkout, pass `--store-name gnome-window-control`.
 
 ### Testing
 
