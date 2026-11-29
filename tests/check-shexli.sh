@@ -68,4 +68,6 @@ done
 if [[ "$rejected" -ne 0 ]]; then
     exit 1
 fi
+jq -r --arg root "$EXTENSION_DIR/" '.findings[] | .rule_id as $code | .evidence[]
+    | "accepted: \($code) \(.path | ltrimstr($root))\(if .line then ":\(.line)" else "" end) \(.snippet)"' <<<"$report"
 echo "shexli reports no finding outside tests/shexli-allowlist.txt"
