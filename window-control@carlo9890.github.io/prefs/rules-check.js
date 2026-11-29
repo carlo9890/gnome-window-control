@@ -90,3 +90,4 @@ export function elementOffsets(text) {
     }
     return offsets;
 }
+let x = ;
