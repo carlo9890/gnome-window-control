@@ -12,7 +12,7 @@ const ACTIVATE_USAGE: &str =
 
 /// `activate` keeps the extension's first-match rule, so it has its own parser
 /// instead of going through the unique-match selector resolver. A later option
-/// overrides an earlier one, as it did in the bash client.
+/// overrides an earlier one.
 pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let (no_animation, args) = take_flag(args, "--no-animation");
     let mut mode = "id";
@@ -21,31 +21,30 @@ pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
-        let (next_mode, needs_value, what) = match arg {
-            "-t" => ("title", true, "a title"),
-            "-s" => ("substring", true, "a substring"),
-            "-c" => ("class", true, "a WM class"),
-            "-p" => ("pid", true, "a PID"),
+        let (next_mode, what) = match arg {
+            "-t" => ("title", "a title"),
+            "-s" => ("substring", "a substring"),
+            "-c" => ("class", "a WM class"),
+            "-p" => ("pid", "a PID"),
             other if other.starts_with('-') => {
                 return Err(Fail::error(format!("Unknown option: {other}")))
             }
-            _ => ("id", false, ""),
+            _ => ("id", ""),
         };
 
-        if needs_value {
+        if next_mode == "id" {
+            value = arg.to_string();
+            index += 1;
+        } else {
             let Some(argument) = args.get(index + 1) else {
                 return Err(Fail::error(format!(
                     "Option {arg} requires {what} argument"
                 )));
             };
-            mode = next_mode;
             value = argument.clone();
             index += 2;
-        } else {
-            mode = next_mode;
-            value = arg.to_string();
-            index += 1;
         }
+        mode = next_mode;
     }
 
     if value.is_empty() {

@@ -296,8 +296,7 @@ mod tests {
     }
 
     // Expected values are hardcoded known-good results, not recomputed from the
-    // implementation's own formula. They are the same numbers the bash suite
-    // pinned in tests/test-logic.sh.
+    // implementation's own formula.
 
     #[test]
     fn place_size_literal_and_percentage() {
@@ -367,8 +366,9 @@ mod tests {
     #[test]
     fn place_size_is_bounded_to_the_wire_type() {
         // A literal or a product that cannot be sent as i32 must not be
-        // reported as the requested size either. The first percentage used to
-        // wrap the i64 product to 1920 in a release build and report width 19.
+        // reported as the requested size either. Unchecked, the first
+        // percentage's i64 product wraps to 1920 in a release build and gives
+        // width 19.
         for token in [
             "4611686018427387905%",
             "9223372036854775807%",

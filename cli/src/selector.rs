@@ -126,10 +126,8 @@ pub fn parse(args: &[String]) -> Result<Selector> {
                 shift: 2,
             })
         }
-        // A negative number is a bad window ID, not an unknown option. The bash
-        // client reached validate_id for it and said so; reporting "Unknown
-        // option: -1" instead would be a silent change to a message the suites
-        // treat as a frozen contract.
+        // A negative number is a bad window ID, not an unknown option: the
+        // suites pin that message.
         _ if first.starts_with('-')
             && first.len() > 1
             && first[1..].chars().all(|c| c.is_ascii_digit()) =>
@@ -267,7 +265,7 @@ mod tests {
     use serde_json::Value;
 
     // Fixture: three windows; id 3 is sticky (workspace_index -1, on all
-    // workspaces). Same fixture the bash suite used in tests/test-logic.sh.
+    // workspaces).
     const WINDOWS: &str = r#"[
      {"id":1,"title":"Doc A","wm_class":"kitty","pid":100,"workspace_index":0,"monitor_index":0,"is_on_all_workspaces":false},
      {"id":2,"title":"Doc B","wm_class":"kitty","pid":200,"workspace_index":1,"monitor_index":1,"is_on_all_workspaces":false},

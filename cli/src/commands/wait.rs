@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use crate::commands::CLIENT_GRACE_SECONDS;
 use crate::fail::{Fail, Result, EXIT_TIMEOUT};
 use crate::geometry::is_positive_integer;
 use crate::model::Ctx;
@@ -16,10 +17,6 @@ use crate::selector;
 
 const USAGE: &str =
     "Usage: wctl wait -c <CLASS> | -t <TITLE> | -s <SUBSTR> | -p <PID> [--timeout <SECONDS>]";
-
-/// Seconds the client waits beyond the extension's own timeout, as a guard
-/// against a shell that never replies at all.
-const CLIENT_GRACE_SECONDS: u64 = 5;
 
 pub fn wait(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let mut kind: Option<selector::Kind> = None;

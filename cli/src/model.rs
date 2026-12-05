@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::commands::not_found;
 use crate::dbus::Bus;
 use crate::fail::{Fail, Result};
+use crate::geometry::Rect;
 
 pub type Window = Value;
 
@@ -41,15 +42,19 @@ pub fn id(window: &Value) -> u64 {
     window.get("id").and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// The window's frame rectangle as (x, y, width, height).
-pub fn frame_rect(window: &Value) -> (i64, i64, i64, i64) {
+pub fn frame_rect(window: &Value) -> Rect {
     let rect = window.get("frame_rect");
     let field = |key: &str| {
         rect.and_then(|r| r.get(key))
             .and_then(Value::as_i64)
             .unwrap_or(0)
     };
-    (field("x"), field("y"), field("width"), field("height"))
+    Rect {
+        x: field("x"),
+        y: field("y"),
+        width: field("width"),
+        height: field("height"),
+    }
 }
 
 /// State shared by the selector resolver and the command that follows it.

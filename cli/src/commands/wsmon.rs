@@ -54,7 +54,7 @@ pub fn move_to_workspace(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 /// Why MoveToWorkspace came back `false`.
 ///
 /// The extension refuses when the window is gone, when the index is out of
-/// range, and -- since it now reads the move back -- when mutter declined it.
+/// range, and when mutter declined it (the extension reads the move back).
 /// The common cause of that last one is a window mutter holds on all
 /// workspaces, which with the GNOME default workspaces-only-on-primary is every
 /// window on a secondary monitor. Saying "not found or does not exist" for that

@@ -32,9 +32,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 ///
 /// `scripts/release.sh` refuses to run unless `cli/Cargo.toml` is `0.<N>.0`
 /// where N is the `version-name` in the extension's `metadata.json`. That
-/// makes wctl's MINOR version the extension version it was built against --
-/// until now an implicit convention, and what `wctl version --json` now
-/// asserts as `compatible`.
+/// makes wctl's MINOR version the extension version it was built against.
 pub const EXPECTED_EXTENSION_VERSION: &str = env!("CARGO_PKG_VERSION_MINOR");
 
 /// The oldest extension version this build still works with.
@@ -91,10 +89,9 @@ pub const COMMANDS: [&str; 32] = [
 /// Rust ignores SIGPIPE at startup, so a write to a closed pipe returns EPIPE,
 /// which print!/println! turn into a panic -- and this crate builds with
 /// `panic = "abort"`, so the process dies on SIGABRT with a panic dump on
-/// stderr. `wctl list --json | head` is an ordinary thing to type, and the bash
-/// client it replaced exited quietly on SIGPIPE. Restoring SIG_DFL brings that
-/// behaviour back: the kernel terminates the process on the signal, which is
-/// what every other CLI in a pipeline does.
+/// stderr. `wctl list --json | head` is an ordinary thing to type. Restoring
+/// SIG_DFL lets the kernel terminate the process on the signal, as every other
+/// CLI in a pipeline does.
 fn restore_sigpipe() {
     // Safety: signal() with SIG_DFL for SIGPIPE is async-signal-safe and this
     // runs before any thread is spawned.
@@ -280,9 +277,6 @@ fn run(args: &[String]) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The command inventory is authored in four places: this dispatch, the
-    /// help text, and both completion scripts. Adding or renaming a command
-    /// must update all of them.
     #[test]
     fn bash_completion_lists_every_command_in_order() {
         let line = completion::BASH
