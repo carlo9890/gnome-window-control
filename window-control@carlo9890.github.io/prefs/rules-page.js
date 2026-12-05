@@ -44,7 +44,9 @@ export class RulesEditor {
         // holds EXAMPLE.
         this._savedText = null;
         this._loadedText = null;
-        this._result = { ok: false };
+        this._result = { ok: false, message: '', line: null };
+        // The message of the last failed read of rules.json, or null.
+        this._readError = null;
         this._checkId = 0;
         this._diskId = 0;
         this._diskToast = null;
@@ -203,18 +205,15 @@ export class RulesEditor {
             text = readText(this._file);
         } catch (e) {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
+            this._readError = e.message;
             // At the first load the buffer is empty and there is nothing
             // to save: Apply must stay usable for the drop-in rules.
             this._savedText ??= '';
             this._loadedText ??= '';
             this._syncButtons();
-            // After _syncButtons, which sets the subtitle of a valid text.
-            this._statusIcon.icon_name = 'dialog-error-symbolic';
-            this._statusIcon.css_classes = ['error'];
-            this._statusRow.title = `Cannot read ${RULES_FILE}`;
-            this._statusRow.subtitle = GLib.markup_escape_text(e.message, -1);
             return;
         }
+        this._readError = null;
         this._savedText = text ?? '';
         this._loadedText = text ?? EXAMPLE;
         this._buffer.text = this._loadedText;
@@ -234,6 +233,7 @@ export class RulesEditor {
                 this._toast(`Cannot save ${RULES_FILE}: ${e.message}`);
             return;
         }
+        this._readError = null;
         this._savedText = text;
         this._loadedText = text;
         this._syncButtons();
@@ -294,8 +294,11 @@ export class RulesEditor {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
             return;
         }
-        if (text === this._savedText)
+        this._readError = null;
+        if (text === this._savedText) {
+            this._syncButtons();
             return;
+        }
         if (this._buffer.text === this._loadedText) {
             this._load();
             return;
@@ -334,20 +337,8 @@ export class RulesEditor {
         const [start, end] = this._buffer.get_bounds();
         this._buffer.remove_tag(this._errorTag, start, end);
         this._result = checkRules(this._buffer.text);
-        if (this._result.ok) {
-            const { count } = this._result;
-            this._statusIcon.icon_name = 'object-select-symbolic';
-            this._statusIcon.css_classes = ['success'];
-            this._statusRow.title = `Valid, ${rulesLabel(count)}`;
-        } else {
-            this._statusIcon.icon_name = 'dialog-error-symbolic';
-            this._statusIcon.css_classes = ['error'];
-            const { line, message } = this._result;
-            this._statusRow.title = line ? `Error on line ${line}` : 'Error';
-            this._statusRow.subtitle = GLib.markup_escape_text(message, -1);
-            if (line)
-                this._markLine(line);
-        }
+        if (!this._result.ok && this._result.line)
+            this._markLine(this._result.line);
         this._syncButtons();
     }
 
@@ -369,17 +360,33 @@ export class RulesEditor {
         this._saveButton.sensitive = modified && checked && this._result.ok;
         this._revertButton.sensitive = edited;
         this._applyButton.sensitive = !(modified && edited);
-        if (this._result.ok)
-            this._statusRow.subtitle = this._statusSubtitle(modified, edited);
+        this._syncStatus(modified, edited);
         this._applyRow.subtitle = modified && edited
             ? 'Save your changes first'
             : 'Uses the saved rules of all files';
     }
 
+    _syncStatus(modified, edited) {
+        const error = this._readError !== null || !this._result.ok;
+        this._statusIcon.icon_name = error ? 'dialog-error-symbolic' : 'object-select-symbolic';
+        this._statusIcon.css_classes = [error ? 'error' : 'success'];
+        if (this._readError !== null) {
+            this._statusRow.title = `Cannot read ${RULES_FILE}`;
+            this._statusRow.subtitle = GLib.markup_escape_text(this._readError, -1);
+        } else if (this._result.ok) {
+            this._statusRow.title = `Valid, ${rulesLabel(this._result.count)}`;
+            this._statusRow.subtitle = this._statusSubtitle(modified, edited);
+        } else {
+            const { line, message } = this._result;
+            this._statusRow.title = line ? `Error on line ${line}` : 'Error';
+            this._statusRow.subtitle = GLib.markup_escape_text(message, -1);
+        }
+    }
+
     _statusSubtitle(modified, edited) {
         if (!modified)
             return '';
-        if (this._loadedText === EXAMPLE && !edited)
+        if (this._loadedText === EXAMPLE && this._savedText === '' && !edited)
             return `Example only. ${RULES_FILE} does not exist. Save to create it.`;
         return 'Not saved';
     }
