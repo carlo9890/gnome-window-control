@@ -1027,12 +1027,14 @@ export class PopupSeparatorMenuItem {}
         const wait = placer._pending.get(win)?.wait;
         check('a maximized window gets an UnmaximizeWait', wait !== undefined && win.handlerCount() > 0,
             `${win.handlerCount()} handler(s)`);
-        const [timeoutId = 0] = wait?._sources._ids ?? [];
+        const waitSources = [...(wait?._sources._ids ?? [])];
+        check('an UnmaximizeWait starts its timer', waitSources.length > 0, `${waitSources.length} source(s)`);
         keybindings.disable();
         placer.destroy();
         check('destroy() leaves no handler on the window', win.handlerCount() === 0,
             `${win.handlerCount()} handler(s)`);
-        check('destroy() leaves no UnmaximizeWait timer', !sourceAlive(timeoutId), `source ${timeoutId}`);
+        check('destroy() leaves no UnmaximizeWait source', !waitSources.some(sourceAlive),
+            `${waitSources.filter(sourceAlive)}`);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('a cancelled UnmaximizeWait never places the window', win.moves.length === 0,
             JSON.stringify(win.moves));
@@ -1858,19 +1860,22 @@ export class PopupSeparatorMenuItem {}
             const maximized = createWindow({ id: 90, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
             maximized.map();
             extension._keybindings._tile('tile-left', maximized, 'left');
-            const [pendingTimer = 0] = extension._placer._pending.get(maximized)?.wait?._sources._ids ?? [];
-            check('a shortcut on a maximized window leaves a placement pending', pendingTimer !== 0,
-                `source ${pendingTimer}`);
-            // Each owner clears its own SourceSet in its own teardown.
+            const pendingSources = [...(extension._placer._pending.get(maximized)?.wait?._sources._ids ?? [])];
+            check('a shortcut on a maximized window leaves a placement pending', pendingSources.length > 0,
+                `${pendingSources.length} source(s)`);
+            // Each owner clears its own SourceSet in its own teardown: a source
+            // that only clear() ends must be gone after disable().
             const owners = {
                 placer: extension._placer, rules: extension._rules,
                 overlays: extension._rules._overlays, service: extension._service,
             };
+            const ownerSources = Object.entries(owners).map(
+                ([name, owner]) => [name, owner._sources.addTimeout(60000, () => {})]);
             const linesBeforeExtensionDisable = consoleLines.length;
             extension.disable();
-            const leftOver = Object.entries(owners).filter(([, owner]) => owner._sources._ids.size > 0);
+            const leftOver = ownerSources.filter(([, id]) => sourceAlive(id));
             check('disable() leaves no pending source in any owner', leftOver.length === 0,
-                leftOver.map(([name, owner]) => `${name}: ${owner._sources._ids.size}`).join(', '));
+                leftOver.map(([name]) => name).join(', '));
             check('disable() removes no source twice', unknownSourceRemovals(linesBeforeExtensionDisable) === 0,
                 `${unknownSourceRemovals(linesBeforeExtensionDisable)} removal(s)`);
             check('disable() leaves no sessionMode handler', Main.sessionMode.handlerCount() === 0,
@@ -1878,8 +1883,8 @@ export class PopupSeparatorMenuItem {}
             check('disable() leaves no shortcut', adds() === 0, `${adds()} bound`);
             check('disable() leaves no handler on a window with a pending placement',
                 maximized.handlerCount() === 0, `${maximized.handlerCount()} handler(s)`);
-            check('extension disable() ends the UnmaximizeWait timer', !sourceAlive(pendingTimer),
-                `source ${pendingTimer}`);
+            check('extension disable() ends the UnmaximizeWait sources', !pendingSources.some(sourceAlive),
+                `${pendingSources.filter(sourceAlive)}`);
             await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
             check('a placement cancelled by disable() never lands', maximized.moves.length === 0,
                 JSON.stringify(maximized.moves));
