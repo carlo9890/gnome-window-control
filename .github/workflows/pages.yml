@@ -1,0 +1,68 @@
+name: Pages
+
+# The site is built from README.md and docs/user-guide/ by
+# scripts/build-site.sh. A pull request builds it with --strict, so a broken
+# link fails the check; only a push to main deploys.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'docs/user-guide/**'
+      - 'docs/images/**'
+      - 'mkdocs.yml'
+      - 'site/**'
+      - 'scripts/build-site.sh'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'docs/user-guide/**'
+      - 'docs/images/**'
+      - 'mkdocs.yml'
+      - 'site/**'
+      - 'scripts/build-site.sh'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+
+      - name: Build the site
+        run: ./scripts/build-site.sh
+
+      - name: Upload the site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

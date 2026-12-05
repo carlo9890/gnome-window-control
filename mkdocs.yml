@@ -1,0 +1,76 @@
+# The GitHub Pages site. scripts/build-site.sh copies the user docs and
+# site/site.css into dist/site-src and builds dist/site; site/overrides/home.html
+# is the home page hero. .github/workflows/pages.yml deploys it.
+site_name: GNOME Window Control
+site_description: List, move and tile windows on GNOME Shell from a script, a rules file or the keyboard.
+site_url: https://carlo9890.github.io/gnome-window-control/
+repo_url: https://github.com/carlo9890/gnome-window-control
+repo_name: carlo9890/gnome-window-control
+edit_uri: ""
+
+docs_dir: dist/site-src
+site_dir: dist/site
+
+nav:
+  - Home: README.md
+  - User guide:
+      - docs/user-guide/README.md
+      - Getting started: docs/user-guide/getting-started.md
+      - Install: docs/user-guide/install.md
+      - Concepts: docs/user-guide/concepts.md
+      - Using wctl: docs/user-guide/wctl.md
+      - Automatic window placement: docs/user-guide/rules.md
+      - Keyboard shortcuts: docs/user-guide/shortcuts.md
+      - D-Bus interface: docs/user-guide/dbus.md
+      - Security model: docs/user-guide/security.md
+      - Troubleshooting: docs/user-guide/troubleshooting.md
+
+theme:
+  name: material
+  custom_dir: site/overrides
+  logo: docs/images/icon.svg
+  favicon: docs/images/icon.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.tabs
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/moon
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/sun
+        name: Light mode
+
+extra_css:
+  - site.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search

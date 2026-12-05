@@ -32,6 +32,7 @@ module's header comment says what it holds.
 | [`docs/specs/RULES-JSON.md`](specs/RULES-JSON.md) | The rules file format. |
 | `docs/user-guide/` | The user guide. `README.md` is the product page that links it. |
 | `docs/images/` | The guide images, the demo GIFs and the listing icon. |
+| `mkdocs.yml`, `site/`, `scripts/build-site.sh` | The GitHub Pages site, built from `README.md` and `docs/user-guide/`. `site/` holds its stylesheet and the home page hero. |
 | `install-wctl.sh` | The `wctl` installer. |
 
 ## Where each concept lives
@@ -71,6 +72,7 @@ when they disagree.
 | Resource | URL |
 |----------|-----|
 | Releases | https://github.com/carlo9890/gnome-window-control/releases |
+| Docs site | https://carlo9890.github.io/gnome-window-control/ |
 | Meta.Window API (mutter) | https://gnome.pages.gitlab.gnome.org/mutter/meta/class.Window.html |
 | GJS D-Bus (`Gio.DBusExportedObject`) | https://gjs.guide/guides/gio/dbus.html |
 | GNOME Shell extension guide and porting notes | https://gjs.guide/extensions/ |
