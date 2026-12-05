@@ -5,11 +5,10 @@
 //! Every case here must fail before wctl opens the session bus, so the suite is
 //! headless: it points DBUS_SESSION_BUS_ADDRESS at a socket that does not
 //! exist, and any case that reached the bus would report a connection error
-//! instead of the expected message. These are the cases the bash suite covered
-//! in tests/test-logic.sh.
+//! instead of the expected message.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use assert_cmd::cargo::cargo_bin;
@@ -101,9 +100,7 @@ fn wctl_timeout_is_only_read_when_a_connection_is_needed() {
 
     // The rules file commands open no connection either, and a usage error is
     // reported before one would be.
-    let dir = std::env::temp_dir().join(format!("wctl-timeout-rules-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("timeout-rules");
     let file = dir.join("rules.json");
     std::fs::write(&file, "[]").expect("rules file");
     let path = file.to_str().unwrap();
@@ -227,8 +224,8 @@ fn state_argument_guards() {
 fn every_window_taking_command_rejects_a_non_numeric_id() {
     expect_die("Window ID must be a number", &["focus", "abc"]);
     expect_die("Window ID must be a number", &["info", "abc"]);
-    // A negative number is a bad ID, not an unknown option: the bash client
-    // reached validate_id for it and the wording is a frozen contract.
+    // A negative number is a bad ID, not an unknown option: the wording is a
+    // contract (0009).
     expect_die("Window ID must be a number", &["focus", "-1"]);
     expect_die("Window ID must be a number", &["minimize", "-1"]);
     expect_die("Window ID must be a number", &["tile", "abc", "center"]);
@@ -263,7 +260,7 @@ fn usage_guards_fire_before_any_bus_call() {
 
     // move/resize/move-resize take no flags, so anything past their arguments
     // is a mistake -- most likely a --json or --settled copied from the
-    // neighbouring commands. They used to accept and ignore it.
+    // neighbouring commands.
     expect_die("Usage: wctl move", &["move", "123", "0", "0", "--json"]);
     expect_die("Usage: wctl move", &["move", "123", "0", "0", "extra"]);
     expect_die(
@@ -562,8 +559,8 @@ fn list_filter_guards() {
     expect_die("Unknown option", &["list", "--bogus"]);
     expect_die("Unexpected argument", &["list", "extra"]);
     expect_die("Unknown option", &["workspaces", "--bogus"]);
-    // All-digit but wider than i64: parsing with .ok() used to drop the filter
-    // silently and list every window with exit 0.
+    // All-digit but wider than i64: a dropped filter would list every window
+    // with exit 0.
     expect_die(
         "Workspace index must be a number",
         &["list", "--workspace", "99999999999999999999"],
@@ -669,8 +666,8 @@ fn help_and_version_need_no_bus() {
 
 #[test]
 fn emitted_completions_are_valid_shell_scripts() {
-    for (shell, argument) in [("bash", "bash"), ("zsh", "zsh")] {
-        let (script, code) = wctl(&["completion", argument]);
+    for shell in ["bash", "zsh"] {
+        let (script, code) = wctl(&["completion", shell]);
         assert_eq!(code, 0);
 
         let Ok(mut child) = Command::new(shell)
@@ -705,8 +702,7 @@ fn emitted_completions_are_valid_shell_scripts() {
 /// whole point of `rules check`.
 #[test]
 fn rules_guards_and_verdicts_need_no_bus() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules");
     let write = |name: &str, body: &str| {
         let path = dir.join(name);
         std::fs::write(&path, body).expect("write rules file");
@@ -791,8 +787,7 @@ fn rules_guards_and_verdicts_need_no_bus() {
 /// by hand.
 #[test]
 fn rules_file_surface_needs_no_bus() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-file-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-file");
     let file = dir.join("rules.json");
     let path = file.to_string_lossy().into_owned();
     let read = || std::fs::read_to_string(&file).unwrap_or_default();
@@ -1012,8 +1007,7 @@ fn rules_file_surface_needs_no_bus() {
 /// a usage error, and a rules file that does not validate.
 #[test]
 fn rules_test_guards_fire_before_the_bus() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-test");
     let file = dir.join("rules.json");
     let path = file.to_string_lossy().into_owned();
     std::fs::write(&file, r#"[{"match":{"class":"kitty"},"tile":"left"}]"#).expect("write");
@@ -1050,9 +1044,7 @@ fn rules_test_guards_fire_before_the_bus() {
 /// change.
 #[test]
 fn rules_add_and_remove_write_through_a_symbolic_link() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-link-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-link");
     let target = dir.join("dotfiles.json");
     let link = dir.join("rules.json");
     std::fs::write(&target, "[]\n").expect("write");
@@ -1127,9 +1119,7 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
 #[test]
 fn rules_add_keeps_the_file_mode() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("wctl-rules-mode-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-mode");
     let file = dir.join("rules.json");
     std::fs::write(&file, "[]\n").expect("write");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
@@ -1152,7 +1142,7 @@ fn rules_add_keeps_the_file_mode() {
 
 #[test]
 fn rules_check_file_option_guards() {
-    // An option is not a path: this used to report "No rules file at --json".
+    // An option is not a path.
     expect_die(
         "Option --file requires a value",
         &["rules", "check", "--file", "--json"],
@@ -1163,8 +1153,7 @@ fn rules_check_file_option_guards() {
     );
 
     // With --json a file that cannot be read is reported as a document too.
-    let dir = std::env::temp_dir().join(format!("wctl-rules-unreadable-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-unreadable");
     let (out, code) = wctl(&["rules", "check", "--json", "--file", dir.to_str().unwrap()]);
     assert_eq!(code, 1);
     assert!(out.contains(r#""error":"Cannot read"#), "printed: {out}");
@@ -1174,9 +1163,7 @@ fn rules_check_file_option_guards() {
 
 #[test]
 fn rules_add_overlay_writes_the_key_with_or_without_an_action() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-overlay-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-overlay");
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
@@ -1249,21 +1236,12 @@ fn rules_add_overlay_writes_the_key_with_or_without_an_action() {
 fn rules_apply_guards_fire_before_any_bus_call() {
     // apply reads the extension's own rules file, so the test points
     // XDG_CONFIG_HOME at a directory of its own instead of the developer's.
-    let config = std::env::temp_dir().join(format!("wctl-rules-apply-{}", std::process::id()));
-    std::fs::remove_dir_all(&config).ok();
+    let config = scratch_dir("rules-apply");
     let rules_dir = config.join("gnome-window-control");
     std::fs::create_dir_all(&rules_dir).expect("temp dir");
-    let apply = |args: &[&str]| -> (String, i32) {
-        let output = Command::new(cargo_bin("wctl"))
-            .args(args)
-            .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
-            .env("XDG_CONFIG_HOME", &config)
-            .env_remove("WCTL_TIMEOUT")
-            .output()
-            .expect("wctl runs");
-        let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-        combined.push_str(&String::from_utf8_lossy(&output.stderr));
-        (combined, output.status.code().unwrap_or(-1))
+    let apply = |args: &[&str]| {
+        let (out, err, code) = wctl_config(&config, args);
+        (out + &err, code)
     };
     let expect = |needle: &str, args: &[&str]| {
         let (out, code) = apply(args);
@@ -1294,9 +1272,7 @@ fn rules_apply_guards_fire_before_any_bus_call() {
 
 #[test]
 fn rules_add_min_width_goes_into_match() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-min-width-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-min-width");
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
@@ -1413,9 +1389,7 @@ fn rules_add_min_width_goes_into_match() {
 
 #[test]
 fn rules_add_takes_a_title_prefix_and_suffix() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-prefix-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-prefix");
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
@@ -1499,9 +1473,7 @@ fn rules_add_takes_a_title_prefix_and_suffix() {
 
 #[test]
 fn rules_add_takes_a_class_prefix() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-class-prefix-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-class-prefix");
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
@@ -1617,9 +1589,7 @@ fn an_argument_that_is_not_utf8_is_an_error_not_a_crash() {
 
 #[test]
 fn rules_add_leaves_no_temporary_file_when_the_write_fails() {
-    let dir = std::env::temp_dir().join(format!("wctl-rules-write-fail-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = scratch_dir("rules-write-fail");
     let file = dir.join("rules.json");
     // A file size limit of 0 makes the write of the temporary file fail after
     // it has been created, the way a full disk does.
@@ -1750,9 +1720,7 @@ fn run_in_new_home(
     flags: &[&str],
     script: &str,
 ) -> Option<(String, String)> {
-    let home = std::env::temp_dir().join(format!("wctl-home-{tag}-{}", std::process::id()));
-    std::fs::remove_dir_all(&home).ok();
-    std::fs::create_dir_all(&home).expect("home folder");
+    let home = scratch_dir(&format!("home-{tag}"));
     let binary = cargo_bin("wctl");
     let path = format!(
         "{}:{}",
@@ -1860,10 +1828,30 @@ fn wctl_config(config: &Path, args: &[&str]) -> (String, String, i32) {
     )
 }
 
+/// An empty folder under the temp dir, named by `tag` and the process ID.
+fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("wctl-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// The source, index and match cells of each row of `rules list`.
+fn rule_rows(out: &str) -> Vec<String> {
+    out.lines()
+        .skip(1)
+        .map(|line| {
+            line.split_whitespace()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
 /// A config folder with rules.json and the given rules.d files.
-fn rules_config(tag: &str, user: &str, drop_ins: &[(&str, &str)]) -> std::path::PathBuf {
-    let config = std::env::temp_dir().join(format!("wctl-{tag}-{}", std::process::id()));
-    std::fs::remove_dir_all(&config).ok();
+fn rules_config(tag: &str, user: &str, drop_ins: &[(&str, &str)]) -> PathBuf {
+    let config = scratch_dir(tag);
     let folder = config.join("gnome-window-control");
     std::fs::create_dir_all(folder.join("rules.d")).expect("temp dir");
     std::fs::write(folder.join("rules.json"), user).expect("write rules.json");
@@ -2010,18 +1998,16 @@ fn rules_list_merges_the_drop_ins() {
 
     let (out, err, code) = wctl_config(&config, &["rules", "list"]);
     assert_eq!(code, 0, "stderr: {err}");
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 4, "printed: {out}");
-    assert!(lines[0].starts_with("SOURCE  "), "printed: {out}");
-    let cells = |line: &str| {
-        line.split_whitespace()
-            .take(3)
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    assert_eq!(cells(lines[1]), "rules.json 0 class=kitty");
-    assert_eq!(cells(lines[2]), "rules.d/a.json 0 class=foot");
-    assert_eq!(cells(lines[3]), "rules.d/a.json 1 class=mpv");
+    assert!(out.starts_with("SOURCE  "), "printed: {out}");
+    assert_eq!(
+        rule_rows(&out),
+        [
+            "rules.json 0 class=kitty",
+            "rules.d/a.json 0 class=foot",
+            "rules.d/a.json 1 class=mpv",
+        ],
+        "printed: {out}"
+    );
     assert!(
         err.contains(&format!(
             "Warning: {}: not valid JSON",
@@ -2072,8 +2058,7 @@ fn rules_path_dir_prints_the_drop_in_folder() {
 /// the one file.
 #[test]
 fn rules_add_and_remove_into_rules_d() {
-    let config = std::env::temp_dir().join(format!("wctl-rules-add-dropin-{}", std::process::id()));
-    std::fs::remove_dir_all(&config).ok();
+    let config = scratch_dir("rules-add-dropin");
     let folder = config.join("gnome-window-control");
     std::fs::create_dir_all(&folder).expect("temp dir");
     std::fs::write(
@@ -2117,16 +2102,7 @@ fn rules_add_and_remove_into_rules_d() {
     assert_eq!(code, 0);
     assert_eq!(out, format!("Removed rule 0 from {tool}\n"));
     let (out, _, _) = wctl_config(&config, &["rules", "list"]);
-    let rows: Vec<String> = out
-        .lines()
-        .skip(1)
-        .map(|line| {
-            line.split_whitespace()
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
+    let rows = rule_rows(&out);
     assert_eq!(
         rows,
         [
@@ -2193,9 +2169,7 @@ fn rules_check_warns_when_rules_d_cannot_be_listed() {
 /// file too, so rules.json is checked for a rule that shadows the new one.
 #[test]
 fn rules_add_relative_file_into_a_missing_rules_d() {
-    let config =
-        std::env::temp_dir().join(format!("wctl-rules-add-relative-{}", std::process::id()));
-    std::fs::remove_dir_all(&config).ok();
+    let config = scratch_dir("rules-add-relative");
     let folder = config.join("gnome-window-control");
     std::fs::create_dir_all(&folder).expect("temp dir");
     std::fs::write(
@@ -2253,16 +2227,7 @@ fn rules_list_skips_a_broken_rules_json_beside_a_drop_in() {
         err.starts_with(&format!("Warning: {user}: rules[0].tile: must be one of")),
         "stderr: {err}"
     );
-    let rows: Vec<String> = out
-        .lines()
-        .skip(1)
-        .map(|line| {
-            line.split_whitespace()
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
+    let rows = rule_rows(&out);
     assert_eq!(rows, ["rules.d/a.json 0 class=foot"], "printed: {out}");
 
     // test and apply skip it too and go on to the bus.
@@ -2413,15 +2378,10 @@ fn rules_refuse_a_fifo_rules_json() {
     let config = rules_config("rules-fifo-user", "[]", &[]);
     let user = config.join("gnome-window-control/rules.json");
     std::fs::remove_file(&user).expect("remove rules.json");
-    if !Command::new("mkfifo")
+    assert!(Command::new("mkfifo")
         .arg(&user)
         .status()
-        .is_ok_and(|status| status.success())
-    {
-        eprintln!("skipped: mkfifo is not available");
-        std::fs::remove_dir_all(&config).ok();
-        return;
-    }
+        .is_ok_and(|status| status.success()));
     let message = format!(
         "Error: Cannot read {}: not a regular file\n",
         user.display()
@@ -2645,7 +2605,6 @@ fn rules_add_and_remove_refuse_a_file_that_is_not_utf8() {
 
 /// A rules.json with a second name is refused with nothing changed: a rename
 /// would leave the other name on the old rules.
-#[cfg(unix)]
 #[test]
 fn rules_add_and_remove_refuse_a_hard_linked_file() {
     use std::os::unix::fs::MetadataExt;
