@@ -84,7 +84,10 @@ pub fn render(rows: &[Vec<String>]) -> String {
 /// Counted in characters, not bytes, so a cut never splits a UTF-8 sequence.
 pub fn truncate(text: &str, limit: usize) -> String {
     if text.chars().count() > limit {
-        let head: String = text.chars().take(limit - "...".len()).collect();
+        let head: String = text
+            .chars()
+            .take(limit.saturating_sub("...".len()))
+            .collect();
         format!("{head}...")
     } else {
         text.to_string()
