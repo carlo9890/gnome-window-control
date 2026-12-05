@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    addIdle, addTimeout, looksUnmapped, maximizeFlags, moveToMonitor, removeSource, workareaOf,
+    SourceSet, looksUnmapped, maximizeFlags, moveToMonitor, workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -57,6 +57,7 @@ export class WindowRules {
         // org.gnome.mutter, read for the layout mode below mutter 50.
         this._mutterSettings = null;
         this._overlays = null;
+        this._sources = new SourceSet();
     }
 
     enable() {
@@ -95,7 +96,7 @@ export class WindowRules {
     }
 
     disable() {
-        removeSource(this._reloadId);
+        this._sources.remove(this._reloadId);
         this._reloadId = 0;
         this._loadCancellable.cancel();
         this._loadCancellable = null;
@@ -111,6 +112,7 @@ export class WindowRules {
         this._overlays = null;
         this._rules = [];
         this._syncWatch();
+        this._sources.clear();
     }
 
     // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.
@@ -130,8 +132,8 @@ export class WindowRules {
     }
 
     _scheduleReload() {
-        removeSource(this._reloadId);
-        this._reloadId = addTimeout(RELOAD_DEBOUNCE_MS, () => {
+        this._sources.remove(this._reloadId);
+        this._reloadId = this._sources.addTimeout(RELOAD_DEBOUNCE_MS, () => {
             this._reloadId = 0;
             this._load();
         });
@@ -311,8 +313,8 @@ export class WindowRules {
             for (const id of entry.actorIds)
                 entry.actor.disconnect(id);
         }
-        removeSource(entry.graceId);
-        removeSource(entry.applyId);
+        this._sources.remove(entry.graceId);
+        this._sources.remove(entry.applyId);
         this._tracked.delete(win);
     }
 
@@ -422,7 +424,7 @@ export class WindowRules {
             // The match ends the grace period: a grace timer due in the same
             // main loop iteration would untrack the window before the apply
             // runs, and the rule would be lost.
-            removeSource(entry.graceId);
+            this._sources.remove(entry.graceId);
             entry.graceId = 0;
             // Not from inside the 'shown' emission: mutter is still applying
             // the client's first committed size there, and a frame requested
@@ -430,8 +432,8 @@ export class WindowRules {
             // does not. One trip through the main loop is enough. The
             // 'unmanaged' handler stays connected until then, so a window
             // that closes first is never touched.
-            removeSource(entry.applyId);
-            entry.applyId = addIdle(() => {
+            this._sources.remove(entry.applyId);
+            entry.applyId = this._sources.addIdle(() => {
                 entry.applyId = 0;
                 this._untrack(win);
                 this._apply(win, rule, headStartMonitor);
@@ -443,8 +445,8 @@ export class WindowRules {
         // keeps changing its title is still given up on in time.
         const now = GLib.get_monotonic_time() / 1000;
         entry.graceEnd ||= now + LATE_IDENTITY_GRACE_MS;
-        removeSource(entry.graceId);
-        entry.graceId = addTimeout(Math.max(0, Math.ceil(entry.graceEnd - now)), () => {
+        this._sources.remove(entry.graceId);
+        entry.graceId = this._sources.addTimeout(Math.max(0, Math.ceil(entry.graceEnd - now)), () => {
             entry.graceId = 0;
             this._untrack(win);
         });

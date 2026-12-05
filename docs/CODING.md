@@ -27,11 +27,11 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
 - Make `disable()` undo everything `enable()` did: every signal handler, GLib
   source, bus-name watch, file monitor, cancellable, keybinding and pending
   `...Async` invocation. extensions.gnome.org rejects an upload that does not.
-  In `extension.js` and its imports, start every timeout and idle with
-  `addTimeout` or `addIdle` from `window-helpers.js`, never `GLib` directly,
-  and end one early with `removeSource`. Each owner removes its own sources
-  in its own teardown, which also runs while the extension stays enabled;
-  `removeAllSources()` in `disable()` ends what is left. Add a case
+  In `extension.js` and its imports, start every timeout and idle in the
+  owning class's own `SourceSet` from `window-helpers.js`, never with `GLib`
+  directly, end one early with its `remove`, and call its `clear()` in that
+  class's teardown. No class ends a source that another class started: the
+  extensions.gnome.org best practice "Avoid Spaghetti Cleanup". Add a case
   to `tests/check-extension-headless.js` for each new handler or source: it
   checks only those it is told about.
 - Send every frame request (a position or a size) for a shown window through

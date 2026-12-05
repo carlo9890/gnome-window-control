@@ -493,7 +493,7 @@ export class PopupSeparatorMenuItem {}
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const {
-        ANSWER_WAIT_MS, WindowPlacer, addIdle, addTimeout, removeAllSources, removeSource,
+        ANSWER_WAIT_MS, SourceSet, WindowPlacer,
     } = await import(`file://${EXT}/window-helpers.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
@@ -1719,31 +1719,38 @@ export class PopupSeparatorMenuItem {}
         check('a key the schema lacks serves no shortcut', !keybindings.registered);
     }
 
-    // -- the source registry in window-helpers.js ---------------------------------
+    // -- SourceSet in window-helpers.js -------------------------------------------
     //
-    // Every timeout and idle of the extension goes through it, so disable()
-    // can end them all with one removeAllSources().
+    // Each class starts its timeouts and idles in its own SourceSet and clears
+    // it in its own teardown.
 
     {
         const linesBefore = consoleLines.length;
+        const sources = new SourceSet();
+        const other = new SourceSet();
         let fired = 0;
-        const firing = addIdle(() => fired++);
+        const firing = sources.addIdle(() => fired++);
         await sleep(50);
         check('an idle source runs once', fired === 1 && !sourceAlive(firing), `${fired} run(s)`);
-        removeSource(firing);
-        removeSource(0);
-        const cancelled = addTimeout(60000, () => fired++);
-        removeSource(cancelled);
-        removeSource(cancelled);
-        check('removeSource() ends a pending source', !sourceAlive(cancelled), `source ${cancelled}`);
-        const left = [addTimeout(60000, () => fired++), addIdle(() => fired++)];
-        removeAllSources();
-        check('removeAllSources() ends every pending source', !left.some(sourceAlive),
+        sources.remove(firing);
+        sources.remove(0);
+        const cancelled = sources.addTimeout(60000, () => fired++);
+        sources.remove(cancelled);
+        sources.remove(cancelled);
+        check('remove() ends a pending source', !sourceAlive(cancelled), `source ${cancelled}`);
+        const foreign = other.addTimeout(60000, () => fired++);
+        sources.remove(foreign);
+        check('remove() leaves a source of another set', sourceAlive(foreign), `source ${foreign}`);
+        const left = [sources.addTimeout(60000, () => fired++), sources.addIdle(() => fired++)];
+        sources.clear();
+        check('clear() ends every pending source of its set', !left.some(sourceAlive),
             `${left.filter(sourceAlive)}`);
-        removeAllSources();
+        check('clear() leaves the sources of another set', sourceAlive(foreign), `source ${foreign}`);
+        sources.clear();
+        other.clear();
         await sleep(50);
         check('a removed source never runs', fired === 1, `${fired} run(s)`);
-        check('the registry removes no source twice', unknownSourceRemovals(linesBefore) === 0,
+        check('a SourceSet removes no source twice', unknownSourceRemovals(linesBefore) === 0,
             `${unknownSourceRemovals(linesBefore)} removal(s)`);
     }
 
@@ -1854,13 +1861,16 @@ export class PopupSeparatorMenuItem {}
             const pendingTimer = extension._placer._pending.get(maximized)?.wait?._timeoutId ?? 0;
             check('a shortcut on a maximized window leaves a placement pending', pendingTimer !== 0,
                 `source ${pendingTimer}`);
-            // A source whose owner keeps no teardown of its own still ends
-            // with disable().
-            const unowned = [addTimeout(60000, () => {}), addIdle(() => {})];
+            // Each owner clears its own SourceSet in its own teardown.
+            const owners = {
+                placer: extension._placer, rules: extension._rules,
+                overlays: extension._rules._overlays, service: extension._service,
+            };
             const linesBeforeExtensionDisable = consoleLines.length;
             extension.disable();
-            check('disable() removes every source left in the registry', !unowned.some(sourceAlive),
-                `${unowned.filter(sourceAlive)}`);
+            const leftOver = Object.entries(owners).filter(([, owner]) => owner._sources._ids.size > 0);
+            check('disable() leaves no pending source in any owner', leftOver.length === 0,
+                leftOver.map(([name, owner]) => `${name}: ${owner._sources._ids.size}`).join(', '));
             check('disable() removes no source twice', unknownSourceRemovals(linesBeforeExtensionDisable) === 0,
                 `${unknownSourceRemovals(linesBeforeExtensionDisable)} removal(s)`);
             check('disable() leaves no sessionMode handler', Main.sessionMode.handlerCount() === 0,

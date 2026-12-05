@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // Helpers shared by the D-Bus service, the rules, the overlays and the
-// shortcuts: the tracked timeout and idle sources, the window helpers that
+// shortcuts: the per-owner timeout and idle sources, the window helpers that
 // need Meta, and the WindowPlacer. The Meta-free rules.json grammar is in
 // rules-format.js.
 
@@ -10,43 +10,46 @@ import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-// The ID of every pending timeout and idle source of the extension. Every
-// module starts its sources with addTimeout() or addIdle(), and disable()
-// removes all that are left with removeAllSources().
-const pendingSourceIds = new Set();
+// The pending timeout and idle sources of one owner. Each class that starts
+// a source starts it here and clears its own set in its own teardown, so no
+// class ends a source that another class started.
+export class SourceSet {
+    constructor() {
+        this._ids = new Set();
+    }
 
-// A one-shot timeout. Its ID leaves pendingSourceIds when it fires.
-export function addTimeout(ms, callback) {
-    return trackOnce(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, done), callback);
-}
+    // A one-shot timeout. Its ID leaves the set when it fires.
+    addTimeout(ms, callback) {
+        return this._addOnce(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, done), callback);
+    }
 
-// A one-shot idle callback. Its ID leaves pendingSourceIds when it runs.
-export function addIdle(callback) {
-    return trackOnce(done => GLib.idle_add(GLib.PRIORITY_DEFAULT, done), callback);
-}
+    // A one-shot idle callback. Its ID leaves the set when it runs.
+    addIdle(callback) {
+        return this._addOnce(done => GLib.idle_add(GLib.PRIORITY_DEFAULT, done), callback);
+    }
 
-function trackOnce(add, callback) {
-    const id = add(() => {
-        pendingSourceIds.delete(id);
-        callback();
-        return GLib.SOURCE_REMOVE;
-    });
-    pendingSourceIds.add(id);
-    return id;
-}
+    _addOnce(add, callback) {
+        const id = add(() => {
+            this._ids.delete(id);
+            callback();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._ids.add(id);
+        return id;
+    }
 
-// Removes a pending source. An ID of 0, or of a source that already fired or
-// was removed, is ignored.
-export function removeSource(id) {
-    if (pendingSourceIds.delete(id))
-        GLib.source_remove(id);
-}
+    // Removes a pending source. An ID of 0, or of a source that already fired
+    // or was removed, is ignored.
+    remove(id) {
+        if (this._ids.delete(id))
+            GLib.source_remove(id);
+    }
 
-export function removeAllSources() {
-    const ids = [...pendingSourceIds];
-    pendingSourceIds.clear();
-    for (const id of ids)
-        GLib.source_remove(id);
+    clear() {
+        for (const id of this._ids)
+            GLib.source_remove(id);
+        this._ids.clear();
+    }
 }
 
 function sameRect(a, b) {
@@ -181,11 +184,12 @@ class UnmaximizeWait {
         this._win = win;
         this._settled = settled;
         this._idleId = 0;
+        this._sources = new SourceSet();
         this._signalIds = [
             win.connect('size-changed', () => this._settleFromIdle()),
             win.connect('unmanaged', () => this._finish(false)),
         ];
-        this._timeoutId = addTimeout(UNMAXIMIZE_SETTLE_MS, () => {
+        this._timeoutId = this._sources.addTimeout(UNMAXIMIZE_SETTLE_MS, () => {
             this._timeoutId = 0;
             this._settleFromIdle();
         });
@@ -193,9 +197,8 @@ class UnmaximizeWait {
     }
 
     destroy() {
-        removeSource(this._timeoutId);
+        this._sources.clear();
         this._timeoutId = 0;
-        removeSource(this._idleId);
         this._idleId = 0;
         for (const id of this._signalIds)
             this._win.disconnect(id);
@@ -211,7 +214,7 @@ class UnmaximizeWait {
     _settleFromIdle() {
         if (this._idleId)
             return;
-        this._idleId = addIdle(() => {
+        this._idleId = this._sources.addIdle(() => {
             this._idleId = 0;
             this._finish(true);
         });
@@ -252,6 +255,7 @@ export class WindowPlacer {
         this._pending = new Map();        // Meta.Window -> { wait, request, monitor }
         this._answers = new Map();        // Meta.Window -> { answerIds, unmanagedId, idleId, timeoutId, request, monitor, heldFlags }
         this._unanswered = null;          // the window whose wait just ended without an answer
+        this._sources = new SourceSet();
     }
 
     // Run `request()` now, or once the window's restore or its answer to a
@@ -344,14 +348,14 @@ export class WindowPlacer {
             for (const id of entry.answerIds)
                 win.disconnect(id);
             entry.answerIds = [];
-            removeSource(entry.timeoutId);
+            this._sources.remove(entry.timeoutId);
             entry.timeoutId = 0;
             // 'size-changed' is emitted from inside mutter's own move-resize,
             // where a new request would be overwritten (see UnmaximizeWait).
             // 'unmanaged' stays connected until then, so a window that closes
             // first gets no request.
-            removeSource(entry.idleId);
-            entry.idleId = addIdle(() => {
+            this._sources.remove(entry.idleId);
+            entry.idleId = this._sources.addIdle(() => {
                 entry.idleId = 0;
                 this._dropAnswer(win);
                 if (entry.request && heldRequestIsNewest(win, entry.heldFlags)) {
@@ -369,7 +373,7 @@ export class WindowPlacer {
             win.connect('position-changed', () => answered()),
         ];
         entry.unmanagedId = win.connect('unmanaged', () => this._dropAnswer(win));
-        entry.timeoutId = addTimeout(ANSWER_WAIT_MS, () => {
+        entry.timeoutId = this._sources.addTimeout(ANSWER_WAIT_MS, () => {
             entry.timeoutId = 0;
             answered(true);
         });
@@ -380,8 +384,8 @@ export class WindowPlacer {
         const entry = this._answers.get(win);
         if (!entry)
             return;
-        removeSource(entry.idleId);
-        removeSource(entry.timeoutId);
+        this._sources.remove(entry.idleId);
+        this._sources.remove(entry.timeoutId);
         for (const id of [...entry.answerIds, entry.unmanagedId].filter(Boolean))
             win.disconnect(id);
         this._answers.delete(win);
@@ -416,5 +420,6 @@ export class WindowPlacer {
         this._pending.clear();
         for (const win of [...this._answers.keys()])
             this._dropAnswer(win);
+        this._sources.clear();
     }
 }
