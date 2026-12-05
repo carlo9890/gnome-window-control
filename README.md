@@ -61,9 +61,8 @@ window titles and move, resize or close your windows. Read the
 
 ## User guide
 
-The user guide covers the rest. Read it on the
-[docs site](https://carlo9890.github.io/gnome-window-control/docs/user-guide/),
-with search, or [browse it on GitHub](docs/user-guide/README.md).
+The [user guide](docs/user-guide/README.md) covers the rest. Search it on the
+[docs site](https://carlo9890.github.io/gnome-window-control/docs/user-guide/).
 
 ## Contributing
 
