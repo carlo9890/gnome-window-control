@@ -105,7 +105,6 @@ export class RulesEditor {
         const view = new Gtk.TextView({
             buffer: this._buffer,
             monospace: true,
-            wrap_mode: Gtk.WrapMode.WORD_CHAR,
             top_margin: 12,
             bottom_margin: 12,
             left_margin: 12,
