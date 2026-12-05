@@ -81,7 +81,7 @@ if [ -z "$SHELL_PID" ]; then
 fi
 if [ -z "$WAYLAND_DISP" ]; then
     echo "ERROR: no Wayland display in $OUTPUT_FILE"
-    echo "Stop the shell with: kill $SHELL_PID"
+    kill "$SHELL_PID"
     exit 1
 fi
 BUS="$(tr '\0' '\n' < "/proc/$SHELL_PID/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')"
