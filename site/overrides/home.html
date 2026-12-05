@@ -1,0 +1,63 @@
+{#- Home page: a product hero above the README. The README itself renders unchanged below. -#}
+{% extends "main.html" %}
+
+{% block tabs %}
+  {{ super() }}
+  <section class="lp-hero" data-md-color-scheme="slate">
+    <div class="md-grid lp-hero__grid">
+      <div class="lp-hero__copy">
+        <p class="lp-hero__eyebrow">GNOME Shell extension &middot; <code>wctl</code> CLI</p>
+        <h1 class="lp-hero__title">Put every window<br><span>in its place.</span></h1>
+        <p class="lp-hero__pitch">
+          List, move and tile windows on GNOME Wayland &mdash; from a script,
+          a rules file or the keyboard.
+        </p>
+        <div class="lp-hero__actions">
+          <a class="lp-btn lp-btn--primary" href="https://github.com/carlo9890/gnome-window-control/releases/latest">
+            {% include ".icons/lucide/download.svg" %} GitHub Releases
+          </a>
+          <a class="lp-btn lp-btn--ghost" href="https://extensions.gnome.org/extension/10886/window-control/">
+            {% include ".icons/simple/gnome.svg" %} extensions.gnome.org
+          </a>
+        </div>
+        <a class="lp-hero__guide" href="{{ 'docs/user-guide/' | url }}">
+          Read the user guide {% include ".icons/lucide/arrow-right.svg" %}
+        </a>
+      </div>
+      <div class="lp-hero__visual">
+        <img src="{{ 'docs/images/overview.svg' | url }}" alt="Window Control: wctl commands, a rules.json rule, and the numpad tile shortcuts on a 4 by 2 grid" width="1280" height="640">
+      </div>
+    </div>
+    <div class="md-grid">
+      <ul class="lp-ways">
+        <li>
+          <a href="#first-use">
+            <span class="lp-ways__icon">{% include ".icons/lucide/square-terminal.svg" %}</span>
+            <strong>From a script</strong>
+            <span><code>wctl</code> or any D-Bus client.</span>
+          </a>
+        </li>
+        <li>
+          <a href="#open-every-window-in-its-place">
+            <span class="lp-ways__icon">{% include ".icons/lucide/file-json.svg" %}</span>
+            <strong>When a window opens</strong>
+            <span>A rule in <code>rules.json</code> places it.</span>
+          </a>
+        </li>
+        <li>
+          <a href="#tile-from-the-keyboard">
+            <span class="lp-ways__icon">{% include ".icons/lucide/keyboard.svg" %}</span>
+            <strong>From the keyboard</strong>
+            <span><kbd>Super</kbd>+<kbd>Ctrl</kbd>+numpad tiles it.</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </section>
+{% endblock %}
+
+{% block content %}
+  <div class="lp-readme">
+    {{ super() }}
+  </div>
+{% endblock %}

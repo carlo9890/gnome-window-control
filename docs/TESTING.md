@@ -43,6 +43,9 @@ mise run build:musl
 
 `.github/workflows/docs.yml` runs `./tests/check-markdown-links.py` on every PR.
 
+`.github/workflows/pages.yml` runs `./scripts/build-site.sh` on a PR that
+touches a path in its `paths` filter, and deploys the site from `main`.
+
 ## Query and modification tests
 
 The shell suites run the release binary `cli/target/release/wctl`: build it
@@ -172,3 +175,5 @@ Checks outside the table:
 - A change under `window-control@carlo9890.github.io/`, to
   `tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh`:
   `./tests/check-shexli.sh`.
+- `README.md`, `docs/user-guide/`, `docs/images/`, `mkdocs.yml`, `site/` or
+  `./scripts/build-site.sh`: `./scripts/build-site.sh`.

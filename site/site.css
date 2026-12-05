@@ -1,0 +1,284 @@
+/* GNOME Window Control site theme: GNOME blue on Adwaita darks.
+   1. Palette  2. Header and tabs  3. Home hero  4. Home README  5. GIFs  6. Tables */
+
+/* 1. Palette ------------------------------------------------------------ */
+:root {
+  --lp-blue: #3584e4;
+  --lp-blue-dark: #1a5fb4;
+  --lp-blue-light: #62a0ea;
+  --lp-green: #8ff0a4;
+  --lp-ink: #141417;
+  --lp-ink-2: #1d1d20;
+  --lp-ink-3: #2a2a2e;
+  --lp-line: #3d3d42;
+}
+
+[data-md-color-primary=custom] {
+  --md-primary-fg-color: var(--lp-blue-dark);
+  --md-primary-fg-color--light: var(--lp-blue);
+  --md-primary-fg-color--dark: #0f4a91;
+  --md-primary-bg-color: #fff;
+  --md-primary-bg-color--light: #ffffffb3;
+  --md-typeset-a-color: var(--lp-blue-dark);
+}
+[data-md-color-accent=custom] {
+  --md-accent-fg-color: var(--lp-blue);
+  --md-accent-fg-color--transparent: #3584e41a;
+  --md-accent-bg-color: #fff;
+  --md-accent-bg-color--light: #ffffffb3;
+}
+
+[data-md-color-scheme=slate] {
+  --md-hue: 240;
+  --md-default-bg-color: var(--lp-ink);
+  --md-code-bg-color: var(--lp-ink-2);
+  --md-footer-bg-color: var(--lp-ink-2);
+  --md-footer-bg-color--dark: var(--lp-ink);
+}
+[data-md-color-scheme=slate][data-md-color-primary=custom] {
+  --md-primary-fg-color: var(--lp-blue);
+  --md-typeset-a-color: var(--lp-blue-light);
+}
+[data-md-color-scheme=slate][data-md-color-accent=custom] {
+  --md-accent-fg-color: var(--lp-blue-light);
+}
+
+/* 2. Header and tabs: one dark bar in both schemes, joined to the hero -- */
+.md-header, .md-tabs {
+  --md-default-fg-color: #ffffffd9;
+  --md-default-fg-color--light: #ffffff99;
+  --md-default-fg-color--lighter: #ffffff52;
+  --md-default-fg-color--lightest: #ffffff1f;
+  --md-default-bg-color: var(--lp-ink-2);
+  --md-default-bg-color--light: #1d1d20eb;
+  color-scheme: dark;
+  color: var(--md-default-fg-color);
+}
+.md-header { background-color: var(--lp-ink-2); }
+.md-tabs { background-color: var(--lp-ink-2); box-shadow: 0 -1px 0 inset #ffffff14; }
+.md-tabs__item--active { border-bottom-color: var(--lp-blue-light); }
+.md-header--shadow { box-shadow: 0 1px 0 #ffffff14; }
+.md-header__topic:first-child { font-weight: 700; letter-spacing: -0.01em; }
+.md-typeset h1, .md-typeset h2 { font-weight: 700; letter-spacing: -0.02em; }
+
+/* 3. Home hero: always dark, like the GIFs and overview.svg ------------- */
+.lp-hero {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, #3584e455, transparent 60%),
+    radial-gradient(40rem 24rem at -5% 110%, #8ff0a41a, transparent 60%),
+    linear-gradient(180deg, var(--lp-ink-2), var(--lp-ink));
+  border-bottom: 1px solid #ffffff14;
+  padding: 3.5rem 0 3rem;
+}
+.lp-hero::before { /* a faint 4x2 tile grid, the extension's own layout */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(#ffffff08 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff08 1px, transparent 1px);
+  background-size: 25% 50%;
+  mask-image: linear-gradient(180deg, #000, transparent 85%);
+  pointer-events: none;
+}
+.lp-hero .md-grid { position: relative; padding: 0 1.2rem; }
+.lp-hero__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 3rem;
+  align-items: center;
+}
+.lp-hero__eyebrow {
+  margin: 0 0 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lp-green);
+}
+.lp-hero__eyebrow code {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  color: inherit;
+  background: none;
+  padding: 0;
+}
+.lp-hero__title {
+  margin: 0;
+  font-size: clamp(2.2rem, 4.2vw, 3.4rem);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  color: #fff;
+}
+.lp-hero__title span {
+  background: linear-gradient(90deg, var(--lp-blue-light), var(--lp-green));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lp-hero__pitch {
+  margin: 1.2rem 0 1.8rem;
+  max-width: 28rem;
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: #c0c0c8;
+}
+.lp-hero__actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.lp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.7rem 1.1rem;
+  border-radius: 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  transition: transform 0.15s, background-color 0.15s, border-color 0.15s;
+}
+.lp-btn svg { width: 1.05em; height: 1.05em; fill: currentColor; }
+.lp-btn svg.lucide { fill: none; stroke: currentColor; }
+.lp-btn:hover { transform: translateY(-1px); }
+.lp-btn--primary,
+.lp-btn--primary:hover,
+.lp-btn--primary:focus { color: #fff; background: var(--lp-blue); box-shadow: 0 0.4rem 1.4rem #3584e466; }
+.lp-btn--primary:hover { background: #4a92ea; }
+.lp-btn--ghost,
+.lp-btn--ghost:hover,
+.lp-btn--ghost:focus { color: #fff; border: 1px solid #ffffff33; background: #ffffff0d; }
+.lp-btn--ghost:hover { border-color: #ffffff66; background: #ffffff1a; }
+.lp-hero__guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 1.2rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--lp-blue-light);
+}
+.lp-hero__guide:hover, .lp-hero__guide:focus { color: #fff; }
+.lp-hero__guide svg { width: 1em; height: 1em; fill: none; stroke: currentColor; transition: transform 0.15s; }
+.lp-hero__guide:hover svg { transform: translateX(3px); }
+.lp-hero__visual img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.9rem;
+  box-shadow: 0 0 0 1px var(--lp-line), 0 2rem 4rem -1rem #000c, 0 0 6rem -2rem #3584e480;
+}
+
+.lp-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 3.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-ways a {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.9rem;
+  row-gap: 0.15rem;
+  height: 100%;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--lp-line);
+  border-radius: 0.8rem;
+  background: #ffffff08;
+  color: #c0c0c8;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.lp-ways a:hover, .lp-ways a:focus { border-color: var(--lp-blue); background: #3584e414; color: #c0c0c8; }
+.lp-ways__icon {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 0.6rem;
+  background: #3584e426;
+  color: var(--lp-blue-light);
+}
+.lp-ways__icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; }
+.lp-ways strong { color: #fff; font-size: 0.85rem; }
+.lp-ways code, .lp-ways kbd {
+  font-family: var(--md-code-font-family);
+  font-size: 0.9em;
+  padding: 0 0.25em;
+  border-radius: 0.2rem;
+  background: #ffffff14;
+  color: #e6e6eb;
+}
+
+/* 4. Home README: one centered reading column -------------------------- */
+.lp-readme { max-width: 44rem; margin: 0 auto; }
+.lp-readme > h1:first-child { display: none; } /* the hero shows the name */
+.lp-readme > h1:first-child + p { text-align: center; } /* the badges */
+.lp-readme h2 {
+  margin-top: 3rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+}
+
+/* 5. GIFs: rounded and lifted like a GNOME window; they show their own title bars */
+.md-typeset img[src$=".gif"] {
+  display: block;
+  margin: 0.6rem 0 1.2rem;
+  border-radius: 0.75rem;
+  box-shadow: 0 0 0 1px var(--lp-line), 0 1.4rem 3rem -1.2rem #0009;
+}
+
+/* 6. Tables as libadwaita boxed lists ---------------------------------- */
+:root {
+  --lp-card-bg: #ffffff;
+  --lp-card-line: rgb(0 0 6 / 9%);
+  --lp-card-head: rgb(0 0 6 / 4%);
+  --lp-card-shadow: 0 0 0 1px rgb(0 0 6 / 3%), 0 1px 3px 1px rgb(0 0 6 / 7%);
+}
+[data-md-color-scheme=slate] {
+  --lp-card-bg: rgb(255 255 255 / 4%);
+  --lp-card-line: rgb(255 255 255 / 8%);
+  --lp-card-head: rgb(255 255 255 / 5%);
+  --lp-card-shadow: 0 0 0 1px rgb(255 255 255 / 9%);
+}
+.md-typeset table:not([class]) {
+  border: none;
+  border-radius: 0.6rem;
+  background-color: var(--lp-card-bg);
+  box-shadow: var(--lp-card-shadow);
+  font-size: 0.7rem;
+}
+.md-typeset table:not([class]) th {
+  background-color: var(--lp-card-head);
+  color: var(--md-default-fg-color--light);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.md-typeset table:not([class]) td { border-top: 1px solid var(--lp-card-line); }
+.md-typeset table:not([class]) tbody tr:hover { background-color: var(--lp-card-head); box-shadow: none; }
+@media screen and (min-width: 45em) {
+  .md-typeset table:not([class]) td:first-child,
+  .md-typeset table:not([class]) td code { white-space: nowrap; }
+}
+
+/* Narrow screens ------------------------------------------------------- */
+@media screen and (max-width: 59.984375em) {
+  .lp-hero { padding: 2.5rem 0 2rem; }
+  .lp-hero__grid { grid-template-columns: 1fr; gap: 2rem; }
+  .lp-hero__visual { display: none; } /* its small text is unreadable here; the README GIFs follow */
+  .lp-ways { grid-template-columns: 1fr; margin-top: 2rem; gap: 0.6rem; }
+}
+@media screen and (max-width: 29.984375em) {
+  .lp-hero__title { font-size: 1.7rem; }
+  .lp-hero__pitch { font-size: 0.9rem; }
+  .lp-btn { flex: 1 1 100%; justify-content: center; }
+  .lp-ways a { padding: 0.8rem 0.9rem; }
+}
