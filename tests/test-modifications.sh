@@ -8,9 +8,6 @@
 
 source "$(dirname "$0")/test-helper.sh"
 
-# The expected workarea parsing and grid geometry live in their own helper: it
-# is an independent oracle for what the CLI should produce, and the same
-# expectations are pinned to hardcoded pixels in the crate's unit tests.
 source "$(dirname "$0")/geometry-helper.sh"
 
 TEST_WINDOW_TITLE="auto-test:stop-gap"
@@ -31,7 +28,6 @@ spawn_test_window "$TEST_WINDOW_TITLE"
 echo ""
 echo "--- Geometry Tests ---"
 
-# Test: move
 info "Testing: move"
 run_wctl move "$TEST_WINDOW_ID" 100 100
 wait_for_change
@@ -40,7 +36,6 @@ y=$(get_window_field '.frame_rect.y')
 assert_within "$x" 100 "$GEOM_TOLERANCE" "move: window x is at 100"
 assert_within "$y" 100 "$GEOM_TOLERANCE" "move: window y is at 100"
 
-# Test: resize
 info "Testing: resize"
 run_wctl resize "$TEST_WINDOW_ID" 800 600
 wait_for_change
@@ -49,7 +44,6 @@ height=$(get_window_field '.frame_rect.height')
 assert_within "$width" 800 "$GEOM_TOLERANCE" "resize: window width is 800"
 assert_within "$height" 600 "$GEOM_TOLERANCE" "resize: window height is 600"
 
-# Test: move-resize
 info "Testing: move-resize"
 # The rectangle fits a 1280x800 screen: move-resize keeps the frame on the
 # screen, so a larger one would move up on a small screen.
@@ -64,7 +58,6 @@ assert_within "$y" 150 "$GEOM_TOLERANCE" "move-resize: window y is at 150"
 assert_within "$width" 900 "$GEOM_TOLERANCE" "move-resize: window width is 900"
 assert_within "$height" 500 "$GEOM_TOLERANCE" "move-resize: window height is 500"
 
-# Test: place
 info "Testing: place"
 run_wctl place "$TEST_WINDOW_ID" center top 50% 100%
 wait_for_change
@@ -73,17 +66,9 @@ y=$(get_window_field '.frame_rect.y')
 width=$(get_window_field '.frame_rect.width')
 height=$(get_window_field '.frame_rect.height')
 monitor_index=$(get_window_field '.monitor_index')
-workarea=$(gdbus call --session \
-    --dest org.gnome.Shell \
-    --object-path /org/gnome/Shell/Extensions/WindowControl \
-    --method org.gnome.Shell.Extensions.WindowControl.GetWorkarea \
-    "$monitor_index" 2>/dev/null || echo "")
-
-# Parse the workarea with the helper's parser (not a second inline regex).
-parsed_wa=""
-[[ -n "$workarea" ]] && parsed_wa=$(parse_workarea_rect "$workarea" 2>/dev/null || echo "")
+parsed_wa=$(read_workarea "$monitor_index")
 if [[ -z "$parsed_wa" ]]; then
-    fail "place: Could not read/parse workarea for verification (got: '$workarea')"
+    fail "place: Could not read/parse workarea for verification"
 else
     read -r wa_x wa_y wa_w wa_h <<< "$parsed_wa"
     expected_width=$((wa_w / 2))
@@ -177,13 +162,7 @@ echo "--- Tile/Center Tests ---"
 
 # Read the workarea for the test window's monitor once, via the helper's parser.
 tc_monitor=$(get_window_field '.monitor_index')
-tc_workarea_raw=$(gdbus call --session \
-    --dest org.gnome.Shell \
-    --object-path /org/gnome/Shell/Extensions/WindowControl \
-    --method org.gnome.Shell.Extensions.WindowControl.GetWorkarea \
-    "$tc_monitor" 2>/dev/null || echo "")
-tc_wa=""
-[[ -n "$tc_workarea_raw" ]] && tc_wa=$(parse_workarea_rect "$tc_workarea_raw" 2>/dev/null || echo "")
+tc_wa=$(read_workarea "$tc_monitor")
 
 if [[ -z "$tc_wa" ]]; then
     skip "tile/center: could not read workarea (GetWorkarea unavailable?)"
@@ -283,13 +262,8 @@ else
     XDG_CONFIG_HOME="$HEADLESS_SCRATCH/config" run_wctl rules apply "$TEST_WINDOW_ID"
     assert_exit_code 0 "$WCTL_EXIT_CODE" "rules apply: exits 0"
     assert_contains "$WCTL_OUTPUT" "Applied a rule to window $TEST_WINDOW_ID" "rules apply: the rule matched"
-    # A frame request can stay pending in a headless shell until a read wakes it.
     read -r exp_x _ <<< "$(resolve_tile_geometry right "$tc_wa_x" "$tc_wa_y" "$tc_wa_w" "$tc_wa_h")"
-    for _ in $(seq 1 50); do
-        x=$(get_window_field '.frame_rect.x') || true
-        within_tolerance "$x" "$exp_x" "$GEOM_TOLERANCE" && break
-        sleep 0.1
-    done
+    wait_for_window_field '.frame_rect.x' "$exp_x" "$GEOM_TOLERANCE"
     assert_tile_frame "$TEST_WINDOW_ID" right "$tc_wa_x" "$tc_wa_y" "$tc_wa_w" "$tc_wa_h" "rules apply"
     rm -f "$rules_file"
     trap cleanup_test_window EXIT
@@ -301,7 +275,6 @@ fi
 echo ""
 echo "--- Minimize/Maximize Tests ---"
 
-# Test: minimize
 info "Testing: minimize"
 run_wctl minimize "$TEST_WINDOW_ID"
 wait_for_change
@@ -314,7 +287,6 @@ else
     fail "minimize: Window should be minimized (minimized=$minimized, hidden=$hidden)"
 fi
 
-# Test: unminimize
 info "Testing: unminimize"
 run_wctl unminimize "$TEST_WINDOW_ID"
 wait_for_change
@@ -361,30 +333,23 @@ else
     skip "activate --no-animation: the loaded extension does not report the activate-no-animation capability"
 fi
 
-# Test: maximize
 info "Testing: maximize"
 run_wctl maximize "$TEST_WINDOW_ID"
 wait_for_change
 maximized=$(get_window_field '.is_maximized')
 assert_equals "$maximized" "true" "maximize: Window should be maximized"
 
-# Test: a geometry command on a maximized window must refuse, not claim success.
-# mutter drops the frame request while the window is maximized; the extension
-# used to run it anyway and answer true, so wctl printed "Window moved" and
-# exited 0 while nothing moved.
+# A geometry command on a maximized window must refuse, not claim success:
+# mutter drops the frame request.
 info "Testing: geometry refused while maximized"
 before_rect=$(get_window_field '.frame_rect | "\(.x),\(.y),\(.width),\(.height)"')
-# set -e is on, and this command is expected to fail, so capture the status
-# through || rather than letting the assignment abort the suite.
-pinned_status=0
-pinned_output=$("$WCTL" move "$TEST_WINDOW_ID" 100 100 2>&1) || pinned_status=$?
-assert_equals "$pinned_status" "3" "move while maximized: should exit 3 (refused)"
-assert_contains "$pinned_output" "is maximized" "move while maximized: should say why"
+run_wctl move "$TEST_WINDOW_ID" 100 100
+assert_equals "$WCTL_EXIT_CODE" "3" "move while maximized: should exit 3 (refused)"
+assert_contains "$WCTL_OUTPUT" "is maximized" "move while maximized: should say why"
 wait_for_change
 after_rect=$(get_window_field '.frame_rect | "\(.x),\(.y),\(.width),\(.height)"')
 assert_equals "$after_rect" "$before_rect" "move while maximized: geometry unchanged"
 
-# Test: unmaximize
 info "Testing: unmaximize"
 run_wctl unmaximize "$TEST_WINDOW_ID"
 wait_for_change
@@ -394,14 +359,12 @@ assert_equals "$maximized" "false" "unmaximize: Window should not be maximized"
 echo ""
 echo "--- Fullscreen Tests ---"
 
-# Test: fullscreen
 info "Testing: fullscreen"
 run_wctl fullscreen "$TEST_WINDOW_ID"
 wait_for_change
 fullscreen=$(get_window_field '.is_fullscreen')
 assert_equals "$fullscreen" "true" "fullscreen: Window should be fullscreen"
 
-# Test: unfullscreen
 info "Testing: unfullscreen"
 run_wctl unfullscreen "$TEST_WINDOW_ID"
 wait_for_change
@@ -411,28 +374,24 @@ assert_equals "$fullscreen" "false" "unfullscreen: Window should not be fullscre
 echo ""
 echo "--- Above/Sticky Tests ---"
 
-# Test: above on
 info "Testing: above on"
 run_wctl above "$TEST_WINDOW_ID" on
 wait_for_change
 above=$(get_window_field '.is_above')
 assert_equals "$above" "true" "above on: Window should be above"
 
-# Test: above off
 info "Testing: above off"
 run_wctl above "$TEST_WINDOW_ID" off
 wait_for_change
 above=$(get_window_field '.is_above')
 assert_equals "$above" "false" "above off: Window should not be above"
 
-# Test: sticky on
 info "Testing: sticky on"
 run_wctl sticky "$TEST_WINDOW_ID" on
 wait_for_change
 sticky=$(get_window_field '.is_on_all_workspaces')
 assert_equals "$sticky" "true" "sticky on: Window should be on all workspaces"
 
-# Test: sticky off
 info "Testing: sticky off"
 run_wctl sticky "$TEST_WINDOW_ID" off
 wait_for_change
@@ -446,52 +405,38 @@ echo "--- Activation Tests ---"
 # Get another window ID to unfocus our test window
 other_id=$("$WCTL" list --json 2>/dev/null | jq -r --arg id "$TEST_WINDOW_ID" '.[] | select(.id != ($id | tonumber)) | .id' 2>/dev/null | head -1 || echo "")
 
-if [[ -n "$other_id" ]]; then
-    # Unfocus test window
+unfocus_test_window() {
+    [[ -n "$other_id" ]] || return 0
     "$WCTL" activate "$other_id" 2>/dev/null || true
     wait_for_change
-fi
+}
 
-# Test: activate by ID
+unfocus_test_window
+
 info "Testing: activate by ID"
 run_wctl activate "$TEST_WINDOW_ID"
 wait_for_change
 focused=$(get_window_field '.has_focus')
 assert_equals "$focused" "true" "activate: Window should be focused"
 
-# Unfocus again for next test
-if [[ -n "$other_id" ]]; then
-    "$WCTL" activate "$other_id" 2>/dev/null || true
-    wait_for_change
-fi
+unfocus_test_window
 
-# Test: activate by title
 info "Testing: activate by title"
 run_wctl activate -t "$TEST_WINDOW_TITLE"
 wait_for_change
 focused=$(get_window_field '.has_focus')
 assert_equals "$focused" "true" "activate -t: Window should be focused"
 
-# Unfocus again
-if [[ -n "$other_id" ]]; then
-    "$WCTL" activate "$other_id" 2>/dev/null || true
-    wait_for_change
-fi
+unfocus_test_window
 
-# Test: activate by substring
 info "Testing: activate by substring"
 run_wctl activate -s "auto-test"
 wait_for_change
 focused=$(get_window_field '.has_focus')
 assert_equals "$focused" "true" "activate -s: Window should be focused"
 
-# Unfocus again
-if [[ -n "$other_id" ]]; then
-    "$WCTL" activate "$other_id" 2>/dev/null || true
-    wait_for_change
-fi
+unfocus_test_window
 
-# Test: activate by class
 info "Testing: activate by class"
 run_wctl activate -c "kitty"
 wait_for_change
@@ -512,10 +457,7 @@ set_overview_active() {
 }
 for command in activate focus; do
     info "Testing: $command from the overview"
-    if [[ -n "$other_id" ]]; then
-        "$WCTL" activate "$other_id" 2>/dev/null || true
-        wait_for_change
-    fi
+    unfocus_test_window
     set_overview_active true || true
     wait_for_change
     if [[ "$(overview_active)" == "true" ]]; then
@@ -530,12 +472,8 @@ for command in activate focus; do
     wait_for_change
 done
 
-# Test: focus
 info "Testing: focus"
-if [[ -n "$other_id" ]]; then
-    "$WCTL" activate "$other_id" 2>/dev/null || true
-    wait_for_change
-fi
+unfocus_test_window
 run_wctl focus "$TEST_WINDOW_ID"
 wait_for_change
 # focus must actually give our test window keyboard focus, not merely exit 0.
@@ -728,7 +666,6 @@ if [[ "$n_monitors" -ge 2 ]]; then
     # move-to-workspace must not claim a move mutter refused. With the GNOME
     # default workspaces-only-on-primary, a window on a non-primary monitor is
     # held on all workspaces and change_workspace_by_index() declines silently.
-    # MoveToWorkspace used to return true regardless.
     primary_mon=$("$WCTL" monitors --json 2>/dev/null | jq -r 'map(select(.is_primary))[0].index // 0')
     secondary_mon=0
     [[ "$primary_mon" -eq 0 ]] && secondary_mon=1
@@ -774,5 +711,4 @@ if [[ " $list_ids " != *" $TEST_WINDOW_ID "* ]]; then
     TEST_WINDOW_ID=""
 fi
 
-# Print summary
 summary

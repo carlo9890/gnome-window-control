@@ -111,15 +111,9 @@ assert_equals "$(echo "$wa_json" | jq -r '.monitor_index')" "$primary_index" \
     "workarea with no argument uses the primary monitor"
 
 # It must agree with the extension's own GetWorkarea, read independently.
-raw_workarea=$(gdbus call --session \
-    --dest org.gnome.Shell \
-    --object-path /org/gnome/Shell/Extensions/WindowControl \
-    --method org.gnome.Shell.Extensions.WindowControl.GetWorkarea \
-    "$primary_index" 2>/dev/null || echo "")
-parsed_workarea=""
-[[ -n "$raw_workarea" ]] && parsed_workarea=$(parse_workarea_rect "$raw_workarea" 2>/dev/null || echo "")
+parsed_workarea=$(read_workarea "$primary_index")
 if [[ -z "$parsed_workarea" ]]; then
-    fail "workarea: could not read GetWorkarea for verification (got: '$raw_workarea')"
+    fail "workarea: could not read GetWorkarea for verification"
 else
     read -r wa_x wa_y wa_w wa_h <<< "$parsed_workarea"
     assert_equals "$(echo "$wa_json" | jq -r '.x')" "$wa_x" "workarea --json x matches GetWorkarea"

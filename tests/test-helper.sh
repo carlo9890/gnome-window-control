@@ -6,10 +6,8 @@
 #   source "$(dirname "$0")/test-helper.sh"
 #
 
-# Strict mode
 set -euo pipefail
 
-# Track test results
 TESTS_PASSED=0
 TESTS_FAILED=0
 TESTS_SKIPPED=0
@@ -19,10 +17,14 @@ TESTS_SKIPPED=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WCTL="${WCTL:-${SCRIPT_DIR}/../cli/target/release/wctl}"
 
-# Verify wctl exists
 if [[ ! -x "$WCTL" ]]; then
     echo "Error: wctl binary not found or not executable at: $WCTL" >&2
     echo "Build it first: mise run build" >&2
+    exit 1
+fi
+
+if ! command -v jq >/dev/null; then
+    echo "Error: jq not found" >&2
     exit 1
 fi
 
@@ -89,7 +91,6 @@ info() {
 # ============================================================================
 
 # assert_equals VALUE EXPECTED [MESSAGE]
-# Compare two values for equality
 assert_equals() {
     local actual="$1"
     local expected="$2"
@@ -107,7 +108,6 @@ assert_equals() {
 }
 
 # assert_contains HAYSTACK NEEDLE [MESSAGE]
-# Check if output contains a string
 assert_contains() {
     local haystack="$1"
     local needle="$2"
@@ -125,7 +125,6 @@ assert_contains() {
 }
 
 # assert_not_contains HAYSTACK NEEDLE [MESSAGE]
-# Check if output does not contain a string
 assert_not_contains() {
     local haystack="$1"
     local needle="$2"
@@ -143,7 +142,6 @@ assert_not_contains() {
 }
 
 # assert_exit_code EXPECTED ACTUAL [MESSAGE]
-# Check exit code
 assert_exit_code() {
     local expected="$1"
     local actual="$2"
@@ -161,15 +159,9 @@ assert_exit_code() {
 }
 
 # assert_json_valid JSON [MESSAGE]
-# Check if string is valid JSON (requires jq)
 assert_json_valid() {
     local json="$1"
     local msg="${2:-Output should be valid JSON}"
-    
-    if ! command -v jq &>/dev/null; then
-        skip "$msg (jq not available)"
-        return 0
-    fi
     
     if echo "$json" | jq . &>/dev/null; then
         pass "$msg"
@@ -182,7 +174,6 @@ assert_json_valid() {
 }
 
 # assert_matches ACTUAL PATTERN [MESSAGE]
-# Check if output matches a regex pattern
 assert_matches() {
     local actual="$1"
     local pattern="$2"
@@ -238,44 +229,38 @@ within_tolerance() {
     (( diff <= $3 ))
 }
 
-# assert_window_field_within JQ_FIELD EXPECTED TOLERANCE MESSAGE
-# assert_within on a field of the test window, read up to 50 times, 0.1 s
-# apart, until it is within tolerance. For a test that checks which window a
-# command reached, not how fast its frame lands: in a headless GNOME Shell 50.1
-# a frame request has stayed pending for seconds while nothing else woke the
-# shell, and these reads are such a wake-up.
-assert_window_field_within() {
-    local field="$1" expected="$2" tol="$3" msg="$4" actual=""
+# wait_for_window_field JQ_FIELD EXPECTED TOLERANCE
+# Reads a field of the test window up to 50 times, 0.1 s apart, until it is
+# within tolerance. For a test that checks which window a command reached, not
+# how fast its frame lands: in a headless GNOME Shell 50.1 a frame request has
+# stayed pending for seconds while nothing else woke the shell, and these reads
+# are such a wake-up.
+wait_for_window_field() {
+    local field="$1" expected="$2" tol="$3"
     for _ in $(seq 1 50); do
-        actual=$(get_window_field "$field") || true
-        within_tolerance "$actual" "$expected" "$tol" && break
+        within_tolerance "$(get_window_field "$field")" "$expected" "$tol" && return 0
         sleep 0.1
     done
-    assert_within "$actual" "$expected" "$tol" "$msg"
+}
+
+# assert_window_field_within JQ_FIELD EXPECTED TOLERANCE MESSAGE
+# assert_within on a field of the test window, after wait_for_window_field.
+assert_window_field_within() {
+    local field="$1" expected="$2" tol="$3" msg="$4"
+    wait_for_window_field "$field" "$expected" "$tol"
+    assert_within "$(get_window_field "$field")" "$expected" "$tol" "$msg"
 }
 
 # ============================================================================
 # Extension status check
 # ============================================================================
 
-# Check if the Window Control extension is running
-# Returns 0 if running, 1 if not
-check_extension() {
-    local result
-    if result=$(gdbus call --session \
+# Exits the suite as skipped when the extension is not running.
+require_extension() {
+    if ! gdbus call --session \
         --dest org.gnome.Shell \
         --object-path /org/gnome/Shell/Extensions/WindowControl \
-        --method org.gnome.Shell.Extensions.WindowControl.GetFocused 2>&1); then
-        return 0
-    else
-        return 1
-    fi
-}
-
-# Skip all tests if extension is not running
-# Call this at the start of tests that need the extension
-require_extension() {
-    if ! check_extension; then
+        --method org.gnome.Shell.Extensions.WindowControl.GetFocused >/dev/null 2>&1; then
         echo -e "${YELLOW}SKIP${RESET}: Window Control extension is not running"
         echo "Enable the extension in the session under test (docs/RUNNING.md)"
         exit 0
@@ -334,19 +319,7 @@ run_wctl() {
 # Get a window ID from wctl list --json (first window)
 # Returns empty string if no windows
 get_first_window_id() {
-    if ! command -v jq &>/dev/null; then
-        echo ""
-        return
-    fi
-    
-    local json
-    json=$("$WCTL" list --json 2>/dev/null) || true
-    
-    if [[ -n "$json" ]]; then
-        echo "$json" | jq -r '.[0].id // empty' 2>/dev/null || echo ""
-    else
-        echo ""
-    fi
+    "$WCTL" list --json 2>/dev/null | jq -r '.[0].id // empty' 2>/dev/null || true
 }
 
 # ============================================================================
@@ -359,8 +332,7 @@ get_first_window_id() {
 TEST_WINDOW_PID=""
 TEST_WINDOW_ID=""
 
-# Pixel tolerance for geometry assertions. Window managers may nudge position/size
-# by a few pixels (decorations, snapping); a band still fails on a wrong result.
+# Pixel tolerance for assert_within.
 GEOM_TOLERANCE=10
 
 # Wait a moment for state changes to take effect.

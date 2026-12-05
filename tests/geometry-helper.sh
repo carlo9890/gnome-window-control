@@ -24,6 +24,19 @@ parse_workarea_rect() {
     fi
 }
 
+# Print the workarea of MONITOR as "x y width height", or nothing when
+# GetWorkarea fails or its reply does not parse.
+# Usage: read_workarea <MONITOR>
+read_workarea() {
+    local raw
+    raw=$(gdbus call --session \
+        --dest org.gnome.Shell \
+        --object-path /org/gnome/Shell/Extensions/WindowControl \
+        --method org.gnome.Shell.Extensions.WindowControl.GetWorkarea \
+        "$1" 2>/dev/null) || return 0
+    parse_workarea_rect "$raw" 2>/dev/null || true
+}
+
 # Resolve a 4x2 grid tile position into "x y width height" for a given workarea.
 # Usage: resolve_tile_geometry <POSITION> <WA_X> <WA_Y> <WA_W> <WA_H>
 resolve_tile_geometry() {
