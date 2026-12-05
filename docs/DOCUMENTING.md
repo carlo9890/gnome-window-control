@@ -71,6 +71,8 @@ each step and restates none.
   and extensions.gnome.org as the second.
 - The Pages site renders `README.md` and every page here. Add a new page to
   `nav` in `mkdocs.yml`.
+- The site serves `README.md` as its home page. Write no link text in it that
+  is true on GitHub only, such as "on GitHub".
 
 ## Images
 
