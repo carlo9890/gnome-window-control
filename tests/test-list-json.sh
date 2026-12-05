@@ -29,10 +29,9 @@ else
     echo "  Output starts with: ${WCTL_OUTPUT:0:20}"
 fi
 
-# The query runner spawns no window, so a guest session reached over SSH has none.
 window_count=$(echo "$WCTL_OUTPUT" | jq 'length')
 if [[ "$window_count" -eq 0 ]]; then
-    pass "No windows returned (empty array)"
+    fail "Expected at least one window"
 else
     pass "At least one window returned (count: $window_count)"
 

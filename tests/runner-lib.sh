@@ -45,9 +45,12 @@ run_suite() {
     output=$("$1" 2>&1)
     exit_code=$?
 
-    passed=$(echo "$output" | grep -oP 'Passed:\s*\K[0-9]+' | tail -1 || echo 0)
-    failed=$(echo "$output" | grep -oP 'Failed:\s*\K[0-9]+' | tail -1 || echo 0)
-    skipped=$(echo "$output" | grep -oP 'Skipped:\s*\K[0-9]+' | tail -1 || echo 0)
+    passed=$(echo "$output" | grep -oP 'Passed:\s*\K[0-9]+' | tail -1)
+    failed=$(echo "$output" | grep -oP 'Failed:\s*\K[0-9]+' | tail -1)
+    skipped=$(echo "$output" | grep -oP 'Skipped:\s*\K[0-9]+' | tail -1)
+    passed=${passed:-0}
+    failed=${failed:-0}
+    skipped=${skipped:-0}
 
     TOTAL_PASSED=$((TOTAL_PASSED + passed))
     TOTAL_FAILED=$((TOTAL_FAILED + failed))
