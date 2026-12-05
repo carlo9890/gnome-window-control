@@ -3,6 +3,7 @@
 [![Build](https://github.com/carlo9890/gnome-window-control/actions/workflows/build.yml/badge.svg)](https://github.com/carlo9890/gnome-window-control/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/carlo9890/gnome-window-control)](https://github.com/carlo9890/gnome-window-control/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/carlo9890/gnome-window-control)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-site-3584e4)](https://carlo9890.github.io/gnome-window-control/)
 
 List, move and tile windows on GNOME Shell from a script, a rules file, or the
 keyboard. It works on Wayland, where `wmctrl` and `xdotool` reach only
@@ -60,7 +61,8 @@ window titles and move, resize or close your windows. Read the
 
 ## User guide
 
-The [user guide](docs/user-guide/README.md) covers the rest.
+The [user guide](docs/user-guide/README.md) covers the rest. Search it on the
+[docs site](https://carlo9890.github.io/gnome-window-control/docs/user-guide/).
 
 ## Contributing
 
