@@ -163,6 +163,7 @@ const UNMAXIMIZE_SETTLE_MS = 1000;
 // answer comes. It is shorter than the 3 s wait of `wctl center` and
 // `--settled`, so they see it end. A window that answers within it lands as
 // asked; a later answer can undo what ran after it.
+// docs/user-guide/dbus.md quotes this value.
 export const ANSWER_WAIT_MS = 2000;
 
 // Unmaximize, then call `settled(true)` after the next 'size-changed' or

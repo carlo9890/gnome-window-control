@@ -225,7 +225,7 @@ fn every_window_taking_command_rejects_a_non_numeric_id() {
     expect_die("Window ID must be a number", &["focus", "abc"]);
     expect_die("Window ID must be a number", &["info", "abc"]);
     // A negative number is a bad ID, not an unknown option: the wording is a
-    // contract (0009).
+    // contract (docs/decisions/0009-wctl-parses-its-arguments-by-hand.md).
     expect_die("Window ID must be a number", &["focus", "-1"]);
     expect_die("Window ID must be a number", &["minimize", "-1"]);
     expect_die("Window ID must be a number", &["tile", "abc", "center"]);
