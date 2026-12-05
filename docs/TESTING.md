@@ -150,6 +150,7 @@ shell ([RUNNING.md](RUNNING.md#hard-rules)).
 
 Which change brings in which column:
 
+- `mise run ci`: a file under `cli/` or `tests/vectors/`, or `.mise.toml`.
 - Source scan (`./tests/check-source-rules.sh`): a `.js` or `.rs` file under
   `window-control@carlo9890.github.io/` or `cli/`, or the script itself.
 - Rules grammar: `rules-format.js`, `cli/src/rules.rs`, `tests/vectors/`.
