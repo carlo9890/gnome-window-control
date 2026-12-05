@@ -51,8 +51,8 @@ gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
   --method org.gnome.Shell.Extensions.EnableExtension window-control@carlo9890.github.io
 ```
 
-- Enable over D-Bus. `gnome-extensions enable` writes the real dconf, the real
-  shell reacts, and it has left the real session's extension INACTIVE.
+- Enable over D-Bus. `gnome-extensions enable` writes the real dconf, and the
+  real shell can then set its extension INACTIVE.
 - A shell without `--nested` (GNOME 50 and later) makes `start-nested.sh`
   refuse: use the [headless session](#headless-session-no-window-on-the-real-screen).
 - To get the nested bus address again, read it from the process:
@@ -187,7 +187,7 @@ $W info <ID> --json          # read the state back after a command
 gdbus call --session --dest org.gnome.Shell \
   --object-path /org/gnome/Shell/Extensions/WindowControl \
   --method org.gnome.Shell.Extensions.WindowControl.ListDetailed
-./scripts/debug-dbus.sh      # every method once; refuses the login bus
+./scripts/debug-dbus.sh      # the window-action methods; refuses the login bus
 ```
 
 `debug-dbus.sh` changes the first window it lists. Its guard compares address

@@ -1,7 +1,5 @@
 # Security model
 
-Read this before you enable the extension.
-
 **Any application in your session can call the extension.** It exports its
 D-Bus object on GNOME Shell's own bus name. The session bus has no access
 control between processes of one user, so the extension cannot limit who

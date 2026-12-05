@@ -5,8 +5,6 @@ the rules file and the keyboard shortcuts.
 
 ![wctl commands, a rules.json rule, and the numpad shortcuts that tile a window on a 4x2 grid](../images/overview.svg)
 
-Start with [Getting started](getting-started.md).
-
 ## Find it by task
 
 | I want to... | Read |

@@ -207,11 +207,8 @@ restores a maximized window or moves it to another monitor, it says so instead
 of a rectangle. It moves nothing. The extension must
 run.
 
-`wctl rules test` and `wctl rules apply` exit 5 when the extension lacks the
-capability they need; see
-[Keys that need a newer extension](#keys-that-need-a-newer-extension).
-
-They leave out any other file that the extension does not use, with a warning.
+`wctl rules test` and `wctl rules apply` leave out, with a warning, any rules
+file that the extension does not use.
 
 ## Resetting windows to their rules
 

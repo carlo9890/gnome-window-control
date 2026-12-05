@@ -23,9 +23,7 @@ One GNOME Shell extension, three ways to use it:
 Install the extension zip from
 [GitHub Releases](https://github.com/carlo9890/gnome-window-control/releases/latest),
 or from [extensions.gnome.org](https://extensions.gnome.org/extension/10886/window-control/).
-extensions.gnome.org can lag behind; install from GitHub Releases when its
-version lacks a feature you need. Then install `wctl`.
-[Install](docs/user-guide/install.md) has the steps.
+Then install `wctl`. [Install](docs/user-guide/install.md) has the steps.
 
 ## First use
 
@@ -62,9 +60,7 @@ window titles and move, resize or close your windows. Read the
 
 ## User guide
 
-The [user guide](docs/user-guide/README.md) covers the rest: install, the
-concepts, `wctl`, the rules file, the shortcuts and preferences, the D-Bus
-interface, security, and troubleshooting.
+The [user guide](docs/user-guide/README.md) covers the rest.
 
 ## Contributing
 
