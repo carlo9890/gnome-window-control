@@ -12,7 +12,7 @@ import { buildShortcutsPage } from './prefs/shortcuts-page.js';
 export default class WindowControlPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_default_size(720, 780);
+        window.set_default_size(720, 700);
         window.search_enabled = false;
         window.add(this._buildGeneralPage(settings));
         window.add(buildShortcutsPage(window, settings));
@@ -23,8 +23,8 @@ export default class WindowControlPreferences extends ExtensionPreferences {
         const page = new Adw.PreferencesPage({ title: 'General', icon_name: 'preferences-system-symbolic' });
         const group = new Adw.PreferencesGroup({ title: 'Top Bar' });
         const row = new Adw.SwitchRow({
-            title: 'Show Icon in the Top Bar',
-            subtitle: 'A menu to apply the rules again and to open this window',
+            title: 'Show Icon',
+            subtitle: 'Its menu applies the rules again and opens the preferences',
         });
         settings.bind('show-indicator', row, 'active', Gio.SettingsBindFlags.DEFAULT);
         group.add(row);

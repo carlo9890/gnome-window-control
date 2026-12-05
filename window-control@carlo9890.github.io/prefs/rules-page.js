@@ -44,7 +44,9 @@ export class RulesEditor {
         // holds EXAMPLE.
         this._savedText = null;
         this._loadedText = null;
-        this._result = { ok: false };
+        this._result = { ok: false, message: '', line: null };
+        // The message of the last failed read of rules.json, or null.
+        this._readError = null;
         this._checkId = 0;
         this._diskId = 0;
         this._diskToast = null;
@@ -108,9 +110,12 @@ export class RulesEditor {
             left_margin: 12,
             right_margin: 12,
         });
+        view.update_property([Gtk.AccessibleProperty.LABEL], [RULES_FILE]);
         const scrolled = new Gtk.ScrolledWindow({
             child: view,
-            min_content_height: 320,
+            propagate_natural_height: true,
+            min_content_height: 160,
+            max_content_height: 480,
             css_classes: ['card'],
             margin_bottom: 12,
         });
@@ -129,7 +134,7 @@ export class RulesEditor {
         this._dropInGroup = new Adw.PreferencesGroup({
             title: 'Rule Files from Other Programs',
             description: GLib.markup_escape_text(
-                `In ${displayPath(this._dropInDir)}. A rule in ${RULES_FILE} wins over them. Read only here.`, -1),
+                `${displayPath(this._dropInDir)}. Read-only. Rules in ${RULES_FILE} take priority.`, -1),
             visible: false,
         });
         return this._dropInGroup;
@@ -138,7 +143,7 @@ export class RulesEditor {
     _buildApplyGroup() {
         const group = new Adw.PreferencesGroup();
         this._applyRow = new Adw.ActionRow({
-            title: 'Apply Rules Again',
+            title: 'Apply Rules to Open Windows',
         });
         this._applyButton = new Gtk.Button({ label: 'Apply', valign: Gtk.Align.CENTER });
         this._applyButton.connect('clicked', () => this._apply());
@@ -147,7 +152,7 @@ export class RulesEditor {
         return group;
     }
 
-    // [name, subtitle] per drop-in file. A missing rules.d has none.
+    // [name, subtitle, valid] per drop-in file. A missing rules.d has none.
     _readDropIns() {
         let infos;
         try {
@@ -156,15 +161,16 @@ export class RulesEditor {
         } catch (e) {
             if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
                 return [];
-            return [[DROPIN_DIR, `Cannot read: ${e.message}`]];
+            return [[DROPIN_DIR, `Cannot read: ${e.message}`, false]];
         }
         // Following symlinks, as the extension does, so a FIFO is never opened.
         return dropInNames(regularFileNames(infos)).map(name => {
             try {
                 const [, bytes] = this._dropInDir.get_child(name).load_contents(null);
-                return [name, ruleSummary(decode(bytes))];
+                const text = decode(bytes);
+                return [name, ruleSummary(text), checkRules(text).ok];
             } catch (e) {
-                return [name, `Cannot read: ${e.message}`];
+                return [name, `Cannot read: ${e.message}`, false];
             }
         });
     }
@@ -172,12 +178,19 @@ export class RulesEditor {
     _loadDropIns() {
         for (const row of this._dropInRows)
             this._dropInGroup.remove(row);
-        this._dropInRows = this._readDropIns().map(([name, subtitle]) => {
+        this._dropInRows = this._readDropIns().map(([name, subtitle, valid]) => {
             const row = new Adw.ActionRow({
                 title: GLib.markup_escape_text(name, -1),
                 subtitle: GLib.markup_escape_text(subtitle, -1),
                 subtitle_selectable: true,
             });
+            if (!valid) {
+                row.add_prefix(new Gtk.Image({
+                    icon_name: 'dialog-error-symbolic',
+                    css_classes: ['error'],
+                    valign: Gtk.Align.CENTER,
+                }));
+            }
             this._dropInGroup.add(row);
             return row;
         });
@@ -191,6 +204,7 @@ export class RulesEditor {
             text = readText(this._file);
         } catch (e) {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
+            this._readError = e.message;
             // At the first load the buffer is empty and there is nothing
             // to save: Apply must stay usable for the drop-in rules.
             this._savedText ??= '';
@@ -198,6 +212,7 @@ export class RulesEditor {
             this._syncButtons();
             return;
         }
+        this._readError = null;
         this._savedText = text ?? '';
         this._loadedText = text ?? EXAMPLE;
         this._buffer.text = this._loadedText;
@@ -217,6 +232,7 @@ export class RulesEditor {
                 this._toast(`Cannot save ${RULES_FILE}: ${e.message}`);
             return;
         }
+        this._readError = null;
         this._savedText = text;
         this._loadedText = text;
         this._syncButtons();
@@ -277,8 +293,11 @@ export class RulesEditor {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
             return;
         }
-        if (text === this._savedText)
+        this._readError = null;
+        if (text === this._savedText) {
+            this._syncButtons();
             return;
+        }
         if (this._buffer.text === this._loadedText) {
             this._load();
             return;
@@ -317,20 +336,8 @@ export class RulesEditor {
         const [start, end] = this._buffer.get_bounds();
         this._buffer.remove_tag(this._errorTag, start, end);
         this._result = checkRules(this._buffer.text);
-        if (this._result.ok) {
-            const { count } = this._result;
-            this._statusIcon.icon_name = 'object-select-symbolic';
-            this._statusIcon.css_classes = ['success'];
-            this._statusRow.title = `Valid, ${rulesLabel(count)}`;
-        } else {
-            this._statusIcon.icon_name = 'dialog-error-symbolic';
-            this._statusIcon.css_classes = ['error'];
-            const { line, message } = this._result;
-            this._statusRow.title = line ? `Error on line ${line}` : 'Error';
-            this._statusRow.subtitle = GLib.markup_escape_text(message, -1);
-            if (line)
-                this._markLine(line);
-        }
+        if (!this._result.ok && this._result.line)
+            this._markLine(this._result.line);
         this._syncButtons();
     }
 
@@ -352,11 +359,35 @@ export class RulesEditor {
         this._saveButton.sensitive = modified && checked && this._result.ok;
         this._revertButton.sensitive = edited;
         this._applyButton.sensitive = !(modified && edited);
-        if (this._result.ok)
-            this._statusRow.subtitle = modified ? 'Not saved' : '';
+        this._syncStatus(modified, edited);
         this._applyRow.subtitle = modified && edited
-            ? `Save the changes first: this applies the saved ${RULES_FILE} and the files in ${DROPIN_DIR}`
-            : 'Place every open window by the saved rules of all files, as a new window is placed';
+            ? 'Save your changes first'
+            : 'Uses the saved rules of all files';
+    }
+
+    _syncStatus(modified, edited) {
+        const error = this._readError !== null || !this._result.ok;
+        this._statusIcon.icon_name = error ? 'dialog-error-symbolic' : 'object-select-symbolic';
+        this._statusIcon.css_classes = [error ? 'error' : 'success'];
+        if (this._readError !== null) {
+            this._statusRow.title = `Cannot read ${RULES_FILE}`;
+            this._statusRow.subtitle = GLib.markup_escape_text(this._readError, -1);
+        } else if (this._result.ok) {
+            this._statusRow.title = `Valid, ${rulesLabel(this._result.count)}`;
+            this._statusRow.subtitle = this._statusSubtitle(modified, edited);
+        } else {
+            const { line, message } = this._result;
+            this._statusRow.title = line ? `Error on line ${line}` : 'Error';
+            this._statusRow.subtitle = GLib.markup_escape_text(message, -1);
+        }
+    }
+
+    _statusSubtitle(modified, edited) {
+        if (!modified)
+            return '';
+        if (this._loadedText === EXAMPLE && this._savedText === '' && !edited)
+            return `Example only. ${RULES_FILE} does not exist. Save to create it.`;
+        return 'Not saved';
     }
 
     _apply() {

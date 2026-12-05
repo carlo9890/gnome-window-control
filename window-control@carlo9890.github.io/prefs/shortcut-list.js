@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-// The shortcut rows of the preferences window, in numpad order, and the rule
-// for a key the capture accepts. Imports nothing, so a plain gjs check can
-// test it.
+// The shortcut rows of the preferences window, in numpad order, the rule for
+// a key the capture accepts and the name it stores, and the accelerator text
+// the rows show. Imports
+// nothing, so a plain gjs check can test it.
 
 export const SHORTCUT_GROUPS = [
     {
         title: 'Tile the Focused Window',
-        description: 'The 4x2 grid that rules.json and wctl tile use',
+        description: 'Four columns and two rows. The center tiles span the two middle columns. Rules use the same tiles.',
         keys: [
             ['tile-top-left', 'Top Left'],
             ['tile-top-center', 'Top Center'],
@@ -33,4 +34,45 @@ export const SHORTCUT_GROUPS = [
 // other than Shift would stop that key from typing anywhere.
 export function needsModifier(mods, shiftMask) {
     return (mods & ~shiftMask) === 0;
+}
+
+// The Num-Lock-off name of each numpad key, every alias of its keyval
+// included, to the name of its digit. The settings hold the Num-Lock-off names
+// (KP_Home), which fire with Num Lock on or off; the rows show the digit, as
+// docs/user-guide/shortcuts.md says. The first alias of a digit is the name the
+// capture stores.
+const NUMPAD_DIGITS = {
+    KP_Insert: 'KP_0',
+    KP_End: 'KP_1',
+    KP_Down: 'KP_2',
+    KP_Page_Down: 'KP_3', KP_Next: 'KP_3',
+    KP_Left: 'KP_4',
+    KP_Begin: 'KP_5',
+    KP_Right: 'KP_6',
+    KP_Home: 'KP_7',
+    KP_Up: 'KP_8',
+    KP_Page_Up: 'KP_9', KP_Prior: 'KP_9',
+    KP_Delete: 'KP_Decimal',
+};
+
+const NUMPAD_KEYS = {};
+for (const [keyName, digit] of Object.entries(NUMPAD_DIGITS))
+    NUMPAD_KEYS[digit] ??= keyName;
+
+function renameKey(accelerator, names) {
+    const keyStart = accelerator.lastIndexOf('>') + 1;
+    const keyName = accelerator.slice(keyStart);
+    return accelerator.slice(0, keyStart) + (names[keyName] ?? keyName);
+}
+
+// The accelerator with a numpad key under the name of its digit, for display
+// only: the settings keep the name they hold.
+export function displayAccelerator(accelerator) {
+    return renameKey(accelerator, NUMPAD_DIGITS);
+}
+
+// The accelerator to store for a captured chord: a digit pressed with Num Lock
+// on (KP_7) becomes the Num-Lock-off name (KP_Home).
+export function storedAccelerator(accelerator) {
+    return renameKey(accelerator, NUMPAD_KEYS);
 }
