@@ -189,16 +189,12 @@ class UnmaximizeWait {
             win.connect('size-changed', () => this._settleFromIdle()),
             win.connect('unmanaged', () => this._finish(false)),
         ];
-        this._timeoutId = this._sources.addTimeout(UNMAXIMIZE_SETTLE_MS, () => {
-            this._timeoutId = 0;
-            this._settleFromIdle();
-        });
+        this._sources.addTimeout(UNMAXIMIZE_SETTLE_MS, () => this._settleFromIdle());
         unmaximizeWindow(win);
     }
 
     destroy() {
         this._sources.clear();
-        this._timeoutId = 0;
         this._idleId = 0;
         for (const id of this._signalIds)
             this._win.disconnect(id);

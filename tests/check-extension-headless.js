@@ -1027,7 +1027,7 @@ export class PopupSeparatorMenuItem {}
         const wait = placer._pending.get(win)?.wait;
         check('a maximized window gets an UnmaximizeWait', wait !== undefined && win.handlerCount() > 0,
             `${win.handlerCount()} handler(s)`);
-        const timeoutId = wait?._timeoutId ?? 0;
+        const [timeoutId = 0] = wait?._sources._ids ?? [];
         keybindings.disable();
         placer.destroy();
         check('destroy() leaves no handler on the window', win.handlerCount() === 0,
@@ -1858,7 +1858,7 @@ export class PopupSeparatorMenuItem {}
             const maximized = createWindow({ id: 90, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
             maximized.map();
             extension._keybindings._tile('tile-left', maximized, 'left');
-            const pendingTimer = extension._placer._pending.get(maximized)?.wait?._timeoutId ?? 0;
+            const [pendingTimer = 0] = extension._placer._pending.get(maximized)?.wait?._sources._ids ?? [];
             check('a shortcut on a maximized window leaves a placement pending', pendingTimer !== 0,
                 `source ${pendingTimer}`);
             // Each owner clears its own SourceSet in its own teardown.
