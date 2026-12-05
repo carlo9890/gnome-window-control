@@ -6,7 +6,7 @@
 // The format contract is docs/specs/RULES-JSON.md.
 
 // rules.json match key -> matchPredicate() kind.
-export const MATCH_KINDS = {
+const MATCH_KINDS = {
     class: 'class',
     title: 'title',
     substr: 'substring',
@@ -41,7 +41,7 @@ export const TILE_CELLS = {
     'wide-right': [1, 3, 0, 1],
 };
 
-export const CENTER_AXES = ['horizontal', 'vertical', 'both'];
+const CENTER_AXES = ['horizontal', 'vertical', 'both'];
 
 // The position the "cycle wide" shortcut moves a window to next: wide-right,
 // unless the frame already is wide-right, then wide-left. Decided from the
@@ -60,11 +60,11 @@ export function nextWidePosition(frame, workarea) {
     return isWideRight ? 'wide-left' : 'wide-right';
 }
 
-export const RULE_KEYS = ['match', 'place', 'tile', 'center', 'workspace', 'monitor', 'overlay'];
+const RULE_KEYS = ['match', 'place', 'tile', 'center', 'workspace', 'monitor', 'overlay'];
 
 // `place` tokens are resolved against this at load time, so a grammar error is
 // reported when the file is read rather than when a window first appears.
-export const PROBE_WORKAREA = { x: 0, y: 0, width: 1000, height: 1000 };
+const PROBE_WORKAREA = { x: 0, y: 0, width: 1000, height: 1000 };
 
 // Shared by WaitForWindow, ActivateBy* and rules.json, so they agree on which
 // window a value names. Returns null for an unknown kind, a value that would
@@ -123,7 +123,7 @@ const INT32_MIN = -2147483648;
 
 // WIDTH/HEIGHT: positive pixels, or a percentage of the workarea that does not
 // floor to zero. Null when the token is neither.
-export function resolvePlaceSize(token, baseSize) {
+function resolvePlaceSize(token, baseSize) {
     if (/^[1-9][0-9]*$/.test(token))
         return Number(token) <= INT32_MAX ? Number(token) : null;
     const percent = /^([0-9]+)%$/.exec(token);
@@ -136,7 +136,7 @@ export function resolvePlaceSize(token, baseSize) {
 
 // X/Y: pixels, or one of the three alignment keywords of the axis resolved
 // against the workarea and the window's own size. Null for anything else.
-export function resolvePlacePosition(token, keywords, workareaPos, workareaSize, windowSize) {
+function resolvePlacePosition(token, keywords, workareaPos, workareaSize, windowSize) {
     if (/^-?[0-9]+$/.test(token))
         return Number(token) >= INT32_MIN && Number(token) <= INT32_MAX ? Number(token) : null;
     const [start, center, end] = keywords;
@@ -228,7 +228,7 @@ function compileIndex(rule, key, label) {
 
 // Turn one rule into predicates and an action, or throw with a message that
 // names the offending key.
-export function compileRule(rule, index) {
+function compileRule(rule, index) {
     const label = `rules[${index}]`;
     if (!isPlainObject(rule))
         throw new Error(`${label}: must be an object`);

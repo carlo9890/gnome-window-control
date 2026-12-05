@@ -49,7 +49,7 @@ function inodeOf(info) {
     return info.get_attribute_as_string('unix::inode');
 }
 
-// The text, etag and inode of `file`, or null when it does not exist. A file
+// The bytes, etag and inode of `file`, or null when it does not exist. A file
 // that exists and cannot be read is refused: a failed save could not put it
 // back.
 function loadOld(file) {

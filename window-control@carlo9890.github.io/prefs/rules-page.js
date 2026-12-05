@@ -10,7 +10,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import { dropInNames } from '../rules-format.js';
-import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch } from '../rules-files.js';
+import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
 import { checkRules, ruleSummary, rulesLabel } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
 
@@ -139,7 +139,6 @@ export class RulesEditor {
         const group = new Adw.PreferencesGroup();
         this._applyRow = new Adw.ActionRow({
             title: 'Apply Rules Again',
-            subtitle: 'Place every open window by the saved rules of all files, as a new window is placed',
         });
         this._applyButton = new Gtk.Button({ label: 'Apply', valign: Gtk.Align.CENTER });
         this._applyButton.connect('clicked', () => this._apply());
@@ -163,7 +162,7 @@ export class RulesEditor {
         return dropInNames(regularFileNames(infos)).map(name => {
             try {
                 const [, bytes] = this._dropInDir.get_child(name).load_contents(null);
-                return [name, ruleSummary(new TextDecoder().decode(bytes))];
+                return [name, ruleSummary(decode(bytes))];
             } catch (e) {
                 return [name, `Cannot read: ${e.message}`];
             }

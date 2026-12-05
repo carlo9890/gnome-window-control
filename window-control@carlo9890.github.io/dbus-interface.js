@@ -78,8 +78,6 @@ export const DBUS_INTERFACE_XML = `
       <arg type="s" direction="out" name="wm_class"/>
     </method>
 
-    <!-- Geometry Methods -->
-
     <!--
       ERRORS RAISED BY NAME
 
@@ -188,8 +186,6 @@ export const DBUS_INTERFACE_XML = `
       <arg type="i" direction="out" name="height"/>
     </method>
 
-    <!-- State Methods -->
-
     <!--
       false also for a window the shell does not let minimize, a skip-taskbar
       one for example, unless it is minimized already.
@@ -281,8 +277,6 @@ export const DBUS_INTERFACE_XML = `
       <arg type="b" direction="out" name="success"/>
     </method>
 
-    <!-- Workspace and Monitor Methods -->
-
     <!-- A JSON array of {index, name, is_active, window_count}. -->
     <method name="ListWorkspaces">
       <arg type="s" direction="out" name="workspaces_json"/>
@@ -315,17 +309,12 @@ export const DBUS_INTERFACE_XML = `
       <arg type="b" direction="out" name="success"/>
     </method>
 
-    <!-- Event Methods -->
-
     <!--
       Replies once a window matching the selector is shown (mapped and placed
       by mutter). kind is "class", "title", "substring" or "pid"; timeout_ms
       > 0; window_id is 0 on timeout. An already shown matching window returns
       at once. The reply waits for the show because mutter's initial placement
       overrides a geometry request made before it.
-      Invalid arguments raise org.freedesktop.DBus.Error.InvalidArgs;
-      disabling the extension while a call is pending raises
-      org.gnome.Shell.Extensions.WindowControl.Disabled.
       A pending call whose caller leaves the bus is dropped without a reply.
     -->
     <method name="WaitForWindow">
@@ -345,10 +334,6 @@ export const DBUS_INTERFACE_XML = `
       asynchronous and get_frame_rect() read straight after it still returns
       the old rect. The quiet period is not a promise: a client can resize
       itself again later.
-      Raises WindowControl.NotFound if the window does not exist or closes
-      while waiting, WindowControl.Timeout if the frame never settles,
-      org.freedesktop.DBus.Error.InvalidArgs for bad arguments, and
-      WindowControl.Disabled if the extension is disabled while pending.
       A pending call whose caller leaves the bus is dropped without a reply.
     -->
     <method name="WaitForGeometry">
