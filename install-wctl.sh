@@ -46,7 +46,6 @@ else
     RESET=''
 fi
 
-# Parse arguments
 MODE="auto"
 if [[ $# -gt 1 ]]; then
     echo -e "${RED}Error:${RESET} unexpected argument: $2" >&2
@@ -87,7 +86,6 @@ fi
 
 echo "Installing wctl..."
 
-# Create ~/.local/bin if it doesn't exist
 if [[ ! -d "$INSTALL_DIR" ]]; then
     echo "Creating $INSTALL_DIR..."
     mkdir -p "$INSTALL_DIR"
@@ -122,15 +120,11 @@ fetch() {
     fi
 }
 
-# Determine source
-WCTL_SOURCE=""
-
 if [[ "$MODE" == "local" ]]; then
     if [[ -z "$SCRIPT_DIR" ]]; then
         echo -e "${RED}Error:${RESET} --local needs the script run from a checkout, not piped into bash."
         exit 1
     fi
-    # Force local: build unless a binary is already there
     [[ -f "$LOCAL_BINARY" ]] || build_local
     if [[ -f "$LOCAL_BINARY" ]]; then
         WCTL_SOURCE="$LOCAL_BINARY"
@@ -139,10 +133,8 @@ if [[ "$MODE" == "local" ]]; then
         exit 1
     fi
 elif [[ "$MODE" == "download" ]]; then
-    # Force download
     WCTL_SOURCE="download"
-elif [[ "$MODE" == "auto" ]]; then
-    # Auto: use a local build if there is one, else download
+else
     if [[ -f "$LOCAL_BINARY" ]]; then
         WCTL_SOURCE="$LOCAL_BINARY"
     else
@@ -150,7 +142,6 @@ elif [[ "$MODE" == "auto" ]]; then
     fi
 fi
 
-# Install from source
 if [[ "$WCTL_SOURCE" == "download" ]]; then
     # The published asset is a static x86_64 binary; nothing else is built yet.
     arch=$(uname -m)
@@ -210,7 +201,6 @@ fi
 
 echo -e "${GREEN}Successfully installed wctl to $INSTALL_DIR/wctl${RESET}"
 
-# Check if ~/.local/bin is in PATH
 if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
     echo ""
     echo -e "${YELLOW}Warning:${RESET} $INSTALL_DIR is not in your PATH."

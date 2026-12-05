@@ -1,7 +1,6 @@
 # Contributing to GNOME Window Control
 
-This file is the entry point for human contributors. It points to the doc that
-owns each step. AI agents start from [AGENTS.md](AGENTS.md).
+AI agents start from [AGENTS.md](AGENTS.md).
 
 ## Getting started
 

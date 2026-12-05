@@ -1,7 +1,5 @@
 # Concepts
 
-The other pages of this guide use these terms.
-
 ## Selectors
 
 A command that takes a window accepts a selector in place of an ID:

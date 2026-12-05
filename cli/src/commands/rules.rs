@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::fail::{Fail, Result};
-use crate::geometry::Rect;
 use crate::model::{self, Ctx};
 use crate::rules;
 
@@ -290,8 +289,8 @@ fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
 /// rules.json, then each drop-in file beside it, each loaded on its own as
 /// the extension loads it. What a file that does not load means is the
 /// subcommand's to decide. With a drop-in file, a validation message of
-/// rules.json names its path, as a drop-in's does; without one it reads as it
-/// did before rules.d existed.
+/// rules.json names its path, as a drop-in's does; without one it names no
+/// file.
 ///
 /// A rules.d that cannot be listed is a warning: the extension still loads
 /// rules.json then.
@@ -324,8 +323,8 @@ struct LoadedFiles {
 
 /// The files of the load order that load, for `list`, `test` and `apply`. One
 /// that does not is named in a warning and left out, as the extension leaves
-/// it out. rules.json without a drop-in file fails instead, as it did before
-/// rules.d existed. An absent file has no rules.
+/// it out. rules.json without a drop-in file fails instead. An absent file has
+/// no rules.
 fn loaded_files(user_file: &Path) -> Result<LoadedFiles> {
     let order = load_order(user_file);
     let alone = order.len() == 1;
@@ -376,22 +375,16 @@ fn files_of(file: Option<PathBuf>) -> Result<(PathBuf, LoadedFiles)> {
     Ok((path, loaded))
 }
 
-/// What reading the rules file produced.
-enum Loaded {
-    /// The file does not exist. Not an error: an absent file means no rules.
-    Absent,
-    Present {
-        bytes: Vec<u8>,
-    },
-}
-
+/// The bytes of the rules file, or None when it does not exist. Not an error:
+/// an absent file means no rules.
+///
 /// The extension's own rules.json is refused before it is opened when it is
 /// no regular file, as the extension skips it: a read of a FIFO does not
 /// finish while nothing writes to it. An explicit `--file` may be a pipe, as
 /// in `--file <(...)`. `metadata` follows a symlink.
-fn read_file(path: &Path) -> Result<Loaded> {
+fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
     match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Loaded::Absent),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Ok(metadata)
             if !metadata.is_file() && default_path().is_ok_and(|user_file| user_file == path) =>
         {
@@ -403,8 +396,8 @@ fn read_file(path: &Path) -> Result<Loaded> {
         _ => {}
     }
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Loaded::Present { bytes }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Loaded::Absent),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Fail::error(format!("Cannot read {}: {e}", path.display()))),
     }
 }
@@ -507,8 +500,8 @@ fn check_file(path: &Path, rules: Result<Option<RuleFile>>, json: bool) -> Resul
 /// `check` of rules.json and the drop-in files, in load order. Every file is
 /// reported before the verdict, so one broken file does not hide another.
 ///
-/// With `--json`, the top-level fields describe rules.json alone, as they did
-/// before rules.d existed, and each drop-in reports its own in `dropins`.
+/// With `--json`, the top-level fields describe rules.json alone, and each
+/// drop-in reports its own in `dropins`.
 fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Result<()> {
     let mut errors = Vec::new();
     let mut loaded = Vec::new();
@@ -622,7 +615,7 @@ fn load(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
 /// actually wrote. So a file that is not UTF-8 is refused here, though the
 /// extension loads it: the rewrite would put U+FFFD over those bytes.
 fn load_to_rewrite(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
-    let Loaded::Present { bytes } = read_file(path)? else {
+    let Some(bytes) = read_file(path)? else {
         return Ok(Default::default());
     };
     let text = String::from_utf8(bytes).map_err(|_| {
@@ -639,7 +632,7 @@ fn load_to_rewrite(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
 /// puts the path before a validation message, which names no file of its own;
 /// a read or parse failure names it already.
 fn read_rules(path: &Path, name_the_file: bool) -> Result<Option<(Vec<Value>, Vec<rules::Rule>)>> {
-    let Loaded::Present { bytes } = read_file(path)? else {
+    let Some(bytes) = read_file(path)? else {
         return Ok(None);
     };
     compile_text(&rules::decode(&bytes), path, name_the_file).map(Some)
@@ -1467,13 +1460,7 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     } else {
         Some(super::workarea_of(ctx, monitor)?)
     };
-    let (x, y, width, height) = model::frame_rect(&window);
-    let frame = Rect {
-        x,
-        y,
-        width,
-        height,
-    };
+    let frame = model::frame_rect(&window);
     // rules.js skips the geometry of a fullscreen window.
     let fullscreen =
         model::flag(&window, "is_fullscreen") && winner.is_some_and(|rule| rule.action.is_some());
@@ -1494,14 +1481,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             "overlay": winner.map(|rule| rule.overlay),
             "shadowed": matching.iter().skip(1).map(|(_, index, _)| index).collect::<Vec<_>>(),
             "monitor_index": monitor,
-            "workarea": workarea.map(|rect| serde_json::json!({
-                "x": rect.x, "y": rect.y,
-                "width": rect.width, "height": rect.height,
-            })),
-            "target": target.map(|rect| serde_json::json!({
-                "x": rect.x, "y": rect.y,
-                "width": rect.width, "height": rect.height,
-            })),
+            "workarea": workarea.map(super::rect_json),
+            "target": target.map(super::rect_json),
         });
         if workarea.is_none() {
             report["skipped"] = serde_json::json!(SKIPPED_NO_SUCH_MONITOR);
@@ -1532,8 +1513,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             return Ok(());
         }
         match read_file(&path)? {
-            Loaded::Absent => println!("No rules file at {}", path.display()),
-            Loaded::Present { .. } => println!("{}: no rules", path.display()),
+            None => println!("No rules file at {}", path.display()),
+            Some(_) => println!("{}: no rules", path.display()),
         }
         return Ok(());
     }
@@ -1636,8 +1617,8 @@ fn frame_changes_first(
     }
 }
 
-/// A rule of `test`'s output. A rule of rules.json reads as it did before
-/// rules.d existed.
+/// A rule of `test`'s output: "rule N" for rules.json, "rule N of <label>" for
+/// a drop-in.
 fn rule_name(label: &str, index: usize) -> String {
     if label == USER_LABEL {
         format!("rule {index}")
@@ -1667,7 +1648,7 @@ fn files_the_extension_loads(
 /// The decision of `files_the_extension_loads`, and its warnings.
 ///
 /// An extension that does not read rules.d reads rules.json alone, so a
-/// rules.json that does not load fails as it did before rules.d existed. The
+/// rules.json that does not load fails. The
 /// extension refuses a file whole for one key it does not know. A refused
 /// rules.json that is the only file leaves nothing to test or apply, so that
 /// fails; any other refused file is left out.

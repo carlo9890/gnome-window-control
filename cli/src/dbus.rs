@@ -24,12 +24,8 @@ const NOT_RUNNING: &str = "Window Control extension is not running. Enable it in
 const NO_SESSION_BUS: &str = "Run wctl from the user's graphical session, or set \
      DBUS_SESSION_BUS_ADDRESS to its bus (sudo, ssh and cron do not set it).";
 
-/// Errors the interface raises by name.
-///
-/// These replaced the `b success` the geometry methods used to return: a bare
-/// false could not say which failure happened, so wctl refetched the window and
-/// guessed from its flags -- a guess that could not see tiling at all. The name
-/// is now the extension's own account of what it did.
+/// Errors the interface raises by name
+/// (docs/decisions/0005-the-geometry-methods-applyrules-and-the-wait-methods-raise-named-d-bus-errors.md).
 const ERROR_NOT_FOUND: &str = "org.gnome.Shell.Extensions.WindowControl.NotFound";
 const ERROR_REFUSED: &str = "org.gnome.Shell.Extensions.WindowControl.Refused";
 const ERROR_SETTLE_TIMEOUT: &str = "org.gnome.Shell.Extensions.WindowControl.Timeout";
@@ -107,8 +103,6 @@ fn is_unknown_method(err: &zbus::Error) -> bool {
 /// against the reply, and zbus reports that as an `io::Error` of kind
 /// `TimedOut` rather than a D-Bus error. `NoReply`/`Timeout` from the bus
 /// daemon mean the same thing from further away, so both classify the same.
-///
-/// This is matched on the error VALUE, not its text.
 fn is_timeout(err: &zbus::Error) -> bool {
     if let zbus::Error::InputOutput(io) = err {
         return io.kind() == std::io::ErrorKind::TimedOut;
@@ -279,13 +273,6 @@ impl Bus {
             conn: OnceCell::new(),
             timeout_flag,
         }
-    }
-
-    /// Fail on a bad `WCTL_TIMEOUT` before the first call, for a command whose
-    /// call failures are a document: the bad value is a usage error, not an
-    /// outcome of the call.
-    pub fn check_timeout(&self) -> Result<()> {
-        crate::reply_timeout(self.timeout_flag).map(|_| ())
     }
 
     /// The reply timeout that `--timeout` or `WCTL_TIMEOUT` sets.

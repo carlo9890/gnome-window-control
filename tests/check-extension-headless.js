@@ -1120,7 +1120,7 @@ export class PopupSeparatorMenuItem {}
     // mutter then applies the position of that request. Seen in a headless
     // GNOME Shell 50.1: a covered window was suspended, its tile stayed
     // unanswered, and a Move in that time was undone by the late answer. A
-    // request made before the answer now waits for it, the newest one runs
+    // request made before the answer waits for it, the newest one runs
     // after it, and a window that takes its frame at once makes nothing wait.
 
     {

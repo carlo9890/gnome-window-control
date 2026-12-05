@@ -4,22 +4,20 @@
 ./scripts/build.sh validate   # node --check on every extension *.js, uuid, interface XML, schema
 ./scripts/build.sh all        # validate, then build the zip into dist/
 ./scripts/build.sh install    # copy the extension into place; the reload is in RUNNING.md
-mise run ci                   # cli/: fmt, clippy, tests, build, cargo audit, on the tools .mise.toml pins
+mise run ci                   # the crate gate; see TESTING.md
 ```
 
 Run `./scripts/build.sh validate` after every change to a `.js` file.
 Do not commit while it fails: CI runs the same check as a gate.
 
 After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
-[TESTING.md](TESTING.md#driving-install-wctlsh-and-releasesh-offline) says: CI
-does not run either script end to end.
+[TESTING.md](TESTING.md#driving-install-wctlsh-and-releasesh-offline) says.
 
 ## The extension
 
 - Read the GNOME guidelines that the
   [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review) links
-  before you write extension code. A human reviews every line of each upload,
-  and a violation costs a release.
+  before you write extension code.
 - Use ES modules.
 - Keep each module in its process. `extension.js` and its imports run in GNOME
   Shell and never import `Gtk`, `Gdk` or `Adw`. `prefs.js` and `prefs/` run in
@@ -89,11 +87,9 @@ does not run either script end to end.
    action on one window that returns a boolean, copy the form of `Close`.
 3. Add its capability name to `CAPABILITIES` in `dbus-service.js` in the same
    commit.
-4. For a method that raises named errors, follow
-   [D-Bus handlers](#d-bus-handlers): write a `<Method>Async` handler whose body
-   runs through the named-error helper, or one that calls
-   `invocation.return_dbus_error`. A synchronous handler cannot raise a named
-   error. Call it from Rust with `call_unit`, not `call_bool`.
+4. For a method that raises named errors, write a `<Method>Async` handler as
+   [D-Bus handlers](#d-bus-handlers) says. Call it from Rust with `call_unit`,
+   not `call_bool`.
 5. Add the command. A window-only boolean action needs no new function: add a
    match arm in `cli/src/main.rs` that calls `state::simple`, as `close` does.
    Otherwise write the function in the module of its group in

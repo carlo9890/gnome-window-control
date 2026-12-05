@@ -1,7 +1,5 @@
 # Troubleshooting
 
-Find the symptom, then apply the fix.
-
 ## wctl exits 5
 
 `wctl` cannot reach the session bus, the extension does not run, or it does not

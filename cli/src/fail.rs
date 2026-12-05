@@ -25,8 +25,7 @@ const RED: &str = "\x1b[31m";
 const RESET: &str = "\x1b[0m";
 
 /// Anything not classified below: a usage error, a malformed reply, an
-/// ambiguous selector. This is the default, and it is what every failure
-/// returned before the classified codes existed.
+/// ambiguous selector. The default.
 pub const EXIT_ERROR: i32 = 1;
 /// The window, workspace or monitor the command names does not exist.
 pub const EXIT_NOT_FOUND: i32 = 2;

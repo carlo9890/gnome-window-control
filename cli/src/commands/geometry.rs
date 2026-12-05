@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::commands::{monitor_index, primary_monitor, take_flag, workarea_of};
+use crate::commands::{
+    self, primary_monitor, rect_json, take_flag, workarea_of, CLIENT_GRACE_SECONDS,
+};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::geometry::{self, Rect, TILE_USAGE};
 use crate::model::{self, Ctx};
@@ -53,7 +55,7 @@ fn coordinate(token: &str, label: &str) -> Result<i32> {
         .map_err(|_| Fail::error(format!("{label} coordinate must be a number")))
 }
 
-/// Parse a pixel extent. Zero is refused: the bash guard was `^[1-9][0-9]*$`.
+/// Parse a pixel extent: a positive integer an i32 can hold.
 fn extent(token: &str, label: &str) -> Result<i32> {
     if !geometry::is_positive_integer(token) {
         return Err(Fail::error(format!("{label} must be a positive number")));
@@ -67,15 +69,6 @@ fn extent(token: &str, label: &str) -> Result<i32> {
 /// parsed as i32, so only a sum of two extremes can leave the range.
 fn as_i32(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-fn rect_json(rect: Rect) -> Value {
-    serde_json::json!({
-        "x": rect.x,
-        "y": rect.y,
-        "width": rect.width,
-        "height": rect.height,
-    })
 }
 
 /// What a placement resolved to, and the workarea it was resolved against.
@@ -176,30 +169,17 @@ const SETTLE_QUIET_MS: i32 = 150;
 /// window that never answers still settles once that wait ends.
 const SETTLE_TIMEOUT_MS: i32 = 3000;
 
-/// Seconds the client waits beyond the extension's own settle timeout, as a
-/// guard against a shell that never replies at all. Same role as `wait`'s.
-const SETTLE_GRACE_SECONDS: u64 = 5;
-
-/// Wait for the frame to stop changing: after a placement for `--settled`, and
-/// before `center` reads the size it centers.
-///
-/// After a placement, a failure to SETTLE is not a failure to place: the
-/// window did move. So the caller is told both, and the exit code reports the
-/// settle timeout.
-fn settle(ctx: &mut Ctx, id: u64) -> Result<Rect> {
-    settle_within(ctx, id, SETTLE_BOUND)
-}
-
 /// The client bound of a settle: the extension's timeout plus the grace.
 const SETTLE_BOUND: Duration =
-    Duration::from_millis(SETTLE_TIMEOUT_MS as u64 + SETTLE_GRACE_SECONDS * 1000);
+    Duration::from_millis(SETTLE_TIMEOUT_MS as u64 + CLIENT_GRACE_SECONDS * 1000);
 
-/// `settle`, with the client giving up after `bound`.
-fn settle_within(ctx: &mut Ctx, id: u64, bound: Duration) -> Result<Rect> {
-    let (x, y, width, height) =
-        ctx.bus
-            .wait_for_geometry(id, SETTLE_QUIET_MS, SETTLE_TIMEOUT_MS, bound)?;
-    Ok(Rect::from((x, y, width, height)))
+/// Wait for the frame to stop changing, with the client giving up after
+/// `bound`: after a placement for `--settled`, and before `center` reads the
+/// size it centers.
+fn settle(ctx: &mut Ctx, id: u64, bound: Duration) -> Result<Rect> {
+    ctx.bus
+        .wait_for_geometry(id, SETTLE_QUIET_MS, SETTLE_TIMEOUT_MS, bound)
+        .map(Rect::from)
 }
 
 /// Report a geometry command that resolved a rectangle first.
@@ -209,8 +189,8 @@ fn settle_within(ctx: &mut Ctx, id: u64, bound: Duration) -> Result<Rect> {
 /// the placement as not found or refused (see `unresolved` for the failures
 /// before this); the exit code still classifies the failure. Any other failure
 /// of the placement, such as a reply that never came or a failure of the bus
-/// itself, stays an error, as in `unresolved_workarea`. Without `--json`,
-/// nothing about the existing output moves.
+/// itself, stays an error, as in `unresolved_workarea`. Without `--json`, a
+/// failure is returned as it is.
 fn report_placement(
     ctx: &mut Ctx,
     id: u64,
@@ -241,7 +221,9 @@ fn report_placement(
         return Ok(());
     }
 
-    match settle(ctx, id) {
+    // A failure to SETTLE is not a failure to place: the window did move. So
+    // the caller is told both, and the exit code reports the settle timeout.
+    match settle(ctx, id, SETTLE_BOUND) {
         Ok(observed) => {
             if json_output {
                 println!(
@@ -436,7 +418,7 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
                 let Some(value) = args.get(index + 1) else {
                     return Err(Fail::error("Option --monitor requires an argument"));
                 };
-                monitor = Some(monitor_index(value)?);
+                monitor = Some(commands::index(value, "Monitor")?);
                 index += 2;
             }
             // Only long options are options here: X and Y accept a negative
@@ -526,20 +508,14 @@ pub fn center(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     // A resize or a move just before can still be on its way to the client.
     // Read the window once its frame holds still, so the size, the monitor and
-    // the workarea are the ones it lands at. A failed wait leaves the frame
-    // as it is now, which is what center used before it waited. The wait
-    // keeps to `--timeout`, as center's other calls do.
+    // the workarea are the ones it lands at. A failed wait is ignored: center
+    // then uses the frame as it is now. The wait keeps to `--timeout`, as
+    // center's other calls do.
     let bound = SETTLE_BOUND.min(ctx.bus.reply_timeout()?);
-    let _ = settle_within(ctx, id, bound);
+    let _ = settle(ctx, id, bound);
     ctx.invalidate_windows();
     let (window, monitor_index, workarea) = unresolved_workarea(ctx, id, json_output)?;
-    let (x, y, width, height) = model::frame_rect(&window);
-    let frame = Rect {
-        x,
-        y,
-        width,
-        height,
-    };
+    let frame = model::frame_rect(&window);
 
     // Size is preserved, so this is a Move.
     let target = geometry::center_rect(axis, frame, workarea);

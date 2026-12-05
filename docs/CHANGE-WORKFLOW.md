@@ -36,8 +36,7 @@ Call the Skill tool with `commit-commands:commit` for the standard flow.
 ## Pull requests
 
 1. Open the PR against `main` with `gh pr create`. Its body says what changed
-   and has the test plan: each check run and each check skipped (see
-   [Before opening a PR](#before-opening-a-pr)).
+   and has the [test plan](#before-opening-a-pr).
 2. Review it against [REVIEWING.md](REVIEWING.md): call the Skill tool with
    `worktree-flow:worktree-review` and the PR number.
 3. Stop once the PR is open and its checks are green, and report the PR. Run

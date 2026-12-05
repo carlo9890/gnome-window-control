@@ -21,14 +21,10 @@ CLI_CHECKSUM="$CLI_BINARY.sha256"
 # release's wctl, not the latest one.
 INSTALLER="$DIST_DIR/install-wctl.sh"
 
-# Extension metadata
 EXTENSION_UUID="window-control@carlo9890.github.io"
 
-# Release notes file, given with --notes-file. There is no CHANGELOG.md: the
-# notes are written by hand for each release (see docs/RELEASING.md).
 NOTES_FILE=""
 
-# Colors for output
 # Colors (disabled if not a tty)
 if [[ -t 1 ]]; then
     RED='\033[0;31m'
@@ -60,7 +56,6 @@ log_step() {
     echo -e "${BLUE}[STEP]${RESET} $1"
 }
 
-# Show help
 usage() {
     cat << EOF
 GNOME Window Control Release Script
@@ -82,30 +77,14 @@ Prerequisites:
   - Release notes written by hand in a file (see docs/RELEASING.md)
 
 Options:
-    --notes-file <path>   File holding the release notes. Required.
-                          Read the commits in the release and write what a user
-                          would notice; do not paste a commit log. The script
-                          appends the install instructions, so leave those out.
+    --notes-file <path>   File holding the release notes. Required. The script
+                          appends the install instructions.
     -h, --help            Show this help message
 
-Release Process:
-    1a. Set "version-name" in window-control@carlo9890.github.io/metadata.json
-    1b. Update version in cli/Cargo.toml to match (e.g., "0.X.0" for version-name "X")
-    1c. Refresh cli/Cargo.lock so it agrees with the manifest:
-        (cd cli && cargo update -p wctl)
-        The cargo tasks build with --locked, so CI and the release build refuse
-        a lock that still pins the old version.
-    2. Commit: git commit -am "chore: bump version to vX"
-    3. Create tag: git tag vX
-    4. Push: git push && git push --tags
-    5. Write the release notes from the commits in the release:
-       git log --oneline v<X-1>..vX
-       Keep the notes out of the repository; /tmp is the right home for them.
-    6. Run: $0 --notes-file /tmp/vX-notes.md
+Release process: docs/RELEASING.md
 EOF
 }
 
-# Check if gh CLI is installed and authenticated
 check_gh_cli() {
     log_step "Checking GitHub CLI..."
     
@@ -124,7 +103,6 @@ check_gh_cli() {
     log_info "GitHub CLI is installed and authenticated"
 }
 
-# Check we're on main branch
 check_main_branch() {
     log_step "Checking branch..."
     
@@ -140,7 +118,6 @@ check_main_branch() {
     log_info "On main branch"
 }
 
-# Check working directory is clean
 check_clean_workdir() {
     log_step "Checking working directory..."
     
@@ -151,11 +128,10 @@ check_clean_workdir() {
         exit 1
     fi
     
-    # Check for untracked files (excluding dist/)
     local untracked
-    untracked=$(git -C "$PROJECT_ROOT" ls-files --others --exclude-standard | grep -v "^dist/" || true)
+    untracked=$(git -C "$PROJECT_ROOT" ls-files --others --exclude-standard)
     if [[ -n "$untracked" ]]; then
-        log_warn "Untracked files found (not in dist/):"
+        log_warn "Untracked files found:"
         echo "$untracked"
         log_warn "Consider adding them to .gitignore or committing them"
     fi
@@ -163,14 +139,8 @@ check_clean_workdir() {
     log_info "Working directory is clean"
 }
 
-# Get version from metadata.json
 get_version() {
     log_step "Reading version..."
-    
-    if [[ ! -f "$EXTENSION_DIR/metadata.json" ]]; then
-        log_error "metadata.json not found!"
-        exit 1
-    fi
     
     VERSION=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['version-name'])" "$EXTENSION_DIR/metadata.json")
     TAG="v${VERSION}"
@@ -187,7 +157,6 @@ check_wctl_version() {
     "$SCRIPT_DIR/check-version.sh"
 }
 
-# Check git tag exists
 check_tag_exists() {
     log_step "Checking git tag..."
     
@@ -279,21 +248,14 @@ build_installer() {
     log_info "Installer pinned to $TAG: $INSTALLER"
 }
 
-# Build the extension
 build_extension() {
     log_step "Building extension..."
     
     "$SCRIPT_DIR/build.sh" all
     
-    if [[ ! -f "$ZIP_PATH" ]]; then
-        log_error "Build failed: $ZIP_PATH not found"
-        exit 1
-    fi
-    
     log_info "Build successful: $ZIP_PATH"
 }
 
-# Validate all release assets exist
 validate_assets() {
     log_step "Validating release assets..."
 
@@ -369,15 +331,12 @@ check_existing_release() {
     fi
 }
 
-# Create the GitHub release
 create_release() {
     log_step "Creating GitHub release..."
     
-    # Get repo name for URLs
     local repo_name
     repo_name=$(gh repo view --json nameWithOwner -q .nameWithOwner)
     
-    # Build release body with notes and installation instructions
     local body
     body=$(cat << EOF
 $RELEASE_NOTES
@@ -423,7 +382,6 @@ EOF
     fi
 }
 
-# Verify the release
 verify_release() {
     log_step "Verifying release..."
     
@@ -452,7 +410,6 @@ verify_release() {
     gh release view "$TAG" --json url -q '.url'
 }
 
-# Parse command line arguments
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -481,7 +438,6 @@ parse_args() {
     done
 }
 
-# Main
 main() {
     parse_args "$@"
     
@@ -493,32 +449,25 @@ main() {
     
     cd "$PROJECT_ROOT"
     
-    # Step 1: Validate prerequisites
     read_release_notes
     check_gh_cli
     check_main_branch
     check_clean_workdir
     
-    # Step 2: Get version info
     get_version
     check_wctl_version
     check_tag_exists
     
-    # Step 3: Build the release artifacts
     build_extension
     build_cli
     build_installer
 
-    # Step 4: Validate all assets
     validate_assets
     
-    # Step 5: Check for existing release
     check_existing_release
     
-    # Step 6: Create the release
     create_release
     
-    # Step 7: Verify the release
     verify_release
     
     echo ""

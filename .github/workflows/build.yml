@@ -25,7 +25,7 @@ on:
       - '.github/workflows/build.yml'
       - 'docs/user-guide/dbus.md'
       - 'docs/user-guide/wctl.md'
-  workflow_dispatch:  # Allow manual trigger
+  workflow_dispatch:
 
 jobs:
   extension:

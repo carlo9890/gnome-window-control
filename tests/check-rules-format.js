@@ -14,7 +14,7 @@
 //
 //     env -u GI_TYPELIB_PATH gjs -m tests/check-rules-format.js
 //
-// Exits 0 when every vector passes, 1 on the first failure count above zero.
+// Exits 0 when every vector passes, 1 when any fails.
 
 import GLib from 'gi://GLib';
 

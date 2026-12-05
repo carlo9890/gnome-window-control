@@ -17,8 +17,7 @@ use unicode_width::UnicodeWidthStr;
 /// xdg_toplevel titles can hold a newline or a tab. Emitted verbatim, a newline
 /// splits the row in two, so `wctl list | wc -l` over-counts and anything
 /// reading the first field of each line gets a fragment of a title where a
-/// window ID should be. The bash client never had this problem because jq's
-/// @tsv escaped these before `column` saw them. `unicode_width` also scores
+/// window ID should be. `unicode_width` also scores
 /// control characters as zero, so the padding is wrong even when the row
 /// survives -- replacing them with one printable character fixes both.
 ///
@@ -69,10 +68,8 @@ pub fn render(rows: &[Vec<String>]) -> String {
     for row in &rows {
         let last = row.len().saturating_sub(1);
         for (index, cell) in row.iter().enumerate() {
-            if index == last {
-                out.push_str(cell);
-            } else {
-                out.push_str(cell);
+            out.push_str(cell);
+            if index != last {
                 let pad = widths[index].saturating_sub(cell.width());
                 out.extend(std::iter::repeat_n(' ', pad + 2));
             }
@@ -84,11 +81,13 @@ pub fn render(rows: &[Vec<String>]) -> String {
 
 /// Truncate to `limit` characters, appending "..." when it had to cut.
 ///
-/// Counted in characters, not bytes, because the bash client used jq's string
-/// length and slice, which are both codepoint based.
-pub fn truncate(text: &str, limit: usize, keep: usize) -> String {
+/// Counted in characters, not bytes, so a cut never splits a UTF-8 sequence.
+pub fn truncate(text: &str, limit: usize) -> String {
     if text.chars().count() > limit {
-        let head: String = text.chars().take(keep).collect();
+        let head: String = text
+            .chars()
+            .take(limit.saturating_sub("...".len()))
+            .collect();
         format!("{head}...")
     } else {
         text.to_string()

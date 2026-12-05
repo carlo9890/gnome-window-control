@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-// Window Control Extension for GNOME Shell
-// D-Bus interface for listing and controlling windows
+// enable() and disable(): start and stop the D-Bus service, the rules, the shortcuts and the
+// top-bar icon, and follow the lock screen.
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';

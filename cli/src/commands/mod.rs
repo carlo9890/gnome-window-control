@@ -41,8 +41,7 @@ pub fn print_table(rows: &[Vec<String>]) {
 /// Report the result of a boolean D-Bus action.
 ///
 /// The extension answers `false` for a window it cannot find, so the failure
-/// message goes to stdout -- the shape the bash client's `report_result` had,
-/// and the shape the suites assert. The caller supplies the `Fail`, because it
+/// message goes to stdout, the shape the suites assert. The caller supplies the `Fail`, because it
 /// is the caller that knows which `EXIT_*` code the refusal deserves.
 pub fn report(ok: bool, success: &str, failure: Fail) -> Result<()> {
     if ok {
@@ -66,6 +65,15 @@ pub fn report_with(ok: bool, success: &str, failure: impl FnOnce() -> Fail) -> R
     }
 }
 
+pub fn rect_json(rect: Rect) -> Value {
+    serde_json::json!({
+        "x": rect.x,
+        "y": rect.y,
+        "width": rect.width,
+        "height": rect.height,
+    })
+}
+
 /// Parse a workspace or monitor index: a non-negative integer an i32 can
 /// hold. `label` is "Workspace" or "Monitor" and names the index in the
 /// message the suites pin.
@@ -78,9 +86,9 @@ pub fn index(token: &str, label: &str) -> Result<i32> {
         .map_err(|_| Fail::error(format!("{label} index must be a number")))
 }
 
-pub fn monitor_index(token: &str) -> Result<i32> {
-    index(token, "Monitor")
-}
+/// Seconds the client waits beyond the extension's own timeout, as a guard
+/// against a shell that never replies at all.
+pub const CLIENT_GRACE_SECONDS: u64 = 5;
 
 /// Every option of any command that takes a value. A helper that takes one
 /// option out of an argument list skips the value of each of these, so a value

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """check-markdown-links.py - Fail unless every relative link and #anchor in the
 Markdown files resolves, and every docs/decisions/NNNN citation in any file
-names a record. Code spans and fences hold no links and are skipped; a citation
+names a record, and no comment in a .js, .rs or .sh file cites a record by its
+bare number, such as "(0009)". Code spans and fences hold no links and are skipped; a citation
 counts there too. An external URL is not checked. Not supported: setext
 headings, <a> anchors, indented code blocks, emphasis, HTML or an image in a
 heading, a heading in a list or a quote, an anchor on a folder, an unpaired
@@ -33,6 +34,8 @@ LINK = re.compile(
 )
 EXTERNAL = re.compile(r"[a-z][a-z0-9+-]*:|//", re.I)
 CITATION = re.compile(r"\bdecisions/(\d+(?:-[\w-]+(?:\.md)?)?)")
+BARE_CITATION = re.compile(r"(?://|#).*?\((\d{4})\)")
+SOURCE_SUFFIXES = (".js", ".rs", ".sh")
 
 
 def blank(match):
@@ -99,6 +102,15 @@ for name in sorted(files):
         cited = match.group(1).removesuffix(".md")
         if not any(cited in (record[:4], record.removesuffix(".md")) for record in records):
             errors.append(f"{name}:{line_of(texts[name], match)}: no such record: {match.group()}")
+
+record_numbers = {record[:4] for record in records}
+for name in sorted(name for name in files if name.endswith(SOURCE_SUFFIXES)):
+    for match in BARE_CITATION.finditer(texts[name]):
+        if match.group(1) in record_numbers:
+            errors.append(
+                f"{name}:{line_of(texts[name], match)}: bare record number ({match.group(1)}):"
+                f" cite it by path, docs/decisions/{match.group(1)}-....md (docs/DOCUMENTING.md, Checks)"
+            )
 
 if errors:
     print("Error: a Markdown link or a record citation does not resolve", file=sys.stderr)
