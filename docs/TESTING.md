@@ -173,4 +173,5 @@ A JavaScript change also passes the `node --check` gate in
 change to a file that `./tests/check-name-copies.sh` names at its top also
 passes that script. A change under `window-control@carlo9890.github.io/`, to
 `tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh` also passes that
-last script.
+last script. A change to `README.md`, `docs/user-guide/`, `docs/images/`,
+`mkdocs.yml`, `site/` or the script itself also passes `./scripts/build-site.sh`.

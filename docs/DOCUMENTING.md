@@ -84,8 +84,8 @@ each step and restates none.
 - `tests/check-markdown-links.py` checks relative links, anchors and record
   citations. Check external URLs by hand.
 - `./scripts/build-site.sh` builds the Pages site and fails on a link that
-  leaves `README.md`, `docs/user-guide/` and `docs/images/`. Run it after a
-  change to one of them.
+  leaves `README.md`, `docs/user-guide/` and `docs/images/`.
+  [TESTING.md](TESTING.md#minimum-checks-before-a-pr) says when to run it.
 - Source comments cite docs by path, such as `docs/specs/RULES-JSON.md`. When
   you rename or remove a heading, `grep -rn` the old anchor and the file name
   across the tree.
