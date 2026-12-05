@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // The shortcut rows of the preferences window, in numpad order, the rule for
-// a key the capture accepts, and the numpad names the rows show. Imports
+// a key the capture accepts, and the accelerator text the rows show. Imports
 // nothing, so a plain gjs check can test it.
 
 export const SHORTCUT_GROUPS = [
@@ -36,7 +36,7 @@ export function needsModifier(mods, shiftMask) {
 }
 
 // The Num-Lock-off name of each numpad key, every alias of its keyval
-// included, to the name of its digit. The settings keep the Num-Lock-off names
+// included, to the name of its digit. The defaults use the Num-Lock-off names
 // (KP_Home), which fire with Num Lock on or off; the rows show the digit, as
 // docs/user-guide/shortcuts.md says.
 const NUMPAD_DIGITS = {
@@ -53,6 +53,10 @@ const NUMPAD_DIGITS = {
     KP_Delete: 'KP_Decimal',
 };
 
-export function numpadDigitName(keyName) {
-    return NUMPAD_DIGITS[keyName] ?? keyName;
+// The accelerator with a numpad key under the name of its digit, for display
+// only: the settings keep the name they hold.
+export function displayAccelerator(accelerator) {
+    const keyStart = accelerator.lastIndexOf('>') + 1;
+    const keyName = accelerator.slice(keyStart);
+    return accelerator.slice(0, keyStart) + (NUMPAD_DIGITS[keyName] ?? keyName);
 }

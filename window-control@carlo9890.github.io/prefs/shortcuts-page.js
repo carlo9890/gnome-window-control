@@ -7,10 +7,10 @@ import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import { SHORTCUT_GROUPS, needsModifier, numpadDigitName } from './shortcut-list.js';
+import { SHORTCUT_GROUPS, displayAccelerator, needsModifier } from './shortcut-list.js';
 
-// libadwaita 1.8 (GNOME 49) has the stock shortcut look; GTK's label is the
-// same widget for older versions.
+// libadwaita 1.8 (GNOME 49) has the stock shortcut look; older versions get
+// GTK's label, which draws a + between the keys.
 const ShortcutLabel = Adw.ShortcutLabel ?? Gtk.ShortcutLabel;
 
 export function buildShortcutsPage(window, settings) {
@@ -72,7 +72,9 @@ function shortcutRow(window, settings, key, title, titles) {
         // Hidden, not removed, so the key columns of the rows stay in line.
         const customized = settings.get_user_value(key) !== null;
         reset.sensitive = customized;
+        reset.can_target = customized;
         reset.opacity = customized ? 1 : 0;
+        reset.update_state([Gtk.AccessibleState.HIDDEN], [!customized]);
     };
     update();
     return { widget: row, update };
@@ -96,16 +98,6 @@ function resetGroup(settings, titles) {
     };
     update();
     return { widget: group, update };
-}
-
-// The accelerator with a numpad key under the name of its digit, for display
-// only: the settings keep the name they hold.
-function displayAccelerator(accelerator) {
-    const [parsed, keyval, mods] = Gtk.accelerator_parse(accelerator);
-    if (!parsed)
-        return accelerator;
-    const digit = Gdk.keyval_from_name(numpadDigitName(Gdk.keyval_name(keyval)));
-    return Gtk.accelerator_name(digit, mods);
 }
 
 function usedBy(accelerator, holder) {
