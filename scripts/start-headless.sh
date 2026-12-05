@@ -2,10 +2,10 @@
 # Start a headless GNOME Shell for automated testing: no window on the real
 # screen, a virtual monitor, its own session bus, its own extension directory.
 #
-# Isolation follows scripts/start-nested.sh, whose reasons apply unchanged (on
-# 2026-09-11 a shell started without it logged the user out): the session
-# variables are removed, --sm-disable is passed where the shell still has it
-# (mutter 50 dropped it), GSETTINGS_BACKEND=memory keeps dconf writes local.
+# Isolation follows scripts/start-nested.sh, whose reasons apply unchanged:
+# the session variables are removed, --sm-disable is passed where the shell
+# still has it (mutter 50 dropped it), GSETTINGS_BACKEND=memory keeps dconf
+# writes local.
 # Change the env line here and there together. On top of that, XDG_DATA_HOME
 # and XDG_CONFIG_HOME point at a fresh scratch directory,
 # so the headless shell loads the extension from THIS checkout (copied there by

@@ -40,8 +40,7 @@ and find nothing to reject.
 
 ## Quality rules
 
-How finished code must look. Each rule is a condition to check on the diff,
-with the correct form.
+Check each rule below on the diff.
 
 - **SPDX header**: a new `.js` or `.rs` file starts with
   `// SPDX-FileCopyrightText: 2026 hko9890` and

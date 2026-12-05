@@ -27,7 +27,7 @@ module's header comment says what it holds.
 | `cli/src/help.rs`, `cli/completions/` | The help text and the bash and zsh completions, written by hand. |
 | `cli/tests/cli.rs` | The argument-guard tests. |
 | `scripts/` | Build, release, version checks, the nested and headless shell starts. `demo/` records the guide's GIFs. |
-| `tests/` | The test suites. `vectors/rules-spec.json` pins the rules grammar for both implementations. |
+| `tests/` | The test suites. `vectors/rules-spec.json` pins the rules grammar for both implementations. `runner-lib.sh` holds the logic and the suite list that the two runners share. |
 | `docs/decisions/` | One record per decision in force. |
 | [`docs/specs/RULES-JSON.md`](specs/RULES-JSON.md) | The rules file format. |
 | `docs/user-guide/` | The user guide. `README.md` is the product page that links it. |
@@ -62,10 +62,8 @@ grep -n '^pub fn' cli/src/geometry.rs cli/src/selector.rs     # the pure helpers
 grep -rn 'decisions/<NNNN>' docs $X cli                  # every citation of one record
 ```
 
-The interface XML is the D-Bus contract. The method table in
-`docs/user-guide/dbus.md` is a copy kept by hand, and
-`tests/check-dbus-doc-table.sh` checks only its method names: trust the XML
-when they disagree.
+The interface XML is the D-Bus contract; trust it over the method table in
+`docs/user-guide/dbus.md`.
 
 ## External resources
 

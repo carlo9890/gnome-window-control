@@ -126,7 +126,6 @@ export class WindowRules {
             this._dropInWatch.start(dir, () => this._scheduleReload());
         } catch (e) {
             console.error(`[Window Control] cannot watch ${DROPIN_PATH}: ${e.message}`);
-            return;
         }
     }
 

@@ -171,12 +171,7 @@ impl Rule {
     pub fn resolve(&self, workarea: Rect, frame: Rect) -> Option<Rect> {
         match self.action.as_ref()? {
             Action::Place(tokens) => {
-                let refs = [
-                    tokens[0].as_str(),
-                    tokens[1].as_str(),
-                    tokens[2].as_str(),
-                    tokens[3].as_str(),
-                ];
+                let refs = tokens.each_ref().map(String::as_str);
                 geometry::resolve_place_rect(refs, workarea).ok()
             }
             Action::Tile(position) => geometry::tile_cells(position)
@@ -352,12 +347,7 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
             js_string(&tokens[2]),
             js_string(&tokens[3]),
         ];
-        let refs = [
-            tokens[0].as_str(),
-            tokens[1].as_str(),
-            tokens[2].as_str(),
-            tokens[3].as_str(),
-        ];
+        let refs = tokens.each_ref().map(String::as_str);
         // Resolved against the probe workarea, not merely pattern-matched, so
         // a percentage that cannot produce a pixel is caught here too.
         geometry::resolve_place_rect(refs, PROBE_WORKAREA).map_err(|_| place_usage(&label))?;

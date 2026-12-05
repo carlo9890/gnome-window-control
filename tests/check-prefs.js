@@ -23,6 +23,9 @@ const { dropInNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-for
 const { readText, writeText } = await import(GLib.filename_to_uri(`${PREFS}/rules-disk.js`, null));
 const { regularFileNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-files.js`, null));
 
+// The access(2) mode bits.
+const R_OK = 4, W_OK = 2;
+
 const SCRATCH = GLib.dir_make_tmp('wctl-check-prefs-XXXXXX');
 
 // The criticals GLib logs, so a check can assert that a call logs none.
@@ -237,7 +240,6 @@ GLib.log_set_writer_func((level, fields) => {
     // have changed it.
     GLib.chmod(config, 0o555);
     // Root writes to a read-only folder, so the case proves nothing there.
-    const W_OK = 2;
     const readOnly = GLib.access(config, W_OK) !== 0;
     let failure = null;
     try {
@@ -294,7 +296,6 @@ GLib.log_set_writer_func((level, fields) => {
     GLib.file_set_contents(target, 'old');
     GLib.chmod(target, 0o444);
     // Root opens a read-only file for a write, so the case proves nothing there.
-    const W_OK = 2;
     if (GLib.access(target, W_OK) !== 0) {
         check('a save to a read-only target reports permission denied',
             failsWith(saveError('../causes-real/rules.json', 'old'), Gio.IOErrorEnum.PERMISSION_DENIED));
@@ -452,7 +453,7 @@ GLib.log_set_writer_func((level, fields) => {
     // A file that cannot be read could not be put back, so the save is refused.
     GLib.file_set_contents(target, 'old');
     GLib.chmod(target, 0o200);
-    const unreadable = GLib.access(target, 4) !== 0;
+    const unreadable = GLib.access(target, R_OK) !== 0;
     const refused = unreadable ? saveLimited(regular) : '';
     GLib.chmod(target, 0o644);
     if (unreadable) {
@@ -479,7 +480,7 @@ GLib.log_set_writer_func((level, fields) => {
     GLib.chmod(lockedDir, 0o555);
     let lockedResult = null;
     try {
-        if (GLib.access(lockedDir, 2) !== 0)
+        if (GLib.access(lockedDir, W_OK) !== 0)
             lockedResult = saveLimited(locked);
     } finally {
         GLib.chmod(lockedDir, 0o755);
@@ -600,7 +601,7 @@ GLib.log_set_writer_func((level, fields) => {
     GLib.file_set_contents(locked, 'old');
     GLib.chmod(lockedDir, 0o555);
     // Root writes to a read-only folder, so the case proves nothing there.
-    const lockedFolder = GLib.access(lockedDir, 2) !== 0;
+    const lockedFolder = GLib.access(lockedDir, W_OK) !== 0;
     try {
         if (lockedFolder)
             writeText(Gio.File.new_for_path(locked), 'new', 'old');
@@ -642,8 +643,7 @@ GLib.log_set_writer_func((level, fields) => {
 // -- the capture refuses a key without a modifier other than Shift ------------
 
 {
-    // The Gdk.ModifierType bits: SHIFT 1, CONTROL 4, ALT (MOD1) 8, SUPER 1 << 26,
-    // HYPER 1 << 27, META 1 << 28.
+    // The Gdk.ModifierType bits; ALT is MOD1.
     const SHIFT = 1, CONTROL = 4, ALT = 8, SUPER = 1 << 26, HYPER = 1 << 27, META = 1 << 28;
     check('a plain key needs a modifier', needsModifier(0, SHIFT));
     check('Shift alone is not enough', needsModifier(SHIFT, SHIFT));

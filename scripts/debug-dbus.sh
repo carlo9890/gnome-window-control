@@ -36,10 +36,27 @@ DBUS_DEST="org.gnome.Shell"
 DBUS_PATH="/org/gnome/Shell/Extensions/WindowControl"
 DBUS_IFACE="org.gnome.Shell.Extensions.WindowControl"
 
+call() {
+    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.$1" "${@:2}" 2>&1
+}
+
+show() {
+    echo "=== $1 ==="
+    call "${@:2}"
+    echo ""
+}
+
+section() {
+    echo "============================================"
+    echo "=== $1 ==="
+    echo "============================================"
+    echo ""
+}
+
 # gdbus prints the JSON as a GVariant string: in double quotes when it holds an
 # apostrophe, with each backslash and quote escaped. Undo exactly that.
 list_detailed() {
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ListDetailed" 2>&1 | \
+    call ListDetailed | \
         sed -E "s/^\\(['\"]//; s/['\"],\\)\$//; s/\\\\([\\\\'\"])/\\1/g"
 }
 
@@ -59,8 +76,7 @@ gvariant_string() {
     echo ""
 
     echo "=== GetFocused (window id) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetFocused" 2>&1 | \
-        sed -E 's/^\(uint64 ([0-9]+),.*/\1/'
+    call GetFocused | sed -E 's/^\(uint64 ([0-9]+),.*/\1/'
     echo ""
 
     WINDOW_LIST=$(list_detailed)
@@ -72,7 +88,6 @@ gvariant_string() {
     WINDOW_ID=$(echo "$WINDOW_LIST" | jq -r '.[0].id // empty' 2>/dev/null)
 
     if [[ -n "$WINDOW_ID" ]]; then
-        # Extract window properties for activation tests
         WINDOW_TITLE=$(echo "$WINDOW_LIST" | jq -r '.[0].title // empty' 2>/dev/null)
         WINDOW_CLASS=$(echo "$WINDOW_LIST" | jq -r '.[0].wm_class // empty' 2>/dev/null)
         WINDOW_PID=$(echo "$WINDOW_LIST" | jq -r '.[0].pid // empty' 2>/dev/null)
@@ -85,42 +100,15 @@ gvariant_string() {
         echo "    Monitor: $WINDOW_MONITOR"
         echo ""
 
-        echo "============================================"
-        echo "=== BASIC METHODS ==="
-        echo "============================================"
-        echo ""
+        section "BASIC METHODS"
+        show "GetGeometry $WINDOW_ID" GetGeometry "$WINDOW_ID"
+        show "Activate $WINDOW_ID" Activate "$WINDOW_ID"
+        show "Focus $WINDOW_ID" Focus "$WINDOW_ID"
 
-        echo "=== GetGeometry $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetGeometry" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "=== Activate $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Activate" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "=== Focus $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Focus" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "============================================"
-        echo "=== ACTIVATION BY CRITERIA ==="
-        echo "============================================"
-        echo ""
-
+        section "ACTIVATION BY CRITERIA"
         if [[ -n "$WINDOW_TITLE" ]]; then
-            echo "=== ActivateByTitle (title of $WINDOW_ID) ==="
-            gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByTitle" "$(gvariant_string "$WINDOW_TITLE")" 2>&1
-            echo ""
-
-            # Extract first 5 chars of title for substring test (if long enough)
-            if [[ ${#WINDOW_TITLE} -ge 5 ]]; then
-                TITLE_SUBSTR="${WINDOW_TITLE:0:5}"
-            else
-                TITLE_SUBSTR="$WINDOW_TITLE"
-            fi
-            echo "=== ActivateByTitleSubstring (title prefix of $WINDOW_ID) ==="
-            gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByTitleSubstring" "$(gvariant_string "$TITLE_SUBSTR")" 2>&1
-            echo ""
+            show "ActivateByTitle (title of $WINDOW_ID)" ActivateByTitle "$(gvariant_string "$WINDOW_TITLE")"
+            show "ActivateByTitleSubstring (title prefix of $WINDOW_ID)" ActivateByTitleSubstring "$(gvariant_string "${WINDOW_TITLE:0:5}")"
         else
             echo "=== ActivateByTitle - SKIPPED (no title) ==="
             echo ""
@@ -129,183 +117,91 @@ gvariant_string() {
         fi
 
         if [[ -n "$WINDOW_CLASS" ]]; then
-            echo "=== ActivateByWmClass (wm_class of $WINDOW_ID) ==="
-            gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByWmClass" "$(gvariant_string "$WINDOW_CLASS")" 2>&1
-            echo ""
+            show "ActivateByWmClass (wm_class of $WINDOW_ID)" ActivateByWmClass "$(gvariant_string "$WINDOW_CLASS")"
         else
             echo "=== ActivateByWmClass - SKIPPED (no wm_class) ==="
             echo ""
         fi
 
-        if [[ -n "$WINDOW_PID" && "$WINDOW_PID" != "null" ]]; then
-            echo "=== ActivateByPid $WINDOW_PID ==="
-            gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByPid" "$WINDOW_PID" 2>&1
-            echo ""
+        if [[ -n "$WINDOW_PID" ]]; then
+            show "ActivateByPid $WINDOW_PID" ActivateByPid "$WINDOW_PID"
         else
             echo "=== ActivateByPid - SKIPPED (no pid) ==="
             echo ""
         fi
 
-        echo "=== ActivateByTitle (non-existent) 'ThisTitleDoesNotExist12345' ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByTitle" "ThisTitleDoesNotExist12345" 2>&1
-        echo ""
+        show "ActivateByTitle (non-existent) 'ThisTitleDoesNotExist12345'" ActivateByTitle "ThisTitleDoesNotExist12345"
+        show "ActivateByWmClass (non-existent) 'NonExistentClass99'" ActivateByWmClass "NonExistentClass99"
+        show "ActivateByPid (invalid) 999999999" ActivateByPid 999999999
 
-        echo "=== ActivateByWmClass (non-existent) 'NonExistentClass99' ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByWmClass" "NonExistentClass99" 2>&1
-        echo ""
-
-        echo "=== ActivateByPid (invalid) 999999999 ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.ActivateByPid" 999999999 2>&1
-        echo ""
-
-        echo "============================================"
-        echo "=== MINIMIZE / UNMINIMIZE ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== Minimize $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Minimize" "$WINDOW_ID" 2>&1
+        section "MINIMIZE / UNMINIMIZE"
+        show "Minimize $WINDOW_ID" Minimize "$WINDOW_ID"
         sleep 0.5
-        echo ""
-
         echo "=== Verify minimized state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_minimized}" 2>/dev/null || echo "(jq not available)"
         echo ""
-
-        echo "=== Unminimize $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Unminimize" "$WINDOW_ID" 2>&1
+        show "Unminimize $WINDOW_ID" Unminimize "$WINDOW_ID"
         sleep 0.5
-        echo ""
 
-        echo "============================================"
-        echo "=== MAXIMIZE / UNMAXIMIZE ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== Maximize $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Maximize" "$WINDOW_ID" 2>&1
+        section "MAXIMIZE / UNMAXIMIZE"
+        show "Maximize $WINDOW_ID" Maximize "$WINDOW_ID"
         sleep 0.5
-        echo ""
-
         echo "=== Verify maximized state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_maximized}" 2>/dev/null || echo "(jq not available)"
         echo ""
-
-        echo "=== Unmaximize $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Unmaximize" "$WINDOW_ID" 2>&1
+        show "Unmaximize $WINDOW_ID" Unmaximize "$WINDOW_ID"
         sleep 0.5
-        echo ""
 
-        echo "============================================"
-        echo "=== FULLSCREEN / UNFULLSCREEN ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== Fullscreen $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Fullscreen" "$WINDOW_ID" 2>&1
+        section "FULLSCREEN / UNFULLSCREEN"
+        show "Fullscreen $WINDOW_ID" Fullscreen "$WINDOW_ID"
         sleep 0.5
-        echo ""
-
         echo "=== Verify fullscreen state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_fullscreen}" 2>/dev/null || echo "(jq not available)"
         echo ""
-
-        echo "=== Unfullscreen $WINDOW_ID ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Unfullscreen" "$WINDOW_ID" 2>&1
+        show "Unfullscreen $WINDOW_ID" Unfullscreen "$WINDOW_ID"
         sleep 0.5
-        echo ""
-
         echo "=== Verify unfullscreen state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_fullscreen}" 2>/dev/null || echo "(jq not available)"
         echo ""
 
-        echo "============================================"
-        echo "=== SET ABOVE (ALWAYS ON TOP) ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== SetAbove $WINDOW_ID true ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetAbove" "$WINDOW_ID" true 2>&1
+        section "SET ABOVE (ALWAYS ON TOP)"
+        show "SetAbove $WINDOW_ID true" SetAbove "$WINDOW_ID" true
         sleep 0.5
-        echo ""
-
         echo "=== Verify above state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_above}" 2>/dev/null || echo "(jq not available)"
         echo ""
-
-        echo "=== SetAbove $WINDOW_ID false ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetAbove" "$WINDOW_ID" false 2>&1
+        show "SetAbove $WINDOW_ID false" SetAbove "$WINDOW_ID" false
         sleep 0.5
-        echo ""
 
-        echo "============================================"
-        echo "=== SET STICKY (ALL WORKSPACES) ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== SetSticky $WINDOW_ID true ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetSticky" "$WINDOW_ID" true 2>&1
+        section "SET STICKY (ALL WORKSPACES)"
+        show "SetSticky $WINDOW_ID true" SetSticky "$WINDOW_ID" true
         sleep 0.5
-        echo ""
-
         echo "=== Verify sticky state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_on_all_workspaces}" 2>/dev/null || echo "(jq not available)"
         echo ""
-
-        echo "=== SetSticky $WINDOW_ID false ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetSticky" "$WINDOW_ID" false 2>&1
+        show "SetSticky $WINDOW_ID false" SetSticky "$WINDOW_ID" false
         sleep 0.5
-        echo ""
-
         echo "=== Verify unsticky state ==="
         list_detailed | jq ".[] | select(.id == $WINDOW_ID) | {is_on_all_workspaces}" 2>/dev/null || echo "(jq not available)"
         echo ""
 
-        echo "============================================"
-        echo "=== MOVE / RESIZE / MOVERESIZE ==="
-        echo "============================================"
-        echo ""
-
-        echo "=== Move $WINDOW_ID 100 100 ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Move" "$WINDOW_ID" 100 100 2>&1
+        section "MOVE / RESIZE / MOVERESIZE"
+        show "Move $WINDOW_ID 100 100" Move "$WINDOW_ID" 100 100
         sleep 0.5
-        echo ""
-
-        echo "=== GetGeometry after Move ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetGeometry" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "=== Resize $WINDOW_ID 800 600 ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Resize" "$WINDOW_ID" 800 600 2>&1
+        show "GetGeometry after Move" GetGeometry "$WINDOW_ID"
+        show "Resize $WINDOW_ID 800 600" Resize "$WINDOW_ID" 800 600
         sleep 0.5
-        echo ""
-
-        echo "=== GetGeometry after Resize ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetGeometry" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "=== MoveResize $WINDOW_ID 50 50 640 480 ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.MoveResize" "$WINDOW_ID" 50 50 640 480 2>&1
+        show "GetGeometry after Resize" GetGeometry "$WINDOW_ID"
+        show "MoveResize $WINDOW_ID 50 50 640 480" MoveResize "$WINDOW_ID" 50 50 640 480
         sleep 0.5
-        echo ""
+        show "GetGeometry after MoveResize" GetGeometry "$WINDOW_ID"
 
-        echo "=== GetGeometry after MoveResize ==="
-        gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetGeometry" "$WINDOW_ID" 2>&1
-        echo ""
-
-        echo "============================================"
-        echo "=== FINAL STATE ==="
-        echo "============================================"
-        echo ""
-
+        section "FINAL STATE"
         echo "=== Final state of $WINDOW_ID ==="
         list_detailed | jq -c ".[] | select(.id == $WINDOW_ID) | {frame_rect, is_minimized, is_maximized, is_fullscreen, is_above, is_on_all_workspaces, workspace_index, monitor_index}" 2>/dev/null || echo "(jq not available)"
         echo ""
 
-        echo "============================================"
-        echo "=== CLOSE WINDOW (SKIPPED - destructive) ==="
-        echo "============================================"
-        echo ""
+        section "CLOSE WINDOW (SKIPPED - destructive)"
         echo "NOTE: Close method not tested automatically as it would close the test window."
         echo "To test Close manually:"
         echo "  gdbus call --session --dest $DBUS_DEST --object-path $DBUS_PATH --method $DBUS_IFACE.Close $WINDOW_ID"
@@ -316,79 +212,21 @@ gvariant_string() {
         echo ""
     fi
 
-    echo "============================================"
-    echo "=== ERROR HANDLING TESTS ==="
-    echo "============================================"
-    echo ""
+    section "ERROR HANDLING TESTS"
+    show "Activate (invalid ID 999999999)" Activate 999999999
+    show "Focus (invalid ID 999999999)" Focus 999999999
+    show "GetGeometry (invalid ID 999999999)" GetGeometry 999999999
+    show "Minimize (invalid ID 999999999)" Minimize 999999999
+    show "Maximize (invalid ID 999999999)" Maximize 999999999
+    show "Fullscreen (invalid ID 999999999)" Fullscreen 999999999
+    show "SetAbove (invalid ID 999999999)" SetAbove 999999999 true
+    show "SetSticky (invalid ID 999999999)" SetSticky 999999999 true
+    show "Move (invalid ID 999999999)" Move 999999999 0 0
+    show "Resize (invalid ID 999999999)" Resize 999999999 100 100
+    show "MoveResize (invalid ID 999999999)" MoveResize 999999999 0 0 100 100
+    show "Close (invalid ID 999999999)" Close 999999999
 
-    echo "=== Activate (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Activate" 999999999 2>&1
-    echo ""
-
-    echo "=== Focus (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Focus" 999999999 2>&1
-    echo ""
-
-    echo "=== GetGeometry (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.GetGeometry" 999999999 2>&1
-    echo ""
-
-    echo "=== Minimize (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Minimize" 999999999 2>&1
-    echo ""
-
-    echo "=== Maximize (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Maximize" 999999999 2>&1
-    echo ""
-
-    echo "=== Fullscreen (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Fullscreen" 999999999 2>&1
-    echo ""
-
-    echo "=== SetAbove (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetAbove" 999999999 true 2>&1
-    echo ""
-
-    echo "=== SetSticky (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.SetSticky" 999999999 true 2>&1
-    echo ""
-
-    echo "=== Move (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Move" 999999999 0 0 2>&1
-    echo ""
-
-    echo "=== Resize (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Resize" 999999999 100 100 2>&1
-    echo ""
-
-    echo "=== MoveResize (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.MoveResize" 999999999 0 0 100 100 2>&1
-    echo ""
-
-    echo "=== Close (invalid ID 999999999) ==="
-    gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method "$DBUS_IFACE.Close" 999999999 2>&1
-    echo ""
-
-    echo "============================================"
-    echo "=== TEST SUMMARY ==="
-    echo "============================================"
-    echo ""
-    echo "Methods tested:"
-    echo "  - ListDetailed, GetFocused"
-    echo "  - Activate, Focus"
-    echo "  - ActivateByTitle, ActivateByTitleSubstring, ActivateByWmClass, ActivateByPid"
-    echo "  - Minimize, Unminimize"
-    echo "  - Maximize, Unmaximize"
-    echo "  - Fullscreen, Unfullscreen"
-    echo "  - SetAbove, SetSticky"
-    echo "  - Move, Resize, MoveResize"
-    echo "  - GetGeometry"
-    echo "  - Close (error case only - destructive)"
-    echo ""
-    echo "Note: Close method tested only with invalid ID to avoid closing test window."
-    echo ""
-
-    echo "=== Done ===" 
+    echo "=== Done ==="
 
 } > "$OUTPUT_FILE" 2>&1
 

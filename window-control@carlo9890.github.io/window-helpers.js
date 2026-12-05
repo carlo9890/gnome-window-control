@@ -75,7 +75,7 @@ export function maximizeWindow(win) {
     }
 }
 
-export function unmaximizeWindow(win) {
+function unmaximizeWindow(win) {
     if (typeof win.get_maximized === 'function') {
         win.unmaximize(Meta.MaximizeFlags.BOTH);                     // GNOME <= 48
     } else {
@@ -153,8 +153,9 @@ export function moveToMonitor(win, placer, index) {
 
 // How long to wait for an unmaximize to land before placing the frame anyway.
 // A client whose restored size equals its maximized one never reports a
-// size change, so the wait has to be bounded.
-export const UNMAXIMIZE_SETTLE_MS = 1000;
+// size change, so the wait has to be bounded. docs/user-guide/dbus.md and the
+// WaitForGeometry doc in dbus-interface.js quote this value.
+const UNMAXIMIZE_SETTLE_MS = 1000;
 
 // How long the WindowPlacer waits for a Wayland window to answer a new size.
 // Mutter sends nothing to a window when it limits a request to the frame the
@@ -162,6 +163,8 @@ export const UNMAXIMIZE_SETTLE_MS = 1000;
 // answer comes. It is shorter than the 3 s wait of `wctl center` and
 // `--settled`, so they see it end. A window that answers within it lands as
 // asked; a later answer can undo what ran after it.
+// docs/user-guide/dbus.md, the WaitForGeometry doc in dbus-interface.js and
+// SETTLE_TIMEOUT_MS in cli/src/commands/geometry.rs quote this value.
 export const ANSWER_WAIT_MS = 2000;
 
 // Unmaximize, then call `settled(true)` after the next 'size-changed' or
@@ -173,7 +176,7 @@ export const ANSWER_WAIT_MS = 2000;
 // emitted from inside mutter's own move-resize, so the frame is requested from
 // an idle callback rather than from the handler: a request made re-entrantly
 // is overwritten when the outer call continues.
-export class UnmaximizeWait {
+class UnmaximizeWait {
     constructor(win, settled) {
         this._win = win;
         this._settled = settled;

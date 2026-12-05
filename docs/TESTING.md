@@ -30,11 +30,9 @@ Coverage is not measured. The minimum-checks table below is the whole bar.
 
 ## CI gate
 
-`.github/workflows/build.yml` runs two jobs on a bare `ubuntu-latest`: `extension`
-(the three headless `gjs` checks, the method-table and name-copies checks, the
-source scan, the shexli check, `build.sh validate` and the zip build) and `cli` (`mise run ci` and the release
-checks). Run the release checks locally before a push that changes a version or
-a dependency:
+`.github/workflows/build.yml` runs the `extension` and `cli` jobs on a bare
+`ubuntu-latest`. Run the release checks locally before a push that changes a
+version or a dependency:
 
 ```bash
 ./scripts/check-version.sh
@@ -51,7 +49,7 @@ touches a path in its `paths` filter, and deploys the site from `main`.
 ## Query and modification tests
 
 The shell suites run the release binary `cli/target/release/wctl`: build it
-first with `mise run build`. Set `WCTL` to test another binary:
+first with `mise run build`. They also need `jq`. Set `WCTL` to test another binary:
 `WCTL=$(command -v wctl) ./tests/run-all-query-tests.sh`.
 
 - Run the modification runner only in a headless shell or a VM guest's session
@@ -86,8 +84,9 @@ first with `mise run build`. Set `WCTL` to test another binary:
   older mutter's path, as the below-50 `min_width` section does. For the
   current path, take the API away for the case, as `hideIsWayland()` does: a
   stub hides a call that throws on the real shell.
-- Reuse the assertions and the window scaffolding of `tests/test-helper.sh`, and
-  the tile geometry of `tests/geometry-helper.sh`. `assert_tile_frame` is an
+- Reuse the assertions and the window scaffolding of `tests/test-helper.sh`
+  (`wait_for_window_field` included), and the tile geometry and
+  `read_workarea` of `tests/geometry-helper.sh`. `assert_tile_frame` is an
   oracle independent of the crate, whose unit tests pin the same pixels by hand.
 
 ### Add a shell suite
@@ -97,8 +96,8 @@ first with `mise run build`. Set `WCTL` to test another binary:
 2. Source `tests/test-helper.sh`, and `tests/geometry-helper.sh` for geometry.
 3. End with `summary`: a runner reads its `Passed:` count.
 4. Add a state-changing suite to `MODIFICATION_TESTS` in
-   `tests/run-all-modification-tests.sh` AND to the exclusions in
-   `tests/run-all-query-tests.sh`, or it runs in the read-only gate.
+   `tests/runner-lib.sh`, or it runs in the read-only gate. Both runners read
+   that list.
 
 ## Driving install-wctl.sh and release.sh offline
 
@@ -167,11 +166,14 @@ Which change brings in which column:
   or removed file, a source comment that cites a decision record, or the script
   itself.
 
-A JavaScript change also passes the `node --check` gate in
-[CODING.md](CODING.md). A change to `dbus-interface.js` or
-`docs/user-guide/dbus.md` also passes `./tests/check-dbus-doc-table.sh`. A
-change to a file that `./tests/check-name-copies.sh` names at its top also
-passes that script. A change under `window-control@carlo9890.github.io/`, to
-`tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh` also passes that
-last script. A change to `README.md`, `docs/user-guide/`, `docs/images/`,
-`mkdocs.yml`, `site/` or the script itself also passes `./scripts/build-site.sh`.
+Checks outside the table:
+
+- A JavaScript change: the `node --check` gate in [CODING.md](CODING.md).
+- `dbus-interface.js` or `docs/user-guide/dbus.md`:
+  `./tests/check-dbus-doc-table.sh`.
+- A file that `./tests/check-name-copies.sh` names at its top: that script.
+- A change under `window-control@carlo9890.github.io/`, to
+  `tests/shexli-allowlist.txt` or to `./tests/check-shexli.sh`:
+  `./tests/check-shexli.sh`.
+- `README.md`, `docs/user-guide/`, `docs/images/`, `mkdocs.yml`, `site/` or
+  `./scripts/build-site.sh`: `./scripts/build-site.sh`.

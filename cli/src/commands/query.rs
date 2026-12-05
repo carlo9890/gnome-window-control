@@ -5,10 +5,9 @@
 
 use serde_json::Value;
 
-use crate::commands::{
-    self, cell, monitor_index, not_found, parse_json_flag, primary_monitor, take_flag, workarea_of,
-};
+use crate::commands::{self, cell, parse_json_flag, primary_monitor, take_flag, workarea_of};
 use crate::fail::{Fail, Result, EXIT_NO_EXTENSION};
+use crate::geometry::Rect;
 use crate::model::{self, Ctx, Window};
 use crate::selector;
 use crate::table::sanitize;
@@ -80,7 +79,7 @@ pub fn list(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     for window in &windows {
         rows.push(vec![
             model::id(window).to_string(),
-            crate::table::truncate(model::text(window, "title"), 35, 32),
+            crate::table::truncate(model::text(window, "title"), 35),
             model::text(window, "wm_class").to_string(),
             workspace_cell(window),
             model::number(window, "monitor_index").to_string(),
@@ -116,23 +115,13 @@ fn focused_text(windows: &[Window], json_output: bool) -> String {
 
 pub fn info(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let usage = "Usage: wctl info <WINDOW> [--json]";
-    // --json is accepted on either side of the window selector. The bash client
-    // scanned its whole argument list for it, so `info --json <ID>` worked;
-    // resolving the selector from args[0] first would reject it as an unknown
-    // option, which would be a silent break of the documented CLI contract.
     let (json_output, rest) = take_flag(args, "--json");
     let selector = selector::parse_min(0, usage, &rest)?;
-    // Anything left after the selector is still an error, as before.
     parse_json_flag(&rest[selector.shift..])?;
     let id = selector::lookup(ctx, &selector)?;
 
-    let windows = ctx.windows()?;
-    let Some(window) = windows.iter().find(|w| model::id(w) == id) else {
-        // The bash client printed this one on stdout, not through die().
-        return Err(not_found(id));
-    };
-
-    print!("{}", window_text(window, json_output));
+    let window = ctx.window_by_id(id)?;
+    print!("{}", window_text(&window, json_output));
     Ok(())
 }
 
@@ -143,7 +132,12 @@ fn window_text(window: &Window, json_output: bool) -> String {
         return format!("{json}\n");
     }
 
-    let (x, y, width, height) = model::frame_rect(window);
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = model::frame_rect(window);
     let mut states = Vec::new();
     for (key, name) in [
         ("is_maximized", "maximized"),
@@ -270,8 +264,7 @@ pub fn monitors(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
 /// The usable area of a monitor: its rectangle minus panels and docks.
 ///
-/// `monitors` reports monitor rectangles, which are not workareas, so a script
-/// that wanted one had to call the extension's GetWorkarea over raw gdbus.
+/// `monitors` reports monitor rectangles, which are not workareas.
 /// With no MONITOR the primary one is used -- the predictable choice, and
 /// stated rather than inferred from the focused window, which moves.
 pub fn workarea(ctx: &mut Ctx, args: &[String]) -> Result<()> {
@@ -287,7 +280,7 @@ pub fn workarea(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             other if monitor.is_some() => {
                 return Err(Fail::error(format!("Unexpected argument: {other}")))
             }
-            other => monitor = Some(monitor_index(other)?),
+            other => monitor = Some(commands::index(other, "Monitor")?),
         }
     }
 
@@ -322,21 +315,19 @@ pub fn workarea(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 /// The bare form is handled in `main::run` and never touches the bus. This one
 /// runs only for `--json`, and asking the shell is the point: `metadata.json`
 /// on disk can already be newer than what is loaded, and on Wayland it stays
-/// that way until the user logs out. Reading the version off disk is what this
-/// replaces. `gnome-extensions info` reports the loaded metadata too, but
-/// needs the UUID and another program.
+/// that way until the user logs out. `gnome-extensions info` reports the
+/// loaded metadata too, but needs the UUID and another program.
 ///
 /// `compatible` asserts that the loaded extension is in the range from
 /// `crate::MIN_EXTENSION_VERSION` to `crate::EXPECTED_EXTENSION_VERSION`. A
 /// version outside it exits non-zero, because the fix is the same one a missing
 /// extension needs.
 pub fn version(ctx: &mut Ctx, args: &[String]) -> Result<()> {
-    // Only `--json` reaches here: `main::run` answers the bare form before a
-    // connection exists, and parse_json_flag rejects every other token. So
-    // there is no plain-output branch to write, and the version string stays in
-    // one place.
+    // No plain-output branch, so the version string stays in one place.
     parse_json_flag(args)?;
-    ctx.bus.check_timeout()?;
+    // A bad `WCTL_TIMEOUT` fails before the first call: it is a usage error,
+    // not an outcome of the call the document reports.
+    ctx.bus.reply_timeout()?;
 
     let mut document = serde_json::json!({
         "wctl": crate::VERSION,
@@ -353,10 +344,9 @@ pub fn version(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             );
             document["extension"] = Value::String(loaded);
             document["compatible"] = Value::Bool(compatible);
-            // What the extension supports, which the number cannot say: an
-            // extension before v25 installed from extensions.gnome.org
-            // reports that site's upload number. An extension too old to
-            // serve the method reports none.
+            // The capability names, not the number: see
+            // docs/decisions/0008-a-client-learns-what-the-extension-supports-from-a-capability-name.md.
+            // An extension too old to serve the method reports none.
             match ctx.bus.capabilities_of_answering() {
                 Ok(names) => {
                     document["capabilities"] =
