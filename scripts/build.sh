@@ -11,10 +11,8 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 EXTENSION_DIR="$PROJECT_ROOT/window-control@carlo9890.github.io"
 DIST_DIR="$PROJECT_ROOT/dist"
 
-# Extension metadata
 EXTENSION_UUID="window-control@carlo9890.github.io"
 
-# Colors for output
 # Colors (disabled if not a tty)
 if [[ -t 1 ]]; then
     RED='\033[0;31m'
@@ -49,14 +47,12 @@ require_glib_compile_schemas() {
     fi
 }
 
-# Clean previous build
 clean() {
     log_info "Cleaning previous build..."
     rm -rf "$DIST_DIR"
     mkdir -p "$DIST_DIR"
 }
 
-# Validate extension files
 validate() {
     log_info "Validating extension files..."
     
@@ -70,7 +66,6 @@ validate() {
         exit 1
     fi
     
-    # Validate JSON syntax
     if ! python3 -c "import json, sys; json.load(open(sys.argv[1]))" "$EXTENSION_DIR/metadata.json" 2>/dev/null; then
         log_error "metadata.json is not valid JSON!"
         exit 1
@@ -137,7 +132,6 @@ validate() {
     log_info "Validation passed!"
 }
 
-# Build the extension zip
 build() {
     log_info "Building extension..."
     
@@ -158,20 +152,16 @@ build() {
     
     log_info "Built: $zip_path"
     
-    # Also create a latest symlink
     ln -sf "$zip_name" "$DIST_DIR/${EXTENSION_UUID}.zip"
     
-    # Print zip contents
     log_info "Zip contents:"
     unzip -l "$zip_path"
     
-    # Print file size
     local size
     size=$(du -h "$zip_path" | cut -f1)
     log_info "Size: $size"
 }
 
-# Install locally (for development)
 install_local() {
     log_info "Installing extension locally..."
     
@@ -201,12 +191,11 @@ install_local() {
     log_warn "Nested session: enable it as docs/RUNNING.md says. Headless: run start-headless.sh again"
 }
 
-# Install from built zip
 install_zip() {
     local zip_path="$DIST_DIR/${EXTENSION_UUID}.zip"
     
     if [[ ! -f "$zip_path" ]]; then
-        log_error "Build first: ./build.sh build"
+        log_error "Build first: ./scripts/build.sh all"
         exit 1
     fi
     
@@ -215,7 +204,6 @@ install_zip() {
     log_info "Installed! Restart GNOME Shell and enable the extension (nested: docs/RUNNING.md; headless: run start-headless.sh again)."
 }
 
-# Uninstall
 uninstall() {
     log_info "Uninstalling extension..."
     gnome-extensions uninstall "$EXTENSION_UUID" 2>/dev/null || true
@@ -223,7 +211,6 @@ uninstall() {
     log_info "Uninstalled!"
 }
 
-# Show help
 usage() {
     cat << EOF
 GNOME Window Control Extension Build Script
@@ -233,21 +220,14 @@ Usage: $0 <command>
 Commands:
     clean       Remove previous build artifacts
     validate    Validate extension files
-    build       Build distributable zip file
     install     Install extension locally (development)
     install-zip Install from built zip file
     uninstall   Remove installed extension
     all         Clean, validate, and build
     help        Show this help message
-
-Examples:
-    $0 build              # Build the extension zip
-    $0 all                # Full build pipeline
-    $0 install            # Install for development
 EOF
 }
 
-# Main
 main() {
     local command="${1:-help}"
     
@@ -257,11 +237,6 @@ main() {
             ;;
         validate)
             validate
-            ;;
-        build)
-            clean
-            validate
-            build
             ;;
         install)
             install_local

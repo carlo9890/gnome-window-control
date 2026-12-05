@@ -43,7 +43,6 @@ if [[ "$(gnome-shell --help-all 2>/dev/null)" == *--sm-disable* ]]; then
     SM_DISABLE=(--sm-disable)
 fi
 
-# Start gnome-shell and capture output, backgrounding after initial startup.
 # tee runs in a process substitution, not at the end of a pipe: after
 # `shell | tee &`, $! is the PID of tee, and killing tee leaves the shell alive.
 env -u SESSION_MANAGER -u GNOME_SHELL_SESSION_MODE -u DESKTOP_AUTOSTART_ID \
@@ -53,9 +52,8 @@ env -u SESSION_MANAGER -u GNOME_SHELL_SESSION_MODE -u DESKTOP_AUTOSTART_ID \
     > >(tee "$OUTPUT_FILE") 2>&1 &
 RUNNER_PID=$!
 
-# Wait for gnome-shell to report its display values
 echo "Waiting for nested session to start..."
-for i in {1..30}; do
+for _ in {1..30}; do
     sleep 0.5
     
     # mutter's own lines (45-49). It logs the X11 one first, so the X11
@@ -63,28 +61,27 @@ for i in {1..30}; do
     WAYLAND_DISP=$(grep -oP "Using Wayland display name '\K[^']+" "$OUTPUT_FILE" 2>/dev/null || true)
     X_DISP=$(grep -oP "Using public X11 display \K[^,]+" "$OUTPUT_FILE" 2>/dev/null || true)
 
-    # Check if gnome-shell died
     if ! kill -0 $RUNNER_PID 2>/dev/null; then
         echo "ERROR: Nested GNOME Shell failed to start"
         cat "$OUTPUT_FILE"
         exit 1
     fi
     
-    # If we found at least the wayland display, we can continue
     if [ -n "$WAYLAND_DISP" ]; then
         break
     fi
 done
-
-# Default values if detection failed
-WAYLAND_DISP=${WAYLAND_DISP:-wayland-1}
-X_DISP=${X_DISP:-:99}
 
 # The shell, not the runner: killing dbus-run-session leaves the shell alive
 # (observed on GNOME 46), while the shell exiting takes the runner with it.
 SHELL_PID="$(pgrep -P "$RUNNER_PID" -x gnome-shell || true)"
 if [ -z "$SHELL_PID" ]; then
     echo "ERROR: no gnome-shell under dbus-run-session (PID $RUNNER_PID); see $OUTPUT_FILE"
+    exit 1
+fi
+if [ -z "$WAYLAND_DISP" ]; then
+    echo "ERROR: no Wayland display in $OUTPUT_FILE"
+    echo "Stop the shell with: kill $SHELL_PID"
     exit 1
 fi
 BUS="$(tr '\0' '\n' < "/proc/$SHELL_PID/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')"
@@ -101,7 +98,7 @@ echo ""
 echo "In another terminal, run these commands:"
 echo ""
 echo "  export WAYLAND_DISPLAY=$WAYLAND_DISP"
-echo "  export DISPLAY=$X_DISP"
+[ -n "$X_DISP" ] && echo "  export DISPLAY=$X_DISP"
 echo "  export DBUS_SESSION_BUS_ADDRESS='$BUS'"
 echo ""
 echo "  # Launch a test window in the nested session"
@@ -137,5 +134,4 @@ echo "Log: $OUTPUT_FILE"
 echo "=========================================="
 echo ""
 
-# Wait for gnome-shell to finish
 wait $RUNNER_PID 2>/dev/null || true
