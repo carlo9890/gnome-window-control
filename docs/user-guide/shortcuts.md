@@ -52,7 +52,8 @@ gsettings --schemadir $D reset-recursively $S                   # back to the de
 ```
 
 Use the Num-Lock-off numpad names (`KP_Home`, not `KP_7`); they fire with
-Num Lock on or off.
+Num Lock on or off. The Shortcuts page shows each numpad key by its digit:
+`KP_Home` as KP 7.
 
 ## Preferences window and top-bar icon
 

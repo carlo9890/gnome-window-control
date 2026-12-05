@@ -7,15 +7,20 @@ import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import { SHORTCUT_GROUPS, needsModifier } from './shortcut-list.js';
+import { SHORTCUT_GROUPS, needsModifier, numpadDigitName } from './shortcut-list.js';
+
+// libadwaita 1.8 (GNOME 49) has the stock shortcut look; GTK's label is the
+// same widget for older versions.
+const ShortcutLabel = Adw.ShortcutLabel ?? Gtk.ShortcutLabel;
 
 export function buildShortcutsPage(window, settings) {
     const page = new Adw.PreferencesPage({
         title: 'Shortcuts',
-        icon_name: 'preferences-desktop-keyboard-shortcuts-symbolic',
+        icon_name: 'input-keyboard-symbolic',
     });
     const titles = new Map(SHORTCUT_GROUPS.flatMap(group => group.keys));
     const handlerIds = [];
+    const resetAll = resetGroup(settings, titles);
     for (const group of SHORTCUT_GROUPS) {
         const prefsGroup = new Adw.PreferencesGroup({
             title: group.title,
@@ -24,11 +29,14 @@ export function buildShortcutsPage(window, settings) {
         for (const [key, title] of group.keys) {
             const row = shortcutRow(window, settings, key, title, titles);
             prefsGroup.add(row.widget);
-            handlerIds.push(settings.connect(`changed::${key}`, row.update));
+            handlerIds.push(settings.connect(`changed::${key}`, () => {
+                row.update();
+                resetAll.update();
+            }));
         }
         page.add(prefsGroup);
     }
-    page.add(resetGroup(settings, titles));
+    page.add(resetAll.widget);
     window.connect('close-request', () => {
         for (const id of handlerIds)
             settings.disconnect(id);
@@ -39,13 +47,14 @@ export function buildShortcutsPage(window, settings) {
 
 function shortcutRow(window, settings, key, title, titles) {
     const row = new Adw.ActionRow({ title, activatable: true });
-    const label = new Gtk.ShortcutLabel({ disabled_text: 'Disabled', valign: Gtk.Align.CENTER });
+    const label = new ShortcutLabel({ disabled_text: 'Disabled', valign: Gtk.Align.CENTER });
     const reset = new Gtk.Button({
         icon_name: 'edit-undo-symbolic',
         tooltip_text: 'Reset to the Default',
         valign: Gtk.Align.CENTER,
         css_classes: ['flat'],
     });
+    reset.update_property([Gtk.AccessibleProperty.LABEL], [`Reset “${title}” to the default`]);
     reset.connect('clicked', () => {
         const [accelerator] = settings.get_default_value(key).deep_unpack();
         const holder = accelerator && holderOf(window, settings, accelerator, key, titles);
@@ -59,8 +68,11 @@ function shortcutRow(window, settings, key, title, titles) {
     row.connect('activated', () => captureShortcut(window, settings, key, title, titles));
 
     const update = () => {
-        label.accelerator = settings.get_strv(key)[0] ?? '';
-        reset.sensitive = settings.get_user_value(key) !== null;
+        label.accelerator = displayAccelerator(settings.get_strv(key)[0] ?? '');
+        // Hidden, not removed, so the key columns of the rows stay in line.
+        const customized = settings.get_user_value(key) !== null;
+        reset.sensitive = customized;
+        reset.opacity = customized ? 1 : 0;
     };
     update();
     return { widget: row, update };
@@ -70,7 +82,7 @@ function resetGroup(settings, titles) {
     const group = new Adw.PreferencesGroup();
     const row = new Adw.ActionRow({
         title: 'Reset All Shortcuts',
-        subtitle: 'Super+Ctrl and the numpad keys',
+        subtitle: 'Restore the default Ctrl+Super and numpad keys',
     });
     const button = new Gtk.Button({ label: 'Reset', valign: Gtk.Align.CENTER });
     button.connect('clicked', () => {
@@ -79,11 +91,25 @@ function resetGroup(settings, titles) {
     });
     row.add_suffix(button);
     group.add(row);
-    return group;
+    const update = () => {
+        button.sensitive = [...titles.keys()].some(key => settings.get_user_value(key) !== null);
+    };
+    update();
+    return { widget: group, update };
+}
+
+// The accelerator with a numpad key under the name of its digit, for display
+// only: the settings keep the name they hold.
+function displayAccelerator(accelerator) {
+    const [parsed, keyval, mods] = Gtk.accelerator_parse(accelerator);
+    if (!parsed)
+        return accelerator;
+    const digit = Gdk.keyval_from_name(numpadDigitName(Gdk.keyval_name(keyval)));
+    return Gtk.accelerator_name(digit, mods);
 }
 
 function usedBy(accelerator, holder) {
-    const [, keyval, mods] = Gtk.accelerator_parse(accelerator);
+    const [, keyval, mods] = Gtk.accelerator_parse(displayAccelerator(accelerator));
     return `${Gtk.accelerator_get_label(keyval, mods)} is already used by “${holder}”.`;
 }
 
@@ -112,13 +138,14 @@ function holderOf(window, settings, accelerator, key, titles) {
 
 function captureShortcut(window, settings, key, title, titles) {
     const status = new Adw.StatusPage({
-        icon_name: 'preferences-desktop-keyboard-shortcuts-symbolic',
-        title: 'Press a Shortcut',
-        description: `For “${title}”. Press Esc to cancel or Backspace to disable it.`,
+        icon_name: 'input-keyboard-symbolic',
+        title,
+        description: 'Press Esc to cancel or Backspace to disable the shortcut.',
     });
     const toolbar = new Adw.ToolbarView({ content: status });
-    toolbar.add_top_bar(new Adw.HeaderBar({ show_title: false }));
+    toolbar.add_top_bar(new Adw.HeaderBar());
     const dialog = new Adw.Window({
+        title: 'Set Shortcut',
         modal: true,
         transient_for: window,
         default_width: 480,

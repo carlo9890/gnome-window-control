@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-// The shortcut rows of the preferences window, in numpad order, and the rule
-// for a key the capture accepts. Imports nothing, so a plain gjs check can
-// test it.
+// The shortcut rows of the preferences window, in numpad order, the rule for
+// a key the capture accepts, and the numpad names the rows show. Imports
+// nothing, so a plain gjs check can test it.
 
 export const SHORTCUT_GROUPS = [
     {
         title: 'Tile the Focused Window',
-        description: 'The 4x2 grid that rules.json and wctl tile use',
+        description: 'Four columns and two rows. The center tiles span the two middle columns. Rules use the same tiles.',
         keys: [
             ['tile-top-left', 'Top Left'],
             ['tile-top-center', 'Top Center'],
@@ -33,4 +33,26 @@ export const SHORTCUT_GROUPS = [
 // other than Shift would stop that key from typing anywhere.
 export function needsModifier(mods, shiftMask) {
     return (mods & ~shiftMask) === 0;
+}
+
+// The Num-Lock-off name of each numpad key, every alias of its keyval
+// included, to the name of its digit. The settings keep the Num-Lock-off names
+// (KP_Home), which fire with Num Lock on or off; the rows show the digit, as
+// docs/user-guide/shortcuts.md says.
+const NUMPAD_DIGITS = {
+    KP_Insert: 'KP_0',
+    KP_End: 'KP_1',
+    KP_Down: 'KP_2',
+    KP_Page_Down: 'KP_3', KP_Next: 'KP_3',
+    KP_Left: 'KP_4',
+    KP_Begin: 'KP_5',
+    KP_Right: 'KP_6',
+    KP_Home: 'KP_7',
+    KP_Up: 'KP_8',
+    KP_Page_Up: 'KP_9', KP_Prior: 'KP_9',
+    KP_Delete: 'KP_Decimal',
+};
+
+export function numpadDigitName(keyName) {
+    return NUMPAD_DIGITS[keyName] ?? keyName;
 }

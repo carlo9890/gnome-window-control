@@ -17,7 +17,7 @@ import GLib from 'gi://GLib';
 import { ROOT, check, report } from './check-helper.js';
 
 const PREFS = `${ROOT}/window-control@carlo9890.github.io/prefs`;
-const { SHORTCUT_GROUPS, needsModifier } = await import(GLib.filename_to_uri(`${PREFS}/shortcut-list.js`, null));
+const { SHORTCUT_GROUPS, needsModifier, numpadDigitName } = await import(GLib.filename_to_uri(`${PREFS}/shortcut-list.js`, null));
 const { checkRules, elementOffsets, ruleSummary } = await import(GLib.filename_to_uri(`${PREFS}/rules-check.js`, null));
 const { dropInNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-format.js`, null));
 const { readText, writeText } = await import(GLib.filename_to_uri(`${PREFS}/rules-disk.js`, null));
@@ -53,6 +53,17 @@ GLib.log_set_writer_func((level, fields) => {
         `prefs: ${[...listed].sort()}\n    schema: ${schemaKeys}`);
     check('every shortcut row has a title', listed.length === new Set(SHORTCUT_GROUPS.flatMap(group =>
         group.keys.filter(([, title]) => title).map(([key]) => key))).size);
+}
+
+// -- a row shows a numpad key by its digit -----------------------------------
+
+{
+    for (const [name, digit] of [['KP_Home', 'KP_7'], ['KP_Begin', 'KP_5'], ['KP_Insert', 'KP_0'],
+        ['KP_Delete', 'KP_Decimal'], ['KP_Page_Down', 'KP_3'], ['KP_Next', 'KP_3'],
+        ['KP_Page_Up', 'KP_9'], ['KP_Prior', 'KP_9']])
+        check(`${name} shows as ${digit}`, numpadDigitName(name) === digit, numpadDigitName(name));
+    for (const name of ['KP_Add', 'KP_Multiply', 'KP_7', 'a'])
+        check(`${name} shows unchanged`, numpadDigitName(name) === name, numpadDigitName(name));
 }
 
 // -- the rules editor's validation -------------------------------------------
