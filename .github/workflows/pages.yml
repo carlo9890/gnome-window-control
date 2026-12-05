@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2  # publishes no major tag
 
       - name: Build the site
         run: ./scripts/build-site.sh
