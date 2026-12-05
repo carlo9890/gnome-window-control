@@ -2,7 +2,7 @@ name: Pages
 
 # The site is built from README.md and docs/user-guide/ by
 # scripts/build-site.sh. A pull request builds it with --strict, so a broken
-# link fails the check; only a push to main deploys.
+# link fails the check; only a run on main deploys.
 on:
   push:
     branches: [main]
@@ -29,10 +29,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -47,15 +43,20 @@ jobs:
         run: ./scripts/build-site.sh
 
       - name: Upload the site
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist/site
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    # Only deploys share the group, so a pull request build never cancels a
+    # waiting deploy.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

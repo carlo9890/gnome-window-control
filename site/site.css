@@ -141,6 +141,7 @@
   transition: transform 0.15s, background-color 0.15s, border-color 0.15s;
 }
 .lp-btn svg { width: 1.05em; height: 1.05em; fill: currentColor; }
+.lp-btn svg.lucide { fill: none; stroke: currentColor; }
 .lp-btn:hover { transform: translateY(-1px); }
 .lp-btn--primary,
 .lp-btn--primary:hover,

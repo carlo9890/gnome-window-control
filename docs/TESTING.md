@@ -46,8 +46,7 @@ mise run build:musl
 `.github/workflows/docs.yml` runs `./tests/check-markdown-links.py` on every PR.
 
 `.github/workflows/pages.yml` runs `./scripts/build-site.sh` on a PR that
-touches `README.md`, `docs/user-guide/`, `docs/images/`, `mkdocs.yml`, `site/`
-or the script, and deploys the site on a push to `main`.
+touches a path in its `paths` filter, and deploys the site from `main`.
 
 ## Query and modification tests
 
