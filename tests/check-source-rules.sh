@@ -91,9 +91,9 @@ scan "the preferences process imports no module of GNOME Shell: docs/CODING.md#t
 scan "rules-format.js imports nothing: docs/CODING.md#the-extension (keep each module in its process)" \
     '\bimport\b|\bimports\.' '(?!rules-format\.js)[^:]*'
 
-# Allowed: window-helpers.js, which defines addTimeout and addIdle, and the
-# preferences process, which disable() does not clean up.
-scan "start a timeout or an idle with addTimeout or addIdle: docs/CODING.md#the-extension" \
+# Allowed: window-helpers.js, which defines SourceSet, and the preferences
+# process, which disable() does not clean up.
+scan "start a timeout or an idle with the owner's SourceSet: docs/CODING.md#the-extension" \
     '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\b' "window-helpers\.js|$PREFERENCES"
 
 # Allowed: window-helpers.js, which defines WindowPlacer.

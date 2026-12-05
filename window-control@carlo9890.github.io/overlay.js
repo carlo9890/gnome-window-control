@@ -5,7 +5,7 @@
 // rules.js decides which windows are overlays.
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { addTimeout, minimizeWindow, removeSource } from './window-helpers.js';
+import { SourceSet, minimizeWindow } from './window-helpers.js';
 
 // A focus change away from an overlay hides it only when the change still
 // holds this long after: wl-copy and wl-paste map a surface that takes the
@@ -20,6 +20,7 @@ export class WindowOverlays {
         this._windows = new Map();
         this._focusId = 0;
         this._overviewId = 0;
+        this._sources = new SourceSet();
     }
 
     add(win) {
@@ -65,6 +66,7 @@ export class WindowOverlays {
     destroy() {
         for (const win of [...this._windows.keys()])
             this.remove(win);
+        this._sources.clear();
     }
 
     get size() {
@@ -122,7 +124,7 @@ export class WindowOverlays {
             if (!focus)
                 continue;
             this._removeGrace(entry);
-            entry.graceId = addTimeout(FOCUS_LOSS_GRACE_MS, () => {
+            entry.graceId = this._sources.addTimeout(FOCUS_LOSS_GRACE_MS, () => {
                 entry.graceId = 0;
                 const now = global.display.focus_window;
                 if (now && !this._holdsFocus(win, now))
@@ -151,7 +153,7 @@ export class WindowOverlays {
     }
 
     _removeGrace(entry) {
-        removeSource(entry.graceId);
+        this._sources.remove(entry.graceId);
         entry.graceId = 0;
     }
 }
