@@ -17,7 +17,7 @@ import GLib from 'gi://GLib';
 import { ROOT, check, report } from './check-helper.js';
 
 const PREFS = `${ROOT}/window-control@carlo9890.github.io/prefs`;
-const { SHORTCUT_GROUPS, displayAccelerator, needsModifier } = await import(GLib.filename_to_uri(`${PREFS}/shortcut-list.js`, null));
+const { SHORTCUT_GROUPS, displayAccelerator, needsModifier, storedAccelerator } = await import(GLib.filename_to_uri(`${PREFS}/shortcut-list.js`, null));
 const { checkRules, elementOffsets, ruleSummary } = await import(GLib.filename_to_uri(`${PREFS}/rules-check.js`, null));
 const { dropInNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-format.js`, null));
 const { readText, writeText } = await import(GLib.filename_to_uri(`${PREFS}/rules-disk.js`, null));
@@ -66,6 +66,17 @@ GLib.log_set_writer_func((level, fields) => {
     // '' is a disabled shortcut; schwa is a keysym GDK names U+0259.
     for (const stored of ['', '<Super>KP_Add', '<Super><Control>KP_Multiply', '<Super>KP_7', '<Super>schwa', 'a'])
         check(`'${stored}' shows unchanged`, displayAccelerator(stored) === stored, displayAccelerator(stored));
+}
+
+// -- a captured numpad digit is stored under its Num-Lock-off name ------------
+
+{
+    for (const [captured, stored] of [['<Control><Super>KP_7', '<Control><Super>KP_Home'],
+        ['<Super>KP_3', '<Super>KP_Page_Down'], ['<Super>KP_9', '<Super>KP_Page_Up'], ['<Super>KP_5', '<Super>KP_Begin'],
+        ['<Super>KP_0', '<Super>KP_Insert'], ['<Super>KP_Decimal', '<Super>KP_Delete']])
+        check(`${captured} is stored as ${stored}`, storedAccelerator(captured) === stored, storedAccelerator(captured));
+    for (const captured of ['<Super>KP_Home', '<Super>KP_Add', '<Super>z', ''])
+        check(`'${captured}' is stored unchanged`, storedAccelerator(captured) === captured, storedAccelerator(captured));
 }
 
 // -- the rules editor's validation -------------------------------------------

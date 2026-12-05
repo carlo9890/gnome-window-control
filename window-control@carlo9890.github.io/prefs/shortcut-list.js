@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // The shortcut rows of the preferences window, in numpad order, the rule for
-// a key the capture accepts, and the accelerator text the rows show. Imports
+// a key the capture accepts and the name it stores, and the accelerator text
+// the rows show. Imports
 // nothing, so a plain gjs check can test it.
 
 export const SHORTCUT_GROUPS = [
@@ -36,9 +37,10 @@ export function needsModifier(mods, shiftMask) {
 }
 
 // The Num-Lock-off name of each numpad key, every alias of its keyval
-// included, to the name of its digit. The defaults use the Num-Lock-off names
+// included, to the name of its digit. The settings hold the Num-Lock-off names
 // (KP_Home), which fire with Num Lock on or off; the rows show the digit, as
-// docs/user-guide/shortcuts.md says.
+// docs/user-guide/shortcuts.md says. The first alias of a digit is the name the
+// capture stores.
 const NUMPAD_DIGITS = {
     KP_Insert: 'KP_0',
     KP_End: 'KP_1',
@@ -53,10 +55,24 @@ const NUMPAD_DIGITS = {
     KP_Delete: 'KP_Decimal',
 };
 
+const NUMPAD_KEYS = {};
+for (const [keyName, digit] of Object.entries(NUMPAD_DIGITS))
+    NUMPAD_KEYS[digit] ??= keyName;
+
+function renameKey(accelerator, names) {
+    const keyStart = accelerator.lastIndexOf('>') + 1;
+    const keyName = accelerator.slice(keyStart);
+    return accelerator.slice(0, keyStart) + (names[keyName] ?? keyName);
+}
+
 // The accelerator with a numpad key under the name of its digit, for display
 // only: the settings keep the name they hold.
 export function displayAccelerator(accelerator) {
-    const keyStart = accelerator.lastIndexOf('>') + 1;
-    const keyName = accelerator.slice(keyStart);
-    return accelerator.slice(0, keyStart) + (NUMPAD_DIGITS[keyName] ?? keyName);
+    return renameKey(accelerator, NUMPAD_DIGITS);
+}
+
+// The accelerator to store for a captured chord: a digit pressed with Num Lock
+// on (KP_7) becomes the Num-Lock-off name (KP_Home).
+export function storedAccelerator(accelerator) {
+    return renameKey(accelerator, NUMPAD_KEYS);
 }

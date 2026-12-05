@@ -7,7 +7,7 @@ import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import { SHORTCUT_GROUPS, displayAccelerator, needsModifier } from './shortcut-list.js';
+import { SHORTCUT_GROUPS, displayAccelerator, needsModifier, storedAccelerator } from './shortcut-list.js';
 
 // libadwaita 1.8 (GNOME 49) has the stock shortcut look; older versions get
 // GTK's label, which draws a + between the keys.
@@ -168,7 +168,7 @@ function captureShortcut(window, settings, key, title, titles) {
             status.description = 'Hold Super, Ctrl or Alt with the key. Press another shortcut, or Esc to cancel.';
             return Gdk.EVENT_STOP;
         }
-        const accelerator = Gtk.accelerator_name(lower, mods);
+        const accelerator = storedAccelerator(Gtk.accelerator_name(lower, mods));
         const holder = holderOf(window, settings, accelerator, key, titles);
         if (holder) {
             status.description = GLib.markup_escape_text(
