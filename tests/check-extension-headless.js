@@ -13,7 +13,7 @@
 //
 // The extension files are copied into a temporary directory, where the
 // shell-only imports (ui/main.js, extensions/extension.js, gi://Shell, gi://St,
-// ui/panelMenu.js, ui/popupMenu.js, misc/config.js) are
+// gi://Clutter, ui/panelMenu.js, ui/popupMenu.js, misc/config.js) are
 // pointed at stubs written next to them. Every other line is the shipped code.
 //
 // Exits 0 when every check passes, 1 when any fails.
@@ -126,6 +126,7 @@ try {
             .replace("'resource:///org/gnome/shell/ui/panelMenu.js'", "'./stub-panel-menu.js'")
             .replace("'resource:///org/gnome/shell/ui/popupMenu.js'", "'./stub-popup-menu.js'")
             .replace("'gi://St'", "'./stub-st.js'")
+            .replace("'gi://Clutter'", "'./stub-clutter.js'")
             .replace("'gi://Shell'", "'./stub-shell.js'")
             .replace("'resource:///org/gnome/shell/misc/config.js'", "'./stub-config.js'");
         write(`${EXT}/${name}`, text);
@@ -154,6 +155,13 @@ export const overview = {
     handlerCount: () => handlers.size,
 };
 export const wm = { skipNextEffect() {}, addKeybinding: () => 1, removeKeybinding() {} };
+// The GNOME 49 and later form; a check swaps in the form below 49.
+export const osdWindowManager = {
+    shown: [],
+    showOne(monitor, gicon, label) {
+        this.shown.push({ monitor, gicon, label });
+    },
+};
 export const panel = {
     statusArea: {},
     addToStatusArea(role, button) {
@@ -191,12 +199,28 @@ export class Extension {
     }
 }
 `);
-    write(`${EXT}/stub-st.js`, `export default {
-    Icon: class {
+    write(`${EXT}/stub-st.js`, `class Widget {
+    constructor(props) {
+        this.visible = true;
+        this.children = [];
+        Object.assign(this, props);
+    }
+
+    add_child(child) {
+        this.children.push(child);
+    }
+}
+export default { Widget, Icon: class extends Widget {}, Label: class extends Widget {} };
+`);
+    write(`${EXT}/stub-clutter.js`, `export default {
+    BinLayout: class {},
+    BoxLayout: class {
         constructor(props) {
             Object.assign(this, props);
         }
     },
+    ActorAlign: { START: 1, END: 3 },
+    Orientation: { VERTICAL: 1 },
 };
 `);
     write(`${EXT}/stub-panel-menu.js`, `import { panel } from './stub-main.js';
@@ -214,10 +238,18 @@ export class Button {
     }
 }
 `);
-    write(`${EXT}/stub-popup-menu.js`, `export class PopupMenuItem {
-    constructor(label) {
-        this.label = label;
+    write(`${EXT}/stub-popup-menu.js`, `export class PopupBaseMenuItem {
+    constructor() {
+        this.visible = true;
+        this.sensitive = true;
+        this.children = [];
         this.handlers = [];
+    }
+    add_child(child) {
+        this.children.push(child);
+    }
+    setSensitive(sensitive) {
+        this.sensitive = sensitive;
     }
     connect(signal, callback) {
         this.handlers.push([signal, callback]);
@@ -235,7 +267,17 @@ export class Button {
         }
     }
 }
-export class PopupSeparatorMenuItem {}
+export class PopupMenuItem extends PopupBaseMenuItem {
+    constructor(text) {
+        super();
+        this.label = { text };
+    }
+}
+export class PopupSeparatorMenuItem {
+    constructor() {
+        this.visible = true;
+    }
+}
 `);
     write(`${EXT}/stub-config.js`, "export const PACKAGE_VERSION = '50.0';\n");
     write(`${EXT}/stub-shell.js`, 'export default { ActionMode: { NORMAL: 1 } };\n');
@@ -1066,13 +1108,13 @@ export class PopupSeparatorMenuItem {}
         const service = startService(placer);
         service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
         service.whenRulesLoaded = callback => rules.whenLoaded(callback);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll());
+        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 61, wmClass: 'flag' });
         win.map();
         await sleep(100);
         win.userOps = [];
         keybindings._tile('tile-left', win, 'left');
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         service.MoveResizeAsync([61, 0, 0, 300, 300], invocation());
         service.ResizeAsync([61, 300, 300], invocation());
         service.MoveAsync([61, 10, 10], invocation());
@@ -1101,7 +1143,7 @@ export class PopupSeparatorMenuItem {}
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         await sleep(100);
         check("a rule's monitor moves the window there once, and its frame lands on that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && JSON.stringify(win.moves) === '[[3360,0,480,1080]]',
@@ -1110,7 +1152,7 @@ export class PopupSeparatorMenuItem {}
         win.monitorMoves = undefined;
         win.moves = [];
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         await sleep(100);
         check("a rule's monitor with no geometry moves the window to that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && win.moves.length === 0,
@@ -1404,7 +1446,7 @@ export class PopupSeparatorMenuItem {}
         const service = startService(placer);
         service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
         service.whenRulesLoaded = callback => rules.whenLoaded(callback);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll());
+        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
         const win = createWindow({ id: 60, wmClass: 'race' });
@@ -1422,14 +1464,14 @@ export class PopupSeparatorMenuItem {}
         };
 
         maximize();
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         keybindings._tile('tile-left', win, 'left');
         let moves = await settle();
         check('a shortcut after apply-rules replaces the rule\'s pending placement', moves === LEFT, moves);
 
         maximize();
         keybindings._tile('tile-left', win, 'left');
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         moves = await settle();
         check('apply-rules after a shortcut replaces the shortcut\'s pending placement', moves === RIGHT, moves);
 
@@ -1498,7 +1540,7 @@ export class PopupSeparatorMenuItem {}
         toMonitor0();
 
         maximize();
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         service.MoveToMonitor(60, 1);
         moves = await settle();
         check('MoveToMonitor drops a pending rule tile too',
@@ -1529,7 +1571,7 @@ export class PopupSeparatorMenuItem {}
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
         keybindings._tile('tile-left', win, 'left');
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         moves = await settle();
         check('a rule\'s monitor drops the shortcut\'s pending placement',
             JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
@@ -1538,7 +1580,7 @@ export class PopupSeparatorMenuItem {}
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
         keybindings._tile('tile-left', win, 'left');
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         const earlyRuleMoves = JSON.stringify(win.moves);
         moves = await settle();
         check('a rule\'s monitor and tile replace the shortcut\'s pending placement, after the restore',
@@ -1591,7 +1633,7 @@ export class PopupSeparatorMenuItem {}
         const service = startService(placer);
         service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
         service.whenRulesLoaded = callback => rules.whenLoaded(callback);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll());
+        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 110, wmClass: 'full' });
         win.map();
         await sleep(100);
@@ -1922,6 +1964,8 @@ export class PopupSeparatorMenuItem {}
     //
     // Off by default; the show-indicator setting adds and removes it while the
     // extension runs. Like the shortcuts, it goes while the screen is locked.
+    // Its menu and an OSD say what a run of the rules did, and the menu names
+    // the rules files whose rules are off.
 
     {
         const extension = new WindowControlExtension();
@@ -1939,31 +1983,129 @@ export class PopupSeparatorMenuItem {}
         const handlerCount = SETTINGS.handlers.size;
         try {
             extension.enable();
+            await sleep(300);
             check('the icon is off by default', shown() === undefined);
             SETTINGS.set('show-indicator', true);
             const button = shown();
             check('turning the setting on adds the icon', button !== undefined);
-            const iconFile = button?.children[0]?.gicon?.get_file();
+            const [icon, badge] = button?.children[0]?.children ?? [];
+            const iconFile = icon?.gicon?.get_file();
             check('the icon is the symbolic icon the extension ships',
                 iconFile?.get_path() === `${EXT}/icons/window-control-symbolic.svg` &&
                 GLib.file_test(iconFile.get_path(), GLib.FileTest.IS_REGULAR), iconFile?.get_path());
-            const items = button?.menu.items ?? [];
-            const labels = items.map(item => item.label ?? '---');
-            check('the menu holds Apply Rules Again, a separator and Settings',
-                JSON.stringify(labels) === JSON.stringify(['Apply Rules Again', '---', 'Settings']),
-                JSON.stringify(labels));
-            let applied = 0;
-            extension._service.applyRulesToAll = () => applied++;
-            items[0]?.activate();
-            check('Apply Rules Again applies the rules through the service', applied === 1, `${applied} call(s)`);
-            items[2]?.activate();
-            check('Settings opens the preferences window', preferencesOpened === 1, `${preferencesOpened} call(s)`);
-            delete extension._service.applyRulesToAll;
+            const menuItems = () => shown()?.menu.items ?? [];
+            const visibleLabels = () => menuItems().filter(item => item.visible).map(item =>
+                item.label?.text ?? item.children?.[1]?.children.map(label => label.text).join(' / ') ?? '---');
+            check('the menu holds Apply Rules Again, a separator and Settings before the first run',
+                JSON.stringify(visibleLabels()) === JSON.stringify(['Apply Rules Again', '---', 'Settings']),
+                JSON.stringify(visibleLabels()));
+            check('the icon has no warning dot while every rules file loads', badge?.visible === false);
+            const itemLabelled = text => menuItems().find(item => item.label?.text === text);
 
+            // The real applyRulesToAll, over a rule set that matches `matched`
+            // windows.
+            let applied = 0;
+            let matched = 3;
+            extension._service.applyRules = () => {
+                applied++;
+                return matched;
+            };
+            Main.osdWindowManager.shown = [];
+            global.display.currentMonitor = 1;
+            itemLabelled('Apply Rules Again')?.activate();
+            check('Apply Rules Again applies the rules through the service', applied === 1, `${applied} call(s)`);
+            const osd = Main.osdWindowManager.shown;
+            check('a run shows the count in an OSD on the monitor of the pointer, with the icon',
+                osd.length === 1 && osd[0].label === 'Applied the rules to 3 windows' && osd[0].monitor === 1 &&
+                osd[0].gicon === icon.gicon, JSON.stringify(osd.map(({ monitor, label }) => ({ monitor, label }))));
+            global.display.currentMonitor = 0;
+            const lastRun = menuItems().find(item => item.label?.text?.startsWith('Last run'));
+            check('a run adds the last run, dimmed, above Apply Rules Again',
+                /^Last run \d{1,2}:\d\d( \S+)?: Applied the rules to 3 windows$/.test(lastRun?.label.text) &&
+                lastRun.sensitive === false &&
+                JSON.stringify(visibleLabels()) === JSON.stringify(
+                    [lastRun.label.text, 'Apply Rules Again', '---', 'Settings']),
+                JSON.stringify(visibleLabels()));
+
+            // Below GNOME 49 the OSD call is show(monitorIndex, ...).
+            const realShowOne = Main.osdWindowManager.showOne;
+            delete Main.osdWindowManager.showOne;
+            Main.osdWindowManager.show = (monitor, gicon, label) =>
+                Main.osdWindowManager.shown.push({ monitor, gicon, label, below49: true });
+            matched = 0;
+            itemLabelled('Apply Rules Again')?.activate();
+            const oldOsd = Main.osdWindowManager.shown.at(-1);
+            check('below GNOME 49 the OSD goes through show(monitorIndex, ...)',
+                oldOsd?.below49 === true && oldOsd.monitor === 0 && oldOsd.label === 'No open window matches a rule',
+                JSON.stringify(oldOsd?.label));
+            delete Main.osdWindowManager.show;
+            Main.osdWindowManager.showOne = realShowOne;
+
+            // ApplyRules from wctl or the preferences: the menu, no OSD.
+            matched = 7;
+            const osdCount = Main.osdWindowManager.shown.length;
+            extension._service.ApplyRulesAsync([0], invocation());
+            await sleep(50);
+            check('an ApplyRules call updates the last run and shows no OSD',
+                lastRun.label.text.endsWith(': Applied the rules to 7 windows') &&
+                Main.osdWindowManager.shown.length === osdCount, lastRun.label.text);
+
+            itemLabelled('Settings')?.activate();
+            check('Settings opens the preferences window', preferencesOpened === 1, `${preferencesOpened} call(s)`);
+
+            // A file that does not validate and a file that cannot be read.
+            extension._rules._compile([{ label: 'rules.json', text: 'not json' },
+                { label: 'rules.d/b.json', text: null }]);
+            check('a failed rules file puts a warning dot on the icon, and names it for a screen reader',
+                badge?.visible === true && button.accessible_name === 'Window Control, 2 rules files have errors',
+                button.accessible_name);
+            check('a failed rules file heads the menu with a warning item and a separator',
+                JSON.stringify(visibleLabels().slice(0, 2)) === JSON.stringify(
+                    ['2 rules files have errors / The rules of rules.json, rules.d/b.json are off', '---']),
+                JSON.stringify(visibleLabels()));
+            menuItems()[0]?.activate();
+            check('the warning item opens the preferences window', preferencesOpened === 2,
+                `${preferencesOpened} call(s)`);
+            matched = 1;
+            itemLabelled('Apply Rules Again')?.activate();
+            check('the OSD of a run counts the rules files that are off',
+                Main.osdWindowManager.shown.at(-1)?.label === 'Applied the rules to 1 window; 2 rules files are off',
+                JSON.stringify(Main.osdWindowManager.shown.at(-1)?.label));
+            extension._rules._compile([{ label: 'rules.d/b.json', text: '[]' }, { label: 'rules.json', text: '{' }]);
+            check('one failed file is named in the warning item',
+                visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off',
+                JSON.stringify(visibleLabels()[0]));
+            extension._rules._compile(['a', 'b', 'c', 'd', 'e'].map(name =>
+                ({ label: `rules.d/${name}.json`, text: null })));
+            check('past three failed files the warning item counts the rest',
+                visibleLabels()[0] === '5 rules files have errors / ' +
+                'The rules of rules.d/a.json, rules.d/b.json, rules.d/c.json and 2 more are off',
+                JSON.stringify(visibleLabels()[0]));
+            extension._rules._compile([{ label: 'rules.json', text: '[]' }]);
+            check('a fixed rules file takes the warning item and the dot away',
+                badge?.visible === false && button.accessible_name === 'Window Control' &&
+                visibleLabels()[0].startsWith('Last run'), JSON.stringify(visibleLabels()));
+            extension._rules._compile([{ label: 'rules.json', text: '{' }]);
+
+            // A run that waits for a read while the screen locks shows no OSD
+            // on the lock screen.
+            let pending = null;
+            extension._service.applyRulesToAll = done => (pending = done);
+            itemLabelled('Apply Rules Again')?.activate();
             Main.sessionMode.setLocked(true);
             check('the lock removes the icon', shown() === undefined);
+            const osdBeforeLock = Main.osdWindowManager.shown.length;
+            pending?.(2);
+            check('a run that lands while the screen is locked shows no OSD',
+                pending !== null && Main.osdWindowManager.shown.length === osdBeforeLock,
+                `${Main.osdWindowManager.shown.length - osdBeforeLock} OSD(s)`);
+            delete extension._service.applyRulesToAll;
             Main.sessionMode.setLocked(false);
             check('the unlock adds the icon again', shown() !== undefined);
+            check('the icon added again keeps the last run and the failed file',
+                shown()?.children[0]?.children[1]?.visible === true &&
+                visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off' &&
+                visibleLabels()[2]?.startsWith('Last run'), JSON.stringify(visibleLabels()));
             const unlockedItems = shown()?.menu.items ?? [];
             SETTINGS.set('show-indicator', false);
             check('turning the setting off removes the icon', shown() === undefined);
@@ -2676,7 +2818,7 @@ export class PopupSeparatorMenuItem {}
         placed.moves.length = 0;
         hidden.moves.length = 0;
         quake.moves.length = 0;
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         check('applyRulesToAll places the shown, the minimized and the overlay window',
             JSON.stringify(placed.moves) === LEFT && JSON.stringify(hidden.moves) === LEFT &&
             JSON.stringify(quake.moves) === RIGHT,
@@ -2702,7 +2844,7 @@ export class PopupSeparatorMenuItem {}
         for (let waited = 0; waited < 1000 && !rules._reloadId; waited += 5)
             await sleep(5);
         placed.moves.length = 0;
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
         check('applyRulesToAll waits for a reload that is due', placed.moves.length === 0,
             JSON.stringify(placed.moves));
         await sleep(400);
@@ -2719,7 +2861,7 @@ export class PopupSeparatorMenuItem {}
             applies++;
             return realApply(win, isUnshown);
         };
-        service.applyRulesToAll();
+        service.applyRulesToAll(() => {});
 
         rules.disable();
         check('an applyRulesToAll pending at disable() applies nothing', applies === 0, `${applies} apply(s)`);
@@ -2791,6 +2933,8 @@ export class PopupSeparatorMenuItem {}
         check('rules.d: the warning names the drop-in', dropInWarnings.length === 1 &&
             dropInWarnings[0].startsWith('[Window Control] rules.d/a.json: rules[0].tile: ') &&
             dropInWarnings[0].endsWith('; the rules of that file are off'), JSON.stringify(dropInWarnings));
+        check('rules.d: the broken drop-in is the one failed file',
+            JSON.stringify(rules.failedFiles) === '["rules.d/a.json"]', JSON.stringify(rules.failedFiles));
 
         const linesBeforeMainBroken = consoleLines.length;
         write(`${dropIns}/a.json`, '[]');
@@ -2802,6 +2946,19 @@ export class PopupSeparatorMenuItem {}
         check('rules.d: the warning names rules.json', mainWarnings.length === 1 &&
             mainWarnings[0].startsWith('[Window Control] rules.json: ') &&
             mainWarnings[0].endsWith('; the rules of that file are off'), JSON.stringify(mainWarnings));
+        check('rules.d: the fixed drop-in leaves the failed files, the broken rules.json joins them',
+            JSON.stringify(rules.failedFiles) === '["rules.json"]', JSON.stringify(rules.failedFiles));
+
+        // A drop-in that cannot be read is a failed file too.
+        write(`${dropIns}/h.json`, '[]');
+        GLib.chmod(`${dropIns}/h.json`, 0);
+        let loadedFailed = null;
+        rules.onLoad = () => (loadedFailed = rules.failedFiles);
+        await sleep(300);
+        rules.onLoad = null;
+        check('rules.d: an unreadable drop-in is a failed file, and the load reports it',
+            JSON.stringify(loadedFailed) === '["rules.json","rules.d/h.json"]', JSON.stringify(loadedFailed));
+        GLib.unlink(`${dropIns}/h.json`);
 
         // A read of a FIFO never finishes, so the load would never land.
         GLib.spawn_command_line_sync(`mkfifo ${GLib.shell_quote(`${dropIns}/e.json`)}`);

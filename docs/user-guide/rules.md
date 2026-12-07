@@ -223,8 +223,9 @@ wctl rules apply -c kitty    # one window
 The extension applies its rules again, as to a new window. `min_width` tests
 the monitor the window is on now. Use it after you move windows by hand, or
 after you dock or undock a laptop. The numpad `*`
-[shortcut](shortcuts.md#keyboard-shortcuts) does the same, without the file
-check and the count.
+[shortcut](shortcuts.md#keyboard-shortcuts) and the
+[top-bar icon](shortcuts.md#preferences-window-and-top-bar-icon) do the same,
+without the file check, and show the count on the screen.
 
 A window that no rule matches does not move.
 
