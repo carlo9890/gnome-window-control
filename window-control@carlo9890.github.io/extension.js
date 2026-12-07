@@ -3,6 +3,7 @@
 // enable() and disable(): start and stop the D-Bus service, the rules, the shortcuts and the
 // top-bar icon, and follow the lock screen.
 
+import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { DBUS_OBJECT_PATH, WindowControlService } from './dbus-service.js';
@@ -16,6 +17,7 @@ const SHOW_INDICATOR_KEY = 'show-indicator';
 export default class WindowControlExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
+        this._gicon = Gio.FileIcon.new(this.dir.resolve_relative_path('icons/window-control-symbolic.svg'));
         // One placer for the D-Bus methods, the rules and the shortcuts, so
         // the newest request for a window wins whichever of them made it.
         this._placer = new WindowPlacer();
@@ -62,6 +64,7 @@ export default class WindowControlExtension extends Extension {
         this._placer.destroy();
         this._placer = null;
         this._settings = null;
+        this._gicon = null;
         console.log(`[${this.metadata.name}] D-Bus service unregistered`);
     }
 
@@ -78,7 +81,7 @@ export default class WindowControlExtension extends Extension {
             this._settings.settings_schema.has_key(SHOW_INDICATOR_KEY) &&
             this._settings.get_boolean(SHOW_INDICATOR_KEY);
         if (show && !this._indicator) {
-            this._indicator = new WindowControlIndicator(this, () => this._service.applyRulesToAll());
+            this._indicator = new WindowControlIndicator(this, this._gicon, () => this._service.applyRulesToAll());
         } else if (!show && this._indicator) {
             this._indicator.destroy();
             this._indicator = null;

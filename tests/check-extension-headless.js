@@ -130,6 +130,8 @@ try {
             .replace("'resource:///org/gnome/shell/misc/config.js'", "'./stub-config.js'");
         write(`${EXT}/${name}`, text);
     }
+    GLib.mkdir_with_parents(`${EXT}/icons`, 0o755);
+    write(`${EXT}/icons/window-control-symbolic.svg`, read(`${EXTENSION_DIR}/icons/window-control-symbolic.svg`));
     write(`${EXT}/stub-main.js`, `const handlers = new Map();
 let nextId = 1;
 export const overview = {
@@ -182,7 +184,13 @@ export const sessionMode = {
     handlerCount: () => modeHandlers.size,
 };
 `);
-    write(`${EXT}/stub-extension.js`, 'export class Extension {}\n');
+    write(`${EXT}/stub-extension.js`, `import Gio from 'gi://Gio';
+export class Extension {
+    constructor() {
+        this.dir = Gio.File.new_for_path('${EXT}');
+    }
+}
+`);
     write(`${EXT}/stub-st.js`, `export default {
     Icon: class {
         constructor(props) {
@@ -1935,7 +1943,10 @@ export class PopupSeparatorMenuItem {}
             SETTINGS.set('show-indicator', true);
             const button = shown();
             check('turning the setting on adds the icon', button !== undefined);
-            check('the icon has a symbolic icon', button?.children[0]?.icon_name === 'view-grid-symbolic');
+            const iconFile = button?.children[0]?.gicon?.get_file();
+            check('the icon is the symbolic icon the extension ships',
+                iconFile?.get_path() === `${EXT}/icons/window-control-symbolic.svg` &&
+                GLib.file_test(iconFile.get_path(), GLib.FileTest.IS_REGULAR), iconFile?.get_path());
             const items = button?.menu.items ?? [];
             const labels = items.map(item => item.label ?? '---');
             check('the menu holds Apply Rules Again, a separator and Settings',

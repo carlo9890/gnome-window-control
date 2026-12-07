@@ -9,10 +9,10 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 export class WindowControlIndicator {
-    constructor(extension, applyRules) {
+    constructor(extension, gicon, applyRules) {
         this._button = new PanelMenu.Button(0.0, extension.metadata.name, false);
         this._button.add_child(new St.Icon({
-            icon_name: 'view-grid-symbolic',
+            gicon,
             style_class: 'system-status-icon',
         }));
         this._items = [];
