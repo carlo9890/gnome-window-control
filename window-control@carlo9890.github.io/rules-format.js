@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // The rules.json grammar: the token vocabulary, the tile grid, the match
-// predicate, and the validation that turns a parsed document into rules.
-// It imports nothing, so plain `gjs` can load it without the mutter typelib.
+// predicate, the validation that turns a parsed document into rules, and the
+// message for a run of the rules. It imports nothing, so plain `gjs` can load it without the mutter typelib.
 // The format contract is docs/specs/RULES-JSON.md.
 
 // rules.json match key -> matchPredicate() kind.
@@ -306,6 +306,14 @@ export function isDropInName(name) {
 // caller drops what is not a regular file first.
 export function dropInNames(regularFileNames) {
     return regularFileNames.filter(isDropInName).sort();
+}
+
+// What a run of the rules did, from how many windows a rule matched. The
+// preferences window and the top-bar icon show the same words.
+export function appliedMessage(applied) {
+    if (applied === 0)
+        return 'No open window matches a rule';
+    return applied === 1 ? 'Applied the rules to 1 window' : `Applied the rules to ${applied} windows`;
 }
 
 // Parse and validate the whole file. Throws on the first problem: a file with

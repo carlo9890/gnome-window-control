@@ -9,7 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
-import { dropInNames } from '../rules-format.js';
+import { appliedMessage, dropInNames } from '../rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
 import { checkRules, ruleSummary, rulesLabel } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
@@ -25,18 +25,13 @@ function displayPath(file) {
     return relative ? `~/${relative}` : file.get_path();
 }
 
-function appliedMessage(applied) {
-    if (applied === 0)
-        return 'No open window matches a rule';
-    return applied === 1 ? 'Applied the rules to 1 window' : `Applied the rules to ${applied} windows`;
-}
-
 export class RulesEditor {
     constructor(window) {
         this._window = window;
         this._file = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, RULES_FILE]));
         this._dropInDir = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]));
         this._dropInRows = [];
+        this._dropInsFailed = false;
         this._fileWatch = new DirectoryWatch();
         this._dropInWatch = new DirectoryWatch();
         // The text on disk, '' for no file, and the text _load put in the
