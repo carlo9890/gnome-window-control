@@ -54,7 +54,8 @@ export class WindowControlIndicator {
         this._button = null;
     }
 
-    // `labels`: the rules files whose rules are off.
+    // `labels`: the rules files whose rules are off. The preferences window
+    // opens on its Rules page while there is one.
     setFailedFiles(labels) {
         const failed = labels.length > 0;
         this._badge.visible = failed;

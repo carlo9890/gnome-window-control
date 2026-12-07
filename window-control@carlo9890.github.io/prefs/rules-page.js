@@ -61,6 +61,13 @@ export class RulesEditor {
         });
     }
 
+    // Whether rules.json or a drop-in cannot be read or does not validate, as
+    // this page shows it. Exact only before an edit. A rules.json that is not
+    // UTF-8 counts here, though the extension decodes and loads it.
+    get hasErrors() {
+        return this._readError !== null || !this._result.ok || this._dropInsFailed;
+    }
+
     _destroy() {
         this._cancellable.cancel();
         if (this._checkId) {
@@ -173,7 +180,9 @@ export class RulesEditor {
     _loadDropIns() {
         for (const row of this._dropInRows)
             this._dropInGroup.remove(row);
-        this._dropInRows = this._readDropIns().map(([name, subtitle, valid]) => {
+        const dropIns = this._readDropIns();
+        this._dropInsFailed = dropIns.some(([, , valid]) => !valid);
+        this._dropInRows = dropIns.map(([name, subtitle, valid]) => {
             const row = new Adw.ActionRow({
                 title: GLib.markup_escape_text(name, -1),
                 subtitle: GLib.markup_escape_text(subtitle, -1),

@@ -69,7 +69,8 @@ gnome-extensions prefs window-control@carlo9890.github.io
   shows the time and the count of the last run, and opens the preferences
   window. While a rules file cannot be read or has an error, the icon shows an
   amber dot and the menu names the file: choose that item to open the
-  preferences window.
+  preferences window. While a file has errors, the window opens on the Rules
+  page.
 - **Shortcuts** records a new key combination per shortcut. The first time,
   GNOME Shell asks whether the window may take the system shortcuts: choose
   **Allow**.
