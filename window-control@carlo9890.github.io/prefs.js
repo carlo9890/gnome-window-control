@@ -16,7 +16,12 @@ export default class WindowControlPreferences extends ExtensionPreferences {
         window.search_enabled = false;
         window.add(this._buildGeneralPage(settings));
         window.add(buildShortcutsPage(window, settings));
-        window.add(new RulesEditor(window).page);
+        const rules = new RulesEditor(window);
+        window.add(rules.page);
+        // A file with errors has its rules off: open on the page that shows
+        // them, from the top-bar icon's warning item and from anywhere else.
+        if (rules.hasErrors)
+            window.visible_page = rules.page;
     }
 
     _buildGeneralPage(settings) {

@@ -117,6 +117,9 @@ export class WindowControlService {
         this.isOverlay = () => false;
         this.applyRules = null;
         this.whenRulesLoaded = null;
+        // Called with the count after each run of ApplyRules, from a caller or
+        // from applyRulesToAll().
+        this.rulesApplied = null;
         // WaitForWindow state. A window is tracked only while at least one
         // waiter is pending.
         this._waiters = [];
@@ -484,21 +487,24 @@ export class WindowControlService {
                         throw new NamedError(DBUS_ERROR_NOT_FOUND, `Window not found: ${windowId}`);
                 }
                 const applied = this.applyRules(only, win => this._isUnshown(win));
+                this.rulesApplied?.(applied);
                 return new GLib.Variant('(u)', [applied]);
             });
         });
     }
 
     // ApplyRules(0) for the apply-rules shortcut and the top-bar menu, which
-    // have no caller to answer.
-    applyRulesToAll() {
+    // have no caller to answer: `done` gets the count ApplyRules returns.
+    applyRulesToAll(done) {
         console.debug('[Window Control] apply rules again (shortcut or top-bar menu)');
         this.whenRulesLoaded(loaded => {
             if (!loaded) {
                 console.debug('[Window Control] apply rules again: disabled before the rules were read');
                 return;
             }
-            this.applyRules(null, win => this._isUnshown(win));
+            const applied = this.applyRules(null, win => this._isUnshown(win));
+            this.rulesApplied?.(applied);
+            done(applied);
         });
     }
 

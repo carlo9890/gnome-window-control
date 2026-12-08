@@ -58,6 +58,10 @@ export class WindowRules {
         this._mutterSettings = null;
         this._overlays = null;
         this._sources = new SourceSet();
+        // The labels of the files whose rules are off: unreadable or invalid.
+        this.failedFiles = [];
+        // Set by the extension; called after each load.
+        this.onLoad = null;
     }
 
     enable() {
@@ -180,19 +184,28 @@ export class WindowRules {
             callback(true);
     }
 
-    // A file that does not validate adds no rules; the other files still do.
+    // A file that cannot be read or does not validate adds no rules; the
+    // other files still do.
     _compile(files) {
+        const failed = [];
         this._rules = files.flatMap(({ label, text }) => {
+            if (text === null) {
+                failed.push(label);
+                return [];
+            }
             try {
                 return compileRules(text).map((rule, index) => Object.assign(rule, { source: label, index }));
             } catch (e) {
                 console.warn(`[Window Control] ${label}: ${e.message}; the rules of that file are off`);
+                failed.push(label);
                 return [];
             }
         });
+        this.failedFiles = failed;
         console.debug(`[Window Control] ${this._rules.length} rule(s) loaded`);
         this._syncWatch();
         this._syncOverlays();
+        this.onLoad?.();
     }
 
     // An overlay rule holds for the windows already open too, not only for

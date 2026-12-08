@@ -9,7 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
-import { dropInNames } from '../rules-format.js';
+import { appliedMessage, dropInNames } from '../rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
 import { checkRules, ruleSummary, rulesLabel } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
@@ -25,18 +25,13 @@ function displayPath(file) {
     return relative ? `~/${relative}` : file.get_path();
 }
 
-function appliedMessage(applied) {
-    if (applied === 0)
-        return 'No open window matches a rule';
-    return applied === 1 ? 'Applied the rules to 1 window' : `Applied the rules to ${applied} windows`;
-}
-
 export class RulesEditor {
     constructor(window) {
         this._window = window;
         this._file = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, RULES_FILE]));
         this._dropInDir = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]));
         this._dropInRows = [];
+        this._dropInsFailed = false;
         this._fileWatch = new DirectoryWatch();
         this._dropInWatch = new DirectoryWatch();
         // The text on disk, '' for no file, and the text _load put in the
@@ -64,6 +59,13 @@ export class RulesEditor {
             this._destroy();
             return false;
         });
+    }
+
+    // Whether rules.json or a drop-in cannot be read or does not validate, as
+    // this page shows it. Exact only before an edit. A rules.json that is not
+    // UTF-8 counts here, though the extension decodes and loads it.
+    get hasErrors() {
+        return this._readError !== null || !this._result.ok || this._dropInsFailed;
     }
 
     _destroy() {
@@ -178,7 +180,9 @@ export class RulesEditor {
     _loadDropIns() {
         for (const row of this._dropInRows)
             this._dropInGroup.remove(row);
-        this._dropInRows = this._readDropIns().map(([name, subtitle, valid]) => {
+        const dropIns = this._readDropIns();
+        this._dropInsFailed = dropIns.some(([, , valid]) => !valid);
+        this._dropInRows = dropIns.map(([name, subtitle, valid]) => {
             const row = new Adw.ActionRow({
                 title: GLib.markup_escape_text(name, -1),
                 subtitle: GLib.markup_escape_text(subtitle, -1),

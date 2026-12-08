@@ -17,8 +17,9 @@ Num Lock on or off:
 - The numpad `+` tiles the window `wide-right`. Press it again and it goes
   `wide-left`.
 - The numpad `*` applies the rules again to every open window, as
-  `wctl rules apply` does. It reports nothing; run `wctl rules check` to see
-  an error.
+  `wctl rules apply` does. A short message on the screen says how many
+  windows a rule matched, and how many rules files are off. Run
+  `wctl rules check` to see the error in a file.
 - A fullscreen window is left alone. A maximized window is restored first,
   then placed.
 
@@ -64,8 +65,12 @@ Open the preferences window from the Extensions app, or with:
 gnome-extensions prefs window-control@carlo9890.github.io
 ```
 
-- **General** turns on the top-bar icon. Its menu applies the rules again and
-  opens the preferences window.
+- **General** turns on the top-bar icon. Its menu applies the rules again,
+  shows the time and the count of the last run, and opens the preferences
+  window. While a rules file cannot be read or has an error, the icon shows an
+  amber dot and the menu names the file: choose that item to open the
+  preferences window. While a file has errors, the window opens on the Rules
+  page.
 - **Shortcuts** records a new key combination per shortcut. The first time,
   GNOME Shell asks whether the window may take the system shortcuts: choose
   **Allow**.

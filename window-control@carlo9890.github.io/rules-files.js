@@ -17,17 +17,21 @@ Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
 Gio._promisify(Gio.FileEnumerator.prototype, 'next_files_async');
 Gio._promisify(Gio.FileEnumerator.prototype, 'close_async');
 
-// [{label, text}] of every file that could be read: rules.json, then the
-// drop-ins in name order.
+// [{label, text}] of every rules file there is: rules.json, then the drop-ins
+// in name order. The text is null for a file, or a rules.d, that cannot be
+// read.
 export async function readRuleFiles(cancellable) {
     const files = [];
     const main = await readFile(RULES_FILE, cancellable);
-    if (main !== null)
+    if (main !== undefined)
         files.push({ label: RULES_FILE, text: main });
-    for (const name of await listDropIns(cancellable)) {
+    const names = await listDropIns(cancellable);
+    if (names === null)
+        files.push({ label: DROPIN_DIR, text: null });
+    for (const name of names ?? []) {
         const label = `${DROPIN_DIR}/${name}`;
         const text = await readFile(label, cancellable);
-        if (text !== null)
+        if (text !== undefined)
             files.push({ label, text });
     }
     return files;
@@ -73,8 +77,8 @@ export function decode(bytes) {
     return new TextDecoder().decode(bytes);
 }
 
-// The text of a file under CONFIG_DIR, or null when there is none to read.
-// Only a regular file is opened: the read of a FIFO never finishes, and the
+// The text of a file under CONFIG_DIR, undefined when there is none, and null
+// when it cannot be read. Only a regular file is opened: the read of a FIFO never finishes, and the
 // load would wait for it.
 async function readFile(label, cancellable) {
     try {
@@ -85,13 +89,15 @@ async function readFile(label, cancellable) {
         const [bytes] = await file.load_contents_async(cancellable);
         return decode(bytes);
     } catch (e) {
-        // A drop-in deleted since the listing is simply gone.
+        // A drop-in deleted since the listing is simply gone. A cancelled
+        // read is thrown away by the caller.
         if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
             if (label === RULES_FILE)
                 console.debug(`[Window Control] no ${RULES_FILE}`);
-        } else if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-            console.error(`[Window Control] ${label}: cannot read: ${e.message}; the rules of that file are off`);
+            return undefined;
         }
+        if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            console.error(`[Window Control] ${label}: cannot read: ${e.message}; the rules of that file are off`);
         return null;
     }
 }
@@ -113,8 +119,9 @@ export function regularFileNames(infos) {
     return names;
 }
 
-// The drop-in names in rules.d, sorted. The type is the one of a link's
-// target, so a FIFO behind a link is skipped too.
+// The drop-in names in rules.d, sorted; none for no rules.d, and null when it
+// cannot be listed. The type is the one of a link's target, so a FIFO behind a
+// link is skipped too.
 async function listDropIns(cancellable) {
     try {
         const dir = Gio.File.new_for_path(DROPIN_PATH);
@@ -135,10 +142,12 @@ async function listDropIns(cancellable) {
         }
         return dropInNames(names);
     } catch (e) {
-        if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+        if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
             console.debug(`[Window Control] no ${DROPIN_DIR}`);
-        else if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            return [];
+        }
+        if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
             console.error(`[Window Control] ${DROPIN_DIR}: cannot list: ${e.message}; its rules are off`);
-        return [];
+        return null;
     }
 }
