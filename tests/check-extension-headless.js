@@ -2287,7 +2287,8 @@ export class PopupSeparatorMenuItem {
             Main.sessionMode.setLocked(true);
             check('the lock removes the icon', shown() === undefined);
             check('removing the icon disconnects the menu, its items and the setting',
-                [lockedButton.menu, ...lockedButton.menu.items, ...tileItems].every(item =>
+                [lockedButton.menu, ...lockedButton.menu.items, ...tileItems,
+                    ...tileItems.flatMap(item => item.children)].every(item =>
                     !item.handlers || item.handlers.every(handler => handler === null)) &&
                 SETTINGS.handlers.size === handlerCount + 2,
                 `${SETTINGS.handlers.size - handlerCount} settings handler(s)`);
