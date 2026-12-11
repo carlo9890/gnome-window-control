@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { DBUS_OBJECT_PATH, WindowControlService } from './dbus-service.js';
 import { WindowRules } from './rules.js';
-import { WindowKeybindings } from './keybindings.js';
+import { WindowKeybindings, tileable } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
 import { WindowPlacer } from './window-helpers.js';
 import { appliedMessage, windowRuleText } from './rules-format.js';
@@ -132,7 +132,7 @@ export default class WindowControlExtension extends Extension {
                     if (isOpen(win))
                         this._keybindings.tileWindow(key, win);
                 },
-                canTile: win => this._keybindings.canTile(win),
+                canTile: tileable,
             });
             this._indicator.setFailedFiles(this._rules.failedFiles);
         } else if (!show && this._indicator) {

@@ -39,8 +39,8 @@ const GLOBAL_FLAGS = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT;
 
 // Only NORMAL windows, the same set the D-Bus surface exposes, and not a
 // fullscreen one: mutter drops a frame requested there (see _frameRefusal in
-// dbus-service.js).
-function tileable(win) {
+// dbus-service.js). The top-bar menu offers its tiles on the same windows.
+export function tileable(win) {
     return !!win && win.get_window_type() === Meta.WindowType.NORMAL && !win.is_fullscreen();
 }
 
@@ -100,10 +100,6 @@ export class WindowKeybindings {
             this._cycleWide(win);
         else
             this._tile(name, win, TILE_BINDINGS[name]);
-    }
-
-    canTile(win) {
-        return tileable(win);
     }
 
     _tile(name, win, position) {
