@@ -7,7 +7,7 @@ import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import { SHORTCUT_GROUPS, displayAccelerator, needsModifier, storedAccelerator } from './shortcut-list.js';
+import { SHORTCUT_GROUPS, displayAccelerator, needsModifier, storedAccelerator } from '../shortcut-list.js';
 
 // libadwaita 1.8 (GNOME 49) has the stock shortcut look; older versions get
 // GTK's label, which draws a + between the keys.

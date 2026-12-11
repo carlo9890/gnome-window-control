@@ -58,6 +58,8 @@ export class WindowRules {
         this._mutterSettings = null;
         this._overlays = null;
         this._sources = new SourceSet();
+        // The place-new-windows setting: off, a new window gets no rule.
+        this._placeNewWindows = true;
         // The labels of the files whose rules are off: unreadable or invalid.
         this.failedFiles = [];
         // Set by the extension; called after each load.
@@ -255,19 +257,26 @@ export class WindowRules {
         return applied;
     }
 
-    // 'window-created' is connected only while there is a rule to apply, so an
-    // empty or absent file costs nothing per window.
+    // Whether a new window gets its rule. applyRules is not affected.
+    setPlaceNewWindows(place) {
+        this._placeNewWindows = place;
+        this._syncWatch();
+    }
+
+    // 'window-created' is connected only while there is a rule to apply to a
+    // new window, so an empty or absent file costs nothing per window.
     _syncWatch() {
-        if (this._rules.length > 0 && !this._windowCreatedId) {
+        const watch = this._placeNewWindows && this._rules.length > 0;
+        if (watch && !this._windowCreatedId) {
             this._windowCreatedId = global.display.connect('window-created',
                 (display, win) => this._track(win));
-        } else if (this._rules.length === 0 && this._windowCreatedId) {
+        } else if (!watch && this._windowCreatedId) {
             global.display.disconnect(this._windowCreatedId);
             this._windowCreatedId = 0;
-            // A load affects new windows only: a window whose rule matched
-            // already, with its apply queued, keeps that rule, and so does one
-            // whose placement waits for its unmaximize (WindowPlacer). Only
-            // the windows still being evaluated stop.
+            // A load or the switch affects new windows only: a window whose
+            // rule matched already, with its apply queued, keeps that rule,
+            // and so does one whose placement waits for its unmaximize
+            // (WindowPlacer). Only the windows still being evaluated stop.
             for (const [win, entry] of [...this._tracked]) {
                 if (!entry.applyId)
                     this._untrack(win);

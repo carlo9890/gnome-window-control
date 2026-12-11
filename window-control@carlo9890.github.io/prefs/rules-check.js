@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // Validation for the rules editor: the extension's own compileRules, plus the
-// line the first error is on, so the editor can mark it. Imports only
-// rules-format.js, which imports nothing.
+// line the first error is on, so the editor can mark it, and the addition of a
+// rule to the text. Imports only rules-format.js, which imports nothing.
 
 import { compileRules } from '../rules-format.js';
 
@@ -14,6 +14,21 @@ export function rulesLabel(count) {
 export function ruleSummary(text) {
     const result = checkRules(text);
     return result.ok ? rulesLabel(result.count) : result.message;
+}
+
+// `text` with `rule` added as the last element of its array, or null when
+// `text` is no JSON array. The text before the rule keeps its form.
+export function appendRule(text, rule) {
+    let rules;
+    try {
+        rules = JSON.parse(text);
+    } catch {
+        return null;
+    }
+    if (!Array.isArray(rules))
+        return null;
+    const head = text.slice(0, text.lastIndexOf(']')).trimEnd();
+    return `${head}${rules.length > 0 ? ',' : ''}\n  ${rule}\n]\n`;
 }
 
 // { ok: true, count } or { ok: false, message, line }, with `line` 1-based, or

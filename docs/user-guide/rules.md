@@ -7,7 +7,9 @@ The extension places a window when it opens. The rules are in
 the file again when it changes; no restart is necessary. Edit the file with a
 text editor, with [`wctl rules`](#managing-rules-from-the-command-line), or on
 the Rules page of the
-[preferences window](shortcuts.md#preferences-window-and-top-bar-icon).
+[preferences window](shortcuts.md#preferences-window-and-top-bar-icon). The
+top-bar icon can start a rule from the focused window, and can turn off the
+placement of new windows for a while.
 
 ```json
 [

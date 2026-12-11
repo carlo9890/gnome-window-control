@@ -3,7 +3,9 @@
   SPDX-FileCopyrightText: 2026 hko9890
   SPDX-License-Identifier: MIT
 
-  The top-bar icon switch, and the keyboard shortcuts. Each shortcut key is a
+  The top-bar icon switch, the switch for the placement of new windows, the
+  rule the top-bar menu hands to the preferences window, and the keyboard
+  shortcuts. Each shortcut key is a
   list of accelerators, the shape Main.wm.addKeybinding reads; an empty list
   unbinds the action.
 
@@ -29,7 +31,19 @@
     <key name="show-indicator" type="b">
       <default>false</default>
       <summary>Show an icon in the top bar</summary>
-      <description>The icon opens a menu that applies the rules again and opens the preferences window.</description>
+      <description>The icon opens a menu that switches the placement of new windows, applies the rules again, makes a rule from the focused window, tiles the focused window and opens the preferences window.</description>
+    </key>
+
+    <key name="place-new-windows" type="b">
+      <default>true</default>
+      <summary>Apply the rules to each new window</summary>
+      <description>When off, a window that opens gets no rule. Applying the rules again still applies them to the open windows.</description>
+    </key>
+
+    <key name="pending-rule" type="s">
+      <default>''</default>
+      <summary>A rule for the preferences window to add to rules.json</summary>
+      <description>The top-bar menu sets it to a rule made from the focused window. The preferences window adds the rule to the rules.json editor, unsaved, and empties the key.</description>
     </key>
 
     <key name="tile-top-left" type="as">

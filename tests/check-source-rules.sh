@@ -66,7 +66,7 @@ scan() {
 }
 
 PREFERENCES='prefs\.js|prefs/[^:]*'
-SHARED='rules-files\.js|rules-format\.js'
+SHARED='rules-files\.js|rules-format\.js|shortcut-list\.js'
 SHELL_ONLY="(?!prefs\.js|prefs/|$SHARED)[^:]*"
 
 # Allowed: the preferences process, which draws with GTK.

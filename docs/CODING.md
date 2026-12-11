@@ -22,7 +22,9 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
 - Keep each module in its process. `extension.js` and its imports run in GNOME
   Shell and never import `Gtk`, `Gdk` or `Adw`. `prefs.js` and `prefs/` run in
   the preferences process and never import `Meta`, `St`, `Clutter` or `Shell`.
-  `rules-format.js` loads in both and imports nothing. Put a module that only
+  `rules-format.js` and `shortcut-list.js` load in both and import nothing.
+  List a new module that loads in both in `SHARED` in
+  `tests/check-source-rules.sh`. Put a module that only
   `prefs.js` loads in `prefs/`.
 - Make `disable()` undo everything `enable()` did: every signal handler, GLib
   source, bus-name watch, file monitor, cancellable, keybinding and pending

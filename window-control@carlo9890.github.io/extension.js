@@ -4,7 +4,7 @@
 // top-bar icon, and follow the lock screen.
 
 import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { DBUS_OBJECT_PATH, WindowControlService } from './dbus-service.js';
@@ -12,9 +12,11 @@ import { WindowRules } from './rules.js';
 import { WindowKeybindings } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
 import { WindowPlacer } from './window-helpers.js';
-import { appliedMessage } from './rules-format.js';
+import { appliedMessage, windowRuleText } from './rules-format.js';
 
 const SHOW_INDICATOR_KEY = 'show-indicator';
+const PLACE_NEW_WINDOWS_KEY = 'place-new-windows';
+const PENDING_RULE_KEY = 'pending-rule';
 
 // On the monitor of the pointer. GNOME 49 renamed show(monitorIndex, ...) to
 // showOne() and gave show() other arguments.
@@ -27,11 +29,16 @@ function showOsd(gicon, label) {
         osd.show(monitor, gicon, label);
 }
 
+// The top-bar menu acts on the window that was focused when it opened, which
+// may have closed since.
+function isOpen(win) {
+    return win !== null && global.display.list_all_windows().includes(win);
+}
+
 export default class WindowControlExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._gicon = Gio.FileIcon.new(this.dir.resolve_relative_path('icons/window-control-symbolic.svg'));
-        this._lastRun = null;
         // One placer for the D-Bus methods, the rules and the shortcuts, so
         // the newest request for a window wins whichever of them made it.
         this._placer = new WindowPlacer();
@@ -40,10 +47,12 @@ export default class WindowControlExtension extends Extension {
         this._service.isOverlay = win => this._rules.isOverlay(win);
         this._service.applyRules = (win, isUnshown) => this._rules.applyRules(win, isUnshown);
         this._service.whenRulesLoaded = callback => this._rules.whenLoaded(callback);
-        this._service.rulesApplied = applied => this._recordRun(applied);
         this._rules.onLoad = () => this._indicator?.setFailedFiles(this._rules.failedFiles);
         this._service.export();
         console.log(`[${this.metadata.name}] D-Bus service registered at ${DBUS_OBJECT_PATH}`);
+        this._syncPlaceNewWindows();
+        this._placeSettingId = this._settings.connect(`changed::${PLACE_NEW_WINDOWS_KEY}`,
+            () => this._syncPlaceNewWindows());
         this._rules.enable();
         this._keybindings = new WindowKeybindings(this._placer, () => this._applyRulesAgain());
         this._keybindingsFailed = false;
@@ -68,6 +77,8 @@ export default class WindowControlExtension extends Extension {
         this._sessionModeId = 0;
         this._settings.disconnect(this._indicatorSettingId);
         this._indicatorSettingId = 0;
+        this._settings.disconnect(this._placeSettingId);
+        this._placeSettingId = 0;
         this._indicator?.destroy();
         this._indicator = null;
         this._keybindings.disable();
@@ -81,7 +92,6 @@ export default class WindowControlExtension extends Extension {
         this._placer = null;
         this._settings = null;
         this._gicon = null;
-        this._lastRun = null;
         console.log(`[${this.metadata.name}] D-Bus service unregistered`);
     }
 
@@ -91,35 +101,57 @@ export default class WindowControlExtension extends Extension {
     }
 
     // An older version installed while this code runs compiles a schema
-    // without show-indicator, and a read of a key the schema lacks throws,
+    // without the newer keys, and a read of a key the schema lacks throws,
     // which would fail enable() after the D-Bus export.
+    _readBoolean(key, fallback) {
+        return this._settings.settings_schema.has_key(key) ? this._settings.get_boolean(key) : fallback;
+    }
+
+    _syncPlaceNewWindows() {
+        this._rules.setPlaceNewWindows(this._readBoolean(PLACE_NEW_WINDOWS_KEY, true));
+    }
+
     _syncIndicator() {
-        const show = !Main.sessionMode.isLocked &&
-            this._settings.settings_schema.has_key(SHOW_INDICATOR_KEY) &&
-            this._settings.get_boolean(SHOW_INDICATOR_KEY);
+        const show = !Main.sessionMode.isLocked && this._readBoolean(SHOW_INDICATOR_KEY, false);
         if (show && !this._indicator) {
-            this._indicator = new WindowControlIndicator(this, this._gicon, () => this._applyRulesAgain());
+            this._indicator = new WindowControlIndicator(this, this._gicon, this._settings, {
+                applyRules: () => this._applyRulesAgain(),
+                addRule: win => this._addRule(win),
+                canAddRule: win => this._ruleFor(win) !== null,
+                tile: (key, win) => {
+                    if (isOpen(win))
+                        this._keybindings.tileWindow(key, win);
+                },
+                canTile: win => this._keybindings.canTile(win),
+            });
             this._indicator.setFailedFiles(this._rules.failedFiles);
-            if (this._lastRun)
-                this._indicator.setLastRun(this._lastRun);
         } else if (!show && this._indicator) {
             this._indicator.destroy();
             this._indicator = null;
         }
     }
 
-    // Every run, from wctl and the preferences too, in the top-bar menu. The
-    // time follows the clock format of the top bar.
-    _recordRun(applied) {
-        const twelveHour = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' })
-            .get_string('clock-format') === '12h';
-        const time = GLib.DateTime.new_now_local().format(twelveHour ? '%l:%M %p' : '%H:%M').trim();
-        this._lastRun = `Last run ${time}: ${appliedMessage(applied)}`;
-        this._indicator?.setLastRun(this._lastRun);
+    // A rule that puts `win` where it is now, or null when no rule can match
+    // it: a rule matches a NORMAL window by its WM class.
+    _ruleFor(win) {
+        const wmClass = win?.get_wm_class();
+        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL ||
+            !this._settings.settings_schema.has_key(PENDING_RULE_KEY))
+            return null;
+        return windowRuleText(wmClass, win.get_frame_rect());
     }
 
-    // The apply-rules shortcut and the top-bar menu also say what the run did
-    // in an OSD, unless the screen locked while the run waited for a read.
+    // The preferences window adds the rule to its rules.json editor, unsaved.
+    _addRule(win) {
+        const rule = isOpen(win) ? this._ruleFor(win) : null;
+        if (rule === null)
+            return;
+        this._settings.set_string(PENDING_RULE_KEY, rule);
+        this.openPreferences();
+    }
+
+    // The apply-rules shortcut and the top-bar menu say what the run did in
+    // an OSD, unless the screen locked while the run waited for a read.
     _applyRulesAgain() {
         this._service.applyRulesToAll(applied => {
             if (Main.sessionMode.isLocked)

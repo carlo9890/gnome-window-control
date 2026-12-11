@@ -17,7 +17,8 @@ module's header comment says what it holds.
 | `…/window-helpers.js` | `WindowPlacer`, the one path for a frame request; the helpers shared by the modules above. |
 | `…/keybindings.js` | `WindowKeybindings`: the shortcuts. The keys are in `schemas/`. |
 | `…/overlay.js` | `WindowOverlays`: the windows a rule makes overlays. |
-| `…/indicator.js` | The top-bar icon. |
+| `…/indicator.js` | The top-bar icon and its menu. |
+| `…/shortcut-list.js` | The shortcuts in numpad order with their names, and their accelerator text. Imports nothing, so GNOME Shell and the preferences process load it. |
 | `…/prefs.js`, `…/prefs/` | The preferences window. It runs in its own process, not in GNOME Shell. |
 | `cli/src/main.rs` | `wctl` dispatch, `COMMANDS`, `MIN_EXTENSION_VERSION`. |
 | `cli/src/dbus.rs` | The D-Bus client and the map from a D-Bus error to a message and an exit code. |

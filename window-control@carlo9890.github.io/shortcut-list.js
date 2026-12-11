@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-// The shortcut rows of the preferences window, in numpad order, the rule for
-// a key the capture accepts and the name it stores, and the accelerator text
-// the rows show. Imports
-// nothing, so a plain gjs check can test it.
+// The shortcuts in numpad order, as the preferences window and the top-bar
+// menu list them, the rule for a key the capture accepts and the name it
+// stores, and the accelerator text both show. Imports nothing, so GNOME Shell,
+// the preferences process and a plain gjs check all load it.
 
 export const SHORTCUT_GROUPS = [
     {
@@ -75,4 +75,28 @@ export function displayAccelerator(accelerator) {
 // on (KP_7) becomes the Num-Lock-off name (KP_Home).
 export function storedAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_KEYS);
+}
+
+const MODIFIER_LABELS = {
+    super: 'Super',
+    control: 'Ctrl',
+    primary: 'Ctrl',
+    ctrl: 'Ctrl',
+    ctl: 'Ctrl',
+    alt: 'Alt',
+    shift: 'Shift',
+    meta: 'Meta',
+    hyper: 'Hyper',
+};
+
+// The text the top-bar menu shows for an accelerator, as the Shortcuts page
+// writes it: <Super><Control>KP_Home as Super+Ctrl+KP 7. GNOME Shell has no
+// Gtk to format it.
+export function acceleratorLabel(accelerator) {
+    const keyStart = accelerator.lastIndexOf('>') + 1;
+    const modifiers = [...accelerator.slice(0, keyStart).matchAll(/<([^>]+)>/g)]
+        .map(([, name]) => MODIFIER_LABELS[name.toLowerCase()] ?? name);
+    const keyName = displayAccelerator(accelerator.slice(keyStart)).replaceAll('_', ' ');
+    const key = keyName.length === 1 ? keyName.toUpperCase() : keyName;
+    return [...modifiers, key].join('+');
 }

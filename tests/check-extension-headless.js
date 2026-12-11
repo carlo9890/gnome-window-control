@@ -55,12 +55,28 @@ const EXTENSION_DIR = `${ROOT}/window-control@carlo9890.github.io`;
 const DBUS_ERROR_DISABLED = 'org.gnome.Shell.Extensions.WindowControl.Disabled';
 // A Gio.Settings whose schema has every key the extension asks for.
 const SETTINGS = {
-    values: { 'show-indicator': false },
+    values: { 'show-indicator': false, 'place-new-windows': true, 'pending-rule': '' },
     keys: null,                        // null: every key; else the keys the schema has
     handlers: new Map(),
     nextId: 1,
     settings_schema: { has_key: name => SETTINGS.keys === null || SETTINGS.keys.includes(name) },
     get_boolean(name) {
+        return this.get(name);
+    },
+    get_string(name) {
+        return this.get(name);
+    },
+    // A shortcut key the test has not set is unbound.
+    get_strv(name) {
+        return this.get(name) ?? [];
+    },
+    set_boolean(name, value) {
+        this.set(name, value);
+    },
+    set_string(name, value) {
+        this.set(name, value);
+    },
+    get(name) {
         if (!this.settings_schema.has_key(name))
             throw new Error(`GSettings key ${name} not found`);
         return this.values[name];
@@ -119,7 +135,7 @@ try {
     const EXT = `${SCRATCH}/ext`;
     GLib.mkdir_with_parents(EXT, 0o755);
     for (const name of ['dbus-interface.js', 'dbus-service.js', 'extension.js', 'indicator.js', 'keybindings.js',
-        'overlay.js', 'rules-files.js', 'rules-format.js', 'rules.js', 'window-helpers.js']) {
+        'overlay.js', 'rules-files.js', 'rules-format.js', 'rules.js', 'shortcut-list.js', 'window-helpers.js']) {
         const text = read(`${EXTENSION_DIR}/${name}`)
             .replace("'resource:///org/gnome/shell/ui/main.js'", "'./stub-main.js'")
             .replace("'resource:///org/gnome/shell/extensions/extension.js'", "'./stub-extension.js'")
@@ -210,7 +226,41 @@ export class Extension {
         this.children.push(child);
     }
 }
-export default { Widget, Icon: class extends Widget {}, Label: class extends Widget {} };
+// Records what a repaint draws: each rectangle with the alpha it is filled with.
+class DrawingArea extends Widget {
+    constructor(props) {
+        super(props);
+        this.handlers = [];
+        this.drawn = null;
+    }
+    connect(signal, callback) {
+        this.handlers.push([signal, callback]);
+        return this.handlers.length;
+    }
+    disconnect(id) {
+        if (!this.handlers[id - 1])
+            throw new Error(\`bad drawing area handler id \${id}\`);
+        this.handlers[id - 1] = null;
+    }
+    repaint() {
+        this.drawn = [];
+        let alpha = null;
+        const cr = {
+            setSourceRGBA: (r, g, b, a) => (alpha = a),
+            rectangle: (x, y, width, height) => this.drawn.push({ x, y, width, height, alpha }),
+            fill: () => {},
+            $dispose: () => (this.disposed = true),
+        };
+        this.get_context = () => cr;
+        this.get_surface_size = () => [16, 10];
+        this.get_theme_node = () => ({ get_foreground_color: () => ({ red: 255, green: 255, blue: 255 }) });
+        for (const handler of this.handlers) {
+            if (handler?.[0] === 'repaint')
+                handler[1](this);
+        }
+    }
+}
+export default { Widget, DrawingArea, Icon: class extends Widget {}, Label: class extends Widget {} };
 `);
     write(`${EXT}/stub-clutter.js`, `export default {
     BinLayout: class {},
@@ -224,11 +274,12 @@ export default { Widget, Icon: class extends Widget {}, Label: class extends Wid
 };
 `);
     write(`${EXT}/stub-panel-menu.js`, `import { panel } from './stub-main.js';
+import { Menu } from './stub-popup-menu.js';
 export class Button {
     constructor(alignment, name) {
         this.name = name;
         this.children = [];
-        this.menu = { items: [], addMenuItem: item => this.menu.items.push(item) };
+        this.menu = new Menu();
     }
     add_child(child) {
         this.children.push(child);
@@ -238,18 +289,9 @@ export class Button {
     }
 }
 `);
-    write(`${EXT}/stub-popup-menu.js`, `export class PopupBaseMenuItem {
+    write(`${EXT}/stub-popup-menu.js`, `class Signals {
     constructor() {
-        this.visible = true;
-        this.sensitive = true;
-        this.children = [];
         this.handlers = [];
-    }
-    add_child(child) {
-        this.children.push(child);
-    }
-    setSensitive(sensitive) {
-        this.sensitive = sensitive;
     }
     connect(signal, callback) {
         this.handlers.push([signal, callback]);
@@ -257,20 +299,71 @@ export class Button {
     }
     disconnect(id) {
         if (!this.handlers[id - 1])
-            throw new Error(\`bad menu item handler id \${id}\`);
+            throw new Error(\`bad menu handler id \${id}\`);
         this.handlers[id - 1] = null;
     }
-    activate() {
+    emit(signal, ...args) {
         for (const handler of this.handlers) {
-            if (handler?.[0] === 'activate')
-                handler[1](this);
+            if (handler?.[0] === signal)
+                handler[1](this, ...args);
         }
+    }
+}
+export class Menu extends Signals {
+    constructor() {
+        super();
+        this.items = [];
+    }
+    addMenuItem(item) {
+        this.items.push(item);
+    }
+    open() {
+        this.emit('open-state-changed', true);
+    }
+}
+export class PopupBaseMenuItem extends Signals {
+    constructor() {
+        super();
+        this.visible = true;
+        this.sensitive = true;
+        this.children = [];
+    }
+    add_child(child) {
+        this.children.push(child);
+    }
+    insert_child_at_index(child, index) {
+        this.children.splice(index, 0, child);
+    }
+    setSensitive(sensitive) {
+        this.sensitive = sensitive;
+    }
+    activate() {
+        this.emit('activate');
     }
 }
 export class PopupMenuItem extends PopupBaseMenuItem {
     constructor(text) {
         super();
         this.label = { text };
+    }
+}
+export class PopupSwitchMenuItem extends PopupMenuItem {
+    constructor(text, active) {
+        super(text);
+        this.state = active;
+    }
+    setToggleState(state) {
+        this.state = state;
+    }
+    toggle() {
+        this.state = !this.state;
+        this.emit('toggled', this.state);
+    }
+}
+export class PopupSubMenuMenuItem extends PopupMenuItem {
+    constructor(text) {
+        super(text);
+        this.menu = new Menu();
     }
 }
 export class PopupSeparatorMenuItem {
@@ -1964,7 +2057,9 @@ export class PopupSeparatorMenuItem {
     //
     // Off by default; the show-indicator setting adds and removes it while the
     // extension runs. Like the shortcuts, it goes while the screen is locked.
-    // Its menu and an OSD say what a run of the rules did, and the menu names
+    // Its menu switches the placement of new windows, applies the rules again
+    // and says in an OSD what the run did, hands a rule made from the focused
+    // window to the preferences window, tiles the focused window, and names
     // the rules files whose rules are off.
 
     {
@@ -1981,6 +2076,8 @@ export class PopupSeparatorMenuItem {
         };
         const shown = () => Main.panel.statusArea[extension.uuid];
         const handlerCount = SETTINGS.handlers.size;
+        SETTINGS.values['tile-top-left'] = ['<Super><Control>KP_Home'];
+        SETTINGS.values['apply-rules'] = ['<Super><Control>KP_Multiply'];
         try {
             extension.enable();
             await sleep(300);
@@ -1996,11 +2093,108 @@ export class PopupSeparatorMenuItem {
             const menuItems = () => shown()?.menu.items ?? [];
             const visibleLabels = () => menuItems().filter(item => item.visible).map(item =>
                 item.label?.text ?? item.children?.[1]?.children.map(label => label.text).join(' / ') ?? '---');
-            check('the menu holds Apply Rules Again, a separator and Settings before the first run',
-                JSON.stringify(visibleLabels()) === JSON.stringify(['Apply Rules Again', '---', 'Settings']),
+            check('the menu holds the switch, the actions, a separator and Settings',
+                JSON.stringify(visibleLabels()) === JSON.stringify(['Place New Windows', 'Apply Rules Again',
+                    'Add Rule for Focused Window…', 'Tile Focused Window', '---', 'Settings']),
                 JSON.stringify(visibleLabels()));
             check('the icon has no warning dot while every rules file loads', badge?.visible === false);
             const itemLabelled = text => menuItems().find(item => item.label?.text === text);
+            const hintOf = item => item?.children.find(child => child.x_expand)?.text;
+
+            // The switch and the place-new-windows setting follow each other,
+            // and the setting turns the rules for new windows on and off.
+            const placeSwitch = itemLabelled('Place New Windows');
+            check('the switch shows the setting', placeSwitch?.state === true);
+            placeSwitch?.toggle();
+            check('turning the switch off turns the setting and the placement of new windows off',
+                SETTINGS.values['place-new-windows'] === false && extension._rules._placeNewWindows === false);
+            SETTINGS.set('place-new-windows', true);
+            check('the setting turned on elsewhere turns the switch and the placement on',
+                placeSwitch?.state === true && extension._rules._placeNewWindows === true);
+
+            // Each time the menu opens: the focused window decides what the
+            // window items may do, and the hints show the current shortcuts.
+            const addRule = itemLabelled('Add Rule for Focused Window…');
+            const tileItem = itemLabelled('Tile Focused Window');
+            const tileItems = tileItem?.menu.items ?? [];
+            display.focus_window = null;
+            shown().menu.open();
+            check('with no focused window the window items are off',
+                addRule?.sensitive === false && tileItem?.sensitive === false);
+            check('Apply Rules Again shows its shortcut',
+                hintOf(itemLabelled('Apply Rules Again')) === 'Super+Ctrl+KP Multiply',
+                JSON.stringify(hintOf(itemLabelled('Apply Rules Again'))));
+            check('the submenu lists the tile shortcuts with their names, in numpad order',
+                JSON.stringify(tileItems.map(item => item.label.text)) === JSON.stringify(['Top Left', 'Top Center',
+                    'Top Right', 'Left', 'Center', 'Right', 'Bottom Left', 'Bottom Center', 'Bottom Right',
+                    'Wide Right, Then Wide Left']), JSON.stringify(tileItems.map(item => item.label.text)));
+            check('a tile item shows its shortcut, and an unbound one shows none',
+                hintOf(tileItems[0]) === 'Super+Ctrl+KP 7' && hintOf(tileItems[1]) === '',
+                JSON.stringify(tileItems.slice(0, 2).map(hintOf)));
+            SETTINGS.values['tile-top-left'] = ['<Super>KP_Home'];
+            shown().menu.open();
+            check('a shortcut changed while the menu was shut shows at the next open',
+                hintOf(tileItems[0]) === 'Super+KP 7', JSON.stringify(hintOf(tileItems[0])));
+            const glyphOf = item => item?.children.find(child => child.repaint);
+            const filledCells = item => {
+                const glyph = glyphOf(item);
+                glyph?.repaint();
+                return glyph?.drawn?.map(cell => (cell.alpha === 1 ? 1 : 0)).join('');
+            };
+            check('a tile item draws the 4x2 grid, the cells it fills solid',
+                filledCells(tileItems[0]) === '10000000' && filledCells(tileItems[4]) === '01100110' &&
+                filledCells(tileItems[9]) === '01110111' && glyphOf(tileItems[0]).disposed === true,
+                JSON.stringify([0, 4, 9].map(index => filledCells(tileItems[index]))));
+
+            const target = createWindow({ id: 90, wmClass: 'kitty' });
+            target.map();
+            display.focus_window = target;
+            shown().menu.open();
+            check('with a normal window focused the window items are on',
+                addRule?.sensitive === true && tileItem?.sensitive === true);
+            // The menu's grab leaves GNOME Shell with no focused window.
+            display.focus_window = null;
+            tileItems[0]?.activate();
+            await sleep(50);
+            check('a tile item tiles the window focused when the menu opened',
+                JSON.stringify(target.moves) === '[[0,0,480,540]]', JSON.stringify(target.moves));
+            tileItems[9]?.activate();
+            await sleep(50);
+            check('the wide item tiles the focused window wide-right first',
+                JSON.stringify(target.moves.at(-1)) === '[480,0,1440,1080]', JSON.stringify(target.moves));
+            target.frame = { x: 10, y: 20, width: 400, height: 300 };
+            addRule?.activate();
+            check('Add Rule hands a rule for the window where it is to the preferences window, and opens it',
+                SETTINGS.values['pending-rule'] ===
+                    '{ "match": { "class": "kitty" }, "place": [10, 20, 400, 300] }' && preferencesOpened === 1,
+                `${SETTINGS.values['pending-rule']}, ${preferencesOpened} open(s)`);
+            SETTINGS.values['pending-rule'] = '';
+            // The window closes while the menu is open.
+            windows.length = 0;
+            const movesBeforeClose = target.moves.length;
+            tileItems[0]?.activate();
+            addRule?.activate();
+            await sleep(50);
+            check('a window that closed while the menu was open gets no tile and no rule',
+                target.moves.length === movesBeforeClose && SETTINGS.values['pending-rule'] === '' &&
+                preferencesOpened === 1, `${target.moves.length - movesBeforeClose} move(s)`);
+            windows.push(target);
+            display.focus_window = target;
+            target.fullscreen = true;
+            shown().menu.open();
+            check('a fullscreen window can get a rule but no tile',
+                addRule?.sensitive === true && tileItem?.sensitive === false);
+            target.fullscreen = false;
+            target.type = Meta.WindowType.MODAL_DIALOG;
+            shown().menu.open();
+            check('a dialog gets neither a rule nor a tile',
+                addRule?.sensitive === false && tileItem?.sensitive === false);
+            target.type = Meta.WindowType.NORMAL;
+            target.wmClass = null;
+            shown().menu.open();
+            check('a window without a WM class gets no rule', addRule?.sensitive === false);
+            windows.length = 0;
+            display.focus_window = null;
 
             // The real applyRulesToAll, over a rule set that matches `matched`
             // windows.
@@ -2019,12 +2213,9 @@ export class PopupSeparatorMenuItem {
                 osd.length === 1 && osd[0].label === 'Applied the rules to 3 windows' && osd[0].monitor === 1 &&
                 osd[0].gicon === icon.gicon, JSON.stringify(osd.map(({ monitor, label }) => ({ monitor, label }))));
             global.display.currentMonitor = 0;
-            const lastRun = menuItems().find(item => item.label?.text?.startsWith('Last run'));
-            check('a run adds the last run, dimmed, above Apply Rules Again',
-                /^Last run \d{1,2}:\d\d( \S+)?: Applied the rules to 3 windows$/.test(lastRun?.label.text) &&
-                lastRun.sensitive === false &&
-                JSON.stringify(visibleLabels()) === JSON.stringify(
-                    [lastRun.label.text, 'Apply Rules Again', '---', 'Settings']),
+            check('a run adds nothing to the menu',
+                JSON.stringify(visibleLabels()) === JSON.stringify(['Place New Windows', 'Apply Rules Again',
+                    'Add Rule for Focused Window…', 'Tile Focused Window', '---', 'Settings']),
                 JSON.stringify(visibleLabels()));
 
             // Below GNOME 49 the OSD call is show(monitorIndex, ...).
@@ -2041,17 +2232,16 @@ export class PopupSeparatorMenuItem {
             delete Main.osdWindowManager.show;
             Main.osdWindowManager.showOne = realShowOne;
 
-            // ApplyRules from wctl or the preferences: the menu, no OSD.
+            // ApplyRules from wctl or the preferences: no OSD.
             matched = 7;
             const osdCount = Main.osdWindowManager.shown.length;
             extension._service.ApplyRulesAsync([0], invocation());
             await sleep(50);
-            check('an ApplyRules call updates the last run and shows no OSD',
-                lastRun.label.text.endsWith(': Applied the rules to 7 windows') &&
-                Main.osdWindowManager.shown.length === osdCount, lastRun.label.text);
+            check('an ApplyRules call shows no OSD', Main.osdWindowManager.shown.length === osdCount,
+                `${Main.osdWindowManager.shown.length - osdCount} OSD(s)`);
 
             itemLabelled('Settings')?.activate();
-            check('Settings opens the preferences window', preferencesOpened === 1, `${preferencesOpened} call(s)`);
+            check('Settings opens the preferences window', preferencesOpened === 2, `${preferencesOpened} call(s)`);
 
             // A file that does not validate and a file that cannot be read.
             extension._rules._compile([{ label: 'rules.json', text: 'not json' },
@@ -2060,11 +2250,12 @@ export class PopupSeparatorMenuItem {
                 badge?.visible === true && button.accessible_name === 'Window Control, 2 rules files have errors',
                 button.accessible_name);
             check('a failed rules file heads the menu with a warning item and a separator',
-                JSON.stringify(visibleLabels().slice(0, 2)) === JSON.stringify(
-                    ['2 rules files have errors / The rules of rules.json, rules.d/b.json are off', '---']),
+                JSON.stringify(visibleLabels().slice(0, 3)) === JSON.stringify(
+                    ['2 rules files have errors / The rules of rules.json, rules.d/b.json are off', '---',
+                        'Place New Windows']),
                 JSON.stringify(visibleLabels()));
             menuItems()[0]?.activate();
-            check('the warning item opens the preferences window', preferencesOpened === 2,
+            check('the warning item opens the preferences window', preferencesOpened === 3,
                 `${preferencesOpened} call(s)`);
             matched = 1;
             itemLabelled('Apply Rules Again')?.activate();
@@ -2084,7 +2275,7 @@ export class PopupSeparatorMenuItem {
             extension._rules._compile([{ label: 'rules.json', text: '[]' }]);
             check('a fixed rules file takes the warning item and the dot away',
                 badge?.visible === false && button.accessible_name === 'Window Control' &&
-                visibleLabels()[0].startsWith('Last run'), JSON.stringify(visibleLabels()));
+                visibleLabels()[0] === 'Place New Windows', JSON.stringify(visibleLabels()));
             extension._rules._compile([{ label: 'rules.json', text: '{' }]);
 
             // A run that waits for a read while the screen locks shows no OSD
@@ -2092,8 +2283,14 @@ export class PopupSeparatorMenuItem {
             let pending = null;
             extension._service.applyRulesToAll = done => (pending = done);
             itemLabelled('Apply Rules Again')?.activate();
+            const lockedButton = shown();
             Main.sessionMode.setLocked(true);
             check('the lock removes the icon', shown() === undefined);
+            check('removing the icon disconnects the menu, its items and the setting',
+                [lockedButton.menu, ...lockedButton.menu.items, ...tileItems].every(item =>
+                    !item.handlers || item.handlers.every(handler => handler === null)) &&
+                SETTINGS.handlers.size === handlerCount + 2,
+                `${SETTINGS.handlers.size - handlerCount} settings handler(s)`);
             const osdBeforeLock = Main.osdWindowManager.shown.length;
             pending?.(2);
             check('a run that lands while the screen is locked shows no OSD',
@@ -2102,20 +2299,35 @@ export class PopupSeparatorMenuItem {
             delete extension._service.applyRulesToAll;
             Main.sessionMode.setLocked(false);
             check('the unlock adds the icon again', shown() !== undefined);
-            check('the icon added again keeps the last run and the failed file',
+            check('the icon added again keeps the failed file',
                 shown()?.children[0]?.children[1]?.visible === true &&
-                visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off' &&
-                visibleLabels()[2]?.startsWith('Last run'), JSON.stringify(visibleLabels()));
-            const unlockedItems = shown()?.menu.items ?? [];
+                visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off',
+                JSON.stringify(visibleLabels()));
             SETTINGS.set('show-indicator', false);
             check('turning the setting off removes the icon', shown() === undefined);
-            check('removing the icon disconnects its menu items',
-                unlockedItems.every(item => !item.handlers || item.handlers.every(handler => handler === null)));
             SETTINGS.set('show-indicator', true);
             extension.disable();
             check('disable() removes the icon', shown() === undefined);
             check('disable() leaves no settings handler', SETTINGS.handlers.size === handlerCount,
                 `${SETTINGS.handlers.size - handlerCount} left`);
+
+            // The schema of version 29: no place-new-windows and no
+            // pending-rule. No switch, and no rule from the focused window.
+            SETTINGS.keys = ['show-indicator', 'tile-top-left', 'tile-top-center', 'tile-top-right', 'tile-left',
+                'tile-center', 'tile-right', 'tile-bottom-left', 'tile-bottom-center', 'tile-bottom-right',
+                'cycle-wide', 'apply-rules'];
+            const oldTarget = createWindow({ id: 91, wmClass: 'kitty' });
+            oldTarget.map();
+            display.focus_window = oldTarget;
+            extension.enable();
+            shown()?.menu.open();
+            check('a schema without the new keys shows the menu without the switch, and no rule item works',
+                visibleLabels()[0] === 'Apply Rules Again' &&
+                itemLabelled('Add Rule for Focused Window…')?.sensitive === false &&
+                extension._rules._placeNewWindows === true, JSON.stringify(visibleLabels()));
+            extension.disable();
+            windows.length = 0;
+            display.focus_window = null;
 
             // The schema of version 23: the tile shortcut keys, no apply-rules
             // and no show-indicator.
@@ -2130,6 +2342,8 @@ export class PopupSeparatorMenuItem {
                 extension.disable();
             SETTINGS.keys = null;
             SETTINGS.values['show-indicator'] = false;
+            delete SETTINGS.values['tile-top-left'];
+            delete SETTINGS.values['apply-rules'];
             Main.sessionMode.isLocked = false;
             WindowControlService.prototype.export = realExport;
         }
@@ -2203,6 +2417,45 @@ export class PopupSeparatorMenuItem {
         check('WindowRules.disable() leaves no grace timer', !sourceAlive(graceId), `source ${graceId}`);
         check('WindowRules.disable() removes no source twice', unknownSourceRemovals(linesBeforeDisable) === 0,
             `${unknownSourceRemovals(linesBeforeDisable)} removal(s)`);
+    }
+
+    // -- WindowRules: the place-new-windows switch ---------------------------------
+    //
+    // Off, a new window is not tracked and gets no rule, and a window still
+    // being evaluated stops; applying the rules again still places the open
+    // windows. On again, the next new window gets its rule.
+
+    {
+        windows.length = 0;
+        write(`${SCRATCH}/config/gnome-window-control/rules.json`, '[{"match":{"class":"app"},"tile":"left"}]');
+        const rules = new WindowRules(new WindowPlacer());
+        rules.enable();
+        await sleep(300);
+        const LEFT = '[[0,0,480,1080]]';
+        const unmatched = createWindow({ id: 30, wmClass: 'other' });
+        unmatched.map();
+        check('an unmatched window is evaluated while placement is on', rules._tracked.has(unmatched));
+        rules.setPlaceNewWindows(false);
+        check('switching placement off stops the evaluation and the watch for new windows',
+            !rules._tracked.has(unmatched) && unmatched.handlerCount() === 0 && display.handlerCount() === 0,
+            `${display.handlerCount()} display handler(s)`);
+        const off = createWindow({ id: 31, wmClass: 'app' });
+        off.map();
+        await sleep(200);
+        check('a window that opens while placement is off gets no rule',
+            off.moves.length === 0 && !rules._tracked.has(off), JSON.stringify(off.moves));
+        const applied = rules.applyRules(null, () => false);
+        await sleep(100);
+        check('applying the rules again places the window while placement is off',
+            applied === 1 && JSON.stringify(off.moves) === LEFT, `${applied}: ${JSON.stringify(off.moves)}`);
+        rules.setPlaceNewWindows(true);
+        const on = createWindow({ id: 32, wmClass: 'app' });
+        on.map();
+        await sleep(200);
+        check('a window that opens after placement is on again gets its rule',
+            JSON.stringify(on.moves) === LEFT, JSON.stringify(on.moves));
+        rules.disable();
+        windows.length = 0;
     }
 
     // -- WindowRules: an X11 window ------------------------------------------------
