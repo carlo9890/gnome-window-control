@@ -99,15 +99,15 @@ export class RulesEditor {
             this._toast(`Fix the errors in ${RULES_FILE}, then add the rule again`);
             return;
         }
-        // One step the editor can undo, with the new rule in view.
+        // One step the editor can undo, shown from the top, where the new
+        // rule is.
         this._buffer.begin_user_action();
         const [start, end] = this._buffer.get_bounds();
         this._buffer.delete(start, end);
         this._buffer.insert(this._buffer.get_start_iter(), text, -1);
         this._buffer.end_user_action();
-        const [, ruleLine] = this._buffer.get_iter_at_line(1);
-        this._buffer.place_cursor(ruleLine);
-        this._view.scroll_to_mark(this._buffer.get_insert(), 0, false, 0, 0);
+        this._buffer.place_cursor(this._buffer.get_start_iter());
+        this._view.vadjustment.value = 0;
         this._toast('Rule added at the start. Edit it, then save.');
     }
 
