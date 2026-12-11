@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Keyboard shortcuts that do what `wctl tile focused <position>` and
 // `wctl rules apply` do, without a process spawn per key. The keys are in
-// schemas/*.gschema.xml.
+// schemas/*.gschema.xml. The top-bar menu tiles through the same code.
 
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -36,6 +36,13 @@ const APPLY_RULES_BINDING = 'apply-rules';
 const WINDOW_FLAGS = Meta.KeyBindingFlags.PER_WINDOW | Meta.KeyBindingFlags.IGNORE_AUTOREPEAT;
 // apply-rules acts on every open window, so it needs no focused window.
 const GLOBAL_FLAGS = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT;
+
+// Only NORMAL windows, the same set the D-Bus surface exposes, and not a
+// fullscreen one: mutter drops a frame requested there (see _frameRefusal in
+// dbus-service.js). The top-bar menu offers its tiles on the same windows.
+export function tileable(win) {
+    return !!win && win.get_window_type() === Meta.WindowType.NORMAL && !win.is_fullscreen();
+}
 
 export class WindowKeybindings {
     constructor(placer, applyRules) {
@@ -86,6 +93,15 @@ export class WindowKeybindings {
         return true;
     }
 
+    // A tile item of the top-bar menu: the action of the shortcut `name` on
+    // `win`, also while the shortcuts are not registered.
+    tileWindow(name, win) {
+        if (name === CYCLE_WIDE_BINDING)
+            this._cycleWide(win);
+        else
+            this._tile(name, win, TILE_BINDINGS[name]);
+    }
+
     _tile(name, win, position) {
         if (!this._actionable(name, win))
             return;
@@ -99,19 +115,12 @@ export class WindowKeybindings {
         this._place(win, nextWidePosition(win.get_frame_rect(), workarea), workarea);
     }
 
-    // Only NORMAL windows, the same set the D-Bus surface exposes, and not a
-    // fullscreen one: mutter drops a frame requested there (see _frameRefusal
-    // in dbus-service.js).
     _actionable(name, win) {
-        if (!win || win.get_window_type() !== Meta.WindowType.NORMAL) {
-            console.debug(`[Window Control] ${name}: no normal window focused`);
-            return false;
-        }
-        if (win.is_fullscreen()) {
-            console.debug(`[Window Control] ${name} -> ${win.get_id()}: fullscreen, skipped`);
-            return false;
-        }
-        return true;
+        if (tileable(win))
+            return true;
+        console.debug(win ? `[Window Control] ${name} -> ${win.get_id()}: not a normal window, or fullscreen; skipped`
+            : `[Window Control] ${name}: no window focused`);
+        return false;
     }
 
     // The target is taken at the press, on the monitor the window is on then:
@@ -121,7 +130,7 @@ export class WindowKeybindings {
         const target = tileRect(position, workarea);
         this._placer.place(win, () => {
             this._placer.moveResizeFrame(win, target);
-            console.debug(`[Window Control] shortcut -> ${win.get_id()}: tile ${position}`);
+            console.debug(`[Window Control] shortcut or top-bar menu -> ${win.get_id()}: tile ${position}`);
         });
     }
 }

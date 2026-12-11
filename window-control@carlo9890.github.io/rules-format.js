@@ -316,6 +316,13 @@ export function appliedMessage(applied) {
     return applied === 1 ? 'Applied the rules to 1 window' : `Applied the rules to ${applied} windows`;
 }
 
+// A rules.json rule, on one line, that puts a window of `wmClass` at `frame`:
+// what the top-bar menu hands to the rules editor.
+export function windowRuleText(wmClass, frame) {
+    const { x, y, width, height } = frame;
+    return `{ "match": { "class": ${JSON.stringify(wmClass)} }, "place": [${x}, ${y}, ${width}, ${height}] }`;
+}
+
 // Parse and validate the whole file. Throws on the first problem: a file with
 // one bad rule loads no rules at all, so a typo cannot silently drop one rule
 // while the rest keep working.

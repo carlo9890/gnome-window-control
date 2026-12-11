@@ -65,15 +65,31 @@ Open the preferences window from the Extensions app, or with:
 gnome-extensions prefs window-control@carlo9890.github.io
 ```
 
-- **General** turns on the top-bar icon. Its menu applies the rules again,
-  shows the time and the count of the last run, and opens the preferences
-  window. While a rules file cannot be read or has an error, the icon shows an
-  amber dot and the menu names the file: choose that item to open the
-  preferences window. While a file has errors, the window opens on the Rules
-  page.
+- **General** turns on the top-bar icon, and turns **Place New Windows** on
+  or off. While it is off, a window that opens gets no rule; applying the
+  rules again still places the open windows. The setting stays after a logout.
 - **Shortcuts** records a new key combination per shortcut. The first time,
   GNOME Shell asks whether the window may take the system shortcuts: choose
   **Allow**.
 - **Rules** edits `rules.json` and checks it as you type. It lists the
   [drop-in files](rules.md#drop-in-files-rulesd) of other programs but does
   not edit them; edit those with the program that owns them.
+
+The menu of the top-bar icon has these items:
+
+- **Place New Windows**: the same switch as on the General page.
+- **Apply Rules Again**: places the open windows by the rules, and shows on
+  the screen how many a rule matched.
+- **Add Rule for Focused Window…**: opens the Rules page with a new rule at
+  the start of `rules.json`, so it wins over an older rule for the same
+  window. The rule matches the WM class of the focused window and puts it
+  where it is now. Change the rule if you want, then click **Save**. Nothing
+  changes until you save. A fullscreen window gets no rule.
+- **Tile Focused Window**: the tiles of the shortcuts, each with its key
+  combination.
+- **Settings**: opens the preferences window.
+
+While a rules file cannot be read or has an error, the icon shows an amber
+dot, and the menu starts with an item that names the file. Choose that item to
+open the preferences window. While a file has errors, the window opens on the
+Rules page.

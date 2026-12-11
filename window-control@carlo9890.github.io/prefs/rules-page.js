@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // The Rules page: a rules.json editor that checks the text with the extension's
-// own grammar, saves only a valid file and applies the rules over D-Bus. The
-// rules.d drop-ins are listed read only.
+// own grammar, saves only a valid file and applies the rules over D-Bus. It
+// adds the rule the top-bar menu makes from the focused window. The rules.d
+// drop-ins are listed read only.
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
@@ -11,9 +12,10 @@ import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import { appliedMessage, dropInNames } from '../rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
-import { checkRules, ruleSummary, rulesLabel } from './rules-check.js';
+import { prependRule, checkRules, ruleSummary, rulesLabel } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
 
+const PENDING_RULE_KEY = 'pending-rule';
 const CHECK_DELAY_MS = 300;
 // An editor's save raises several events; read the file once they stop.
 const DISK_DEBOUNCE_MS = 100;
@@ -26,8 +28,10 @@ function displayPath(file) {
 }
 
 export class RulesEditor {
-    constructor(window) {
+    constructor(window, settings) {
         this._window = window;
+        this._settings = settings;
+        this._pendingRuleId = 0;
         this._file = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, RULES_FILE]));
         this._dropInDir = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]));
         this._dropInRows = [];
@@ -68,7 +72,50 @@ export class RulesEditor {
         return this._readError !== null || !this._result.ok || this._dropInsFailed;
     }
 
+    // Add the rule the top-bar menu made to the buffer, unsaved: now, and
+    // each time the menu makes one while the window is open. Call it once the
+    // page is in the window.
+    followPendingRule() {
+        this._pendingRuleId = this._settings.connect(`changed::${PENDING_RULE_KEY}`, () => this._takePendingRule());
+        this._takePendingRule();
+    }
+
+    _takePendingRule() {
+        const rule = this._settings.get_string(PENDING_RULE_KEY);
+        if (!rule)
+            return;
+        this._settings.set_string(PENDING_RULE_KEY, '');
+        this._window.visible_page = this.page;
+        if (this._readError !== null) {
+            this._toast(`Cannot read ${RULES_FILE}: ${this._readError}`);
+            return;
+        }
+        // The example shown for a missing file is no text of the user's, and
+        // an empty file holds no rule.
+        const current = this._buffer.text;
+        const empty = (current === EXAMPLE && this._savedText === '') || current.trim() === '';
+        const text = prependRule(empty ? '[]' : current, rule);
+        if (text === null) {
+            this._toast(`Fix the errors in ${RULES_FILE}, then add the rule again`);
+            return;
+        }
+        // One step the editor can undo, shown from the top, where the new
+        // rule is.
+        this._buffer.begin_user_action();
+        const [start, end] = this._buffer.get_bounds();
+        this._buffer.delete(start, end);
+        this._buffer.insert(this._buffer.get_start_iter(), text, -1);
+        this._buffer.end_user_action();
+        this._buffer.place_cursor(this._buffer.get_start_iter());
+        this._view.vadjustment.value = 0;
+        this._toast('Rule added at the start. Edit it, then save.');
+    }
+
     _destroy() {
+        if (this._pendingRuleId) {
+            this._settings.disconnect(this._pendingRuleId);
+            this._pendingRuleId = 0;
+        }
         this._cancellable.cancel();
         if (this._checkId) {
             GLib.source_remove(this._checkId);
@@ -104,7 +151,7 @@ export class RulesEditor {
         this._errorTag = new Gtk.TextTag({ underline: Pango.Underline.ERROR });
         this._buffer.tag_table.add(this._errorTag);
         this._buffer.connect('changed', () => this._scheduleCheck());
-        const view = new Gtk.TextView({
+        this._view = new Gtk.TextView({
             buffer: this._buffer,
             monospace: true,
             top_margin: 12,
@@ -112,9 +159,9 @@ export class RulesEditor {
             left_margin: 12,
             right_margin: 12,
         });
-        view.update_property([Gtk.AccessibleProperty.LABEL], [RULES_FILE]);
+        this._view.update_property([Gtk.AccessibleProperty.LABEL], [RULES_FILE]);
         const scrolled = new Gtk.ScrolledWindow({
-            child: view,
+            child: this._view,
             propagate_natural_height: true,
             min_content_height: 160,
             max_content_height: 480,
