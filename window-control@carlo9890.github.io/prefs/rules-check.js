@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Validation for the rules editor: the extension's own compileRules, plus the
 // line the first error is on, so the editor can mark it, and the addition of a
-// rule to the text. Imports only rules-format.js, which imports nothing.
+// rule at the start of the text. Imports only rules-format.js, which imports nothing.
 
 import { compileRules } from '../rules-format.js';
 
@@ -16,9 +16,10 @@ export function ruleSummary(text) {
     return result.ok ? rulesLabel(result.count) : result.message;
 }
 
-// `text` with `rule` added as the last element of its array, or null when
-// `text` is no JSON array. The text before the rule keeps its form.
-export function appendRule(text, rule) {
+// `text` with `rule` added as the first element of its array, so that it wins
+// over an older rule for the same window, or null when `text` is no JSON
+// array. The other rules keep their form.
+export function prependRule(text, rule) {
     let rules;
     try {
         rules = JSON.parse(text);
@@ -27,8 +28,11 @@ export function appendRule(text, rule) {
     }
     if (!Array.isArray(rules))
         return null;
-    const head = text.slice(0, text.lastIndexOf(']')).trimEnd();
-    return `${head}${rules.length > 0 ? ',' : ''}\n  ${rule}\n]\n`;
+    if (rules.length === 0)
+        return `[\n  ${rule}\n]\n`;
+    const open = text.indexOf('[') + 1;
+    const rest = text.slice(open);
+    return `${text.slice(0, open)}\n  ${rule},${/^[ \t]*\r?\n/.test(rest) ? '' : '\n  '}${rest}`;
 }
 
 // { ok: true, count } or { ok: false, message, line }, with `line` 1-based, or

@@ -26,10 +26,10 @@ const CYCLE_WIDE_KEY = 'cycle-wide';
 const CYCLE_WIDE_CELLS = TILE_CELLS['wide-right'];
 const HINT_STYLE = 'font-size: smaller;';
 
-// `actions`: applyRules(), addRule(win), tile(shortcutKey, win), and the
-// checks canAddRule(win) and canTile(win), made each time the menu opens.
-// `win` is the window focused when the menu opened: while the menu holds the
-// input, GNOME Shell reports no focused window.
+// `actions`: applyRules(), addRule(win), tile(shortcutKey, win), and
+// targetWindow(), shortcutsServed(), canAddRule(win) and canTile(win), asked
+// each time the menu opens. `win` is the window targetWindow() named then:
+// while a menu holds the input, GNOME Shell reports no focused window.
 export class WindowControlIndicator {
     constructor(extension, gicon, settings, actions) {
         this._name = extension.metadata.name;
@@ -103,12 +103,14 @@ export class WindowControlIndicator {
     }
 
     // The focused window and the shortcuts can change while the menu is shut.
+    // No hint names a key while the shortcuts are not registered.
     _syncOnOpen() {
-        this._target = global.display.focus_window;
+        this._target = this._actions.targetWindow();
         this._addRuleItem.setSensitive(this._actions.canAddRule(this._target));
         this._tileItem.setSensitive(this._actions.canTile(this._target));
+        const served = this._actions.shortcutsServed();
         for (const [label, key] of this._hints) {
-            const [accelerator] = this._settings.settings_schema.has_key(key)
+            const [accelerator] = served && this._settings.settings_schema.has_key(key)
                 ? this._settings.get_strv(key) : [];
             label.text = accelerator ? acceleratorLabel(accelerator) : '';
         }

@@ -555,6 +555,11 @@ export class PopupSeparatorMenuItem {
         get_current_monitor() { return this.currentMonitor; },
         list_all_windows: () => [...windows],
         focus_window: null,
+        // The windows of the active workspace, most recently used first.
+        tabList: [],
+        get_tab_list(type, workspaceArg) {
+            return workspaceArg === workspace ? [...this.tabList] : [];
+        },
         get_current_time_roundtrip: () => 1234,
     });
 
@@ -2182,9 +2187,33 @@ export class PopupSeparatorMenuItem {
             display.focus_window = target;
             target.fullscreen = true;
             shown().menu.open();
-            check('a fullscreen window can get a rule but no tile',
-                addRule?.sensitive === true && tileItem?.sensitive === false);
+            check('a fullscreen window gets neither a rule nor a tile',
+                addRule?.sensitive === false && tileItem?.sensitive === false);
             target.fullscreen = false;
+
+            // A menu opened from another menu, or by keyboard, finds no
+            // focused window: the most recently used one on the workspace.
+            display.focus_window = null;
+            display.tabList = [target];
+            shown().menu.open();
+            check('with no focused window the menu acts on the most recently used window',
+                addRule?.sensitive === true && tileItem?.sensitive === true);
+            tileItems[3]?.activate();
+            await sleep(50);
+            check('a tile item then tiles that window',
+                JSON.stringify(target.moves.at(-1)) === '[0,0,480,1080]', JSON.stringify(target.moves));
+            display.tabList = [];
+            display.focus_window = target;
+
+            // Shortcuts that could not be registered are not offered.
+            extension._keybindings.disable();
+            shown().menu.open();
+            check('while the shortcuts are not registered no hint names a key',
+                hintOf(itemLabelled('Apply Rules Again')) === '' && hintOf(tileItems[0]) === '');
+            extension._syncKeybindings();
+            shown().menu.open();
+            check('the hints come back with the shortcuts', hintOf(tileItems[0]) === 'Super+KP 7',
+                JSON.stringify(hintOf(tileItems[0])));
             target.type = Meta.WindowType.MODAL_DIALOG;
             shown().menu.open();
             check('a dialog gets neither a rule nor a tile',

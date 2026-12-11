@@ -12,7 +12,7 @@ import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import { appliedMessage, dropInNames } from '../rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
-import { appendRule, checkRules, ruleSummary, rulesLabel } from './rules-check.js';
+import { prependRule, checkRules, ruleSummary, rulesLabel } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
 
 const PENDING_RULE_KEY = 'pending-rule';
@@ -86,15 +86,29 @@ export class RulesEditor {
             return;
         this._settings.set_string(PENDING_RULE_KEY, '');
         this._window.visible_page = this.page;
-        // The example shown for a missing file is no text of the user's.
-        const showsExample = this._buffer.text === EXAMPLE && this._savedText === '';
-        const text = appendRule(showsExample ? '[]' : this._buffer.text, rule);
+        if (this._readError !== null) {
+            this._toast(`Cannot read ${RULES_FILE}: ${this._readError}`);
+            return;
+        }
+        // The example shown for a missing file is no text of the user's, and
+        // an empty file holds no rule.
+        const current = this._buffer.text;
+        const empty = (current === EXAMPLE && this._savedText === '') || current.trim() === '';
+        const text = prependRule(empty ? '[]' : current, rule);
         if (text === null) {
             this._toast(`Fix the errors in ${RULES_FILE}, then add the rule again`);
             return;
         }
-        this._buffer.text = text;
-        this._toast('Rule added. Edit it, then save.');
+        // One step the editor can undo, with the new rule in view.
+        this._buffer.begin_user_action();
+        const [start, end] = this._buffer.get_bounds();
+        this._buffer.delete(start, end);
+        this._buffer.insert(this._buffer.get_start_iter(), text, -1);
+        this._buffer.end_user_action();
+        const [, ruleLine] = this._buffer.get_iter_at_line(1);
+        this._buffer.place_cursor(ruleLine);
+        this._view.scroll_to_mark(this._buffer.get_insert(), 0, false, 0, 0);
+        this._toast('Rule added at the start. Edit it, then save.');
     }
 
     _destroy() {
@@ -137,7 +151,7 @@ export class RulesEditor {
         this._errorTag = new Gtk.TextTag({ underline: Pango.Underline.ERROR });
         this._buffer.tag_table.add(this._errorTag);
         this._buffer.connect('changed', () => this._scheduleCheck());
-        const view = new Gtk.TextView({
+        this._view = new Gtk.TextView({
             buffer: this._buffer,
             monospace: true,
             top_margin: 12,
@@ -145,9 +159,9 @@ export class RulesEditor {
             left_margin: 12,
             right_margin: 12,
         });
-        view.update_property([Gtk.AccessibleProperty.LABEL], [RULES_FILE]);
+        this._view.update_property([Gtk.AccessibleProperty.LABEL], [RULES_FILE]);
         const scrolled = new Gtk.ScrolledWindow({
-            child: view,
+            child: this._view,
             propagate_natural_height: true,
             min_content_height: 160,
             max_content_height: 480,

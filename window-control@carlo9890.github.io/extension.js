@@ -29,8 +29,16 @@ function showOsd(gicon, label) {
         osd.show(monitor, gicon, label);
 }
 
-// The top-bar menu acts on the window that was focused when it opened, which
-// may have closed since.
+// The window the top-bar menu acts on: the focused one, else the most recently
+// used one on the active workspace. A menu opened from another top-bar menu
+// or by keyboard finds no focused window, because that menu holds the input.
+function targetWindow() {
+    return global.display.focus_window ?? global.display.get_tab_list(Meta.TabList.NORMAL,
+        global.workspace_manager.get_active_workspace())[0] ?? null;
+}
+
+// The top-bar menu acts on the window that was the target when it opened,
+// which may have closed since.
 function isOpen(win) {
     return win !== null && global.display.list_all_windows().includes(win);
 }
@@ -116,6 +124,8 @@ export default class WindowControlExtension extends Extension {
         if (show && !this._indicator) {
             this._indicator = new WindowControlIndicator(this, this._gicon, this._settings, {
                 applyRules: () => this._applyRulesAgain(),
+                targetWindow: () => targetWindow(),
+                shortcutsServed: () => this._keybindings.registered,
                 addRule: win => this._addRule(win),
                 canAddRule: win => this._ruleFor(win) !== null,
                 tile: (key, win) => {
@@ -132,10 +142,11 @@ export default class WindowControlExtension extends Extension {
     }
 
     // A rule that puts `win` where it is now, or null when no rule can match
-    // it: a rule matches a NORMAL window by its WM class.
+    // it (a rule matches a NORMAL window by its WM class) or `win` is
+    // fullscreen: a place rule cannot make a window fullscreen.
     _ruleFor(win) {
         const wmClass = win?.get_wm_class();
-        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL ||
+        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL || win.is_fullscreen() ||
             !this._settings.settings_schema.has_key(PENDING_RULE_KEY))
             return null;
         return windowRuleText(wmClass, win.get_frame_rect());

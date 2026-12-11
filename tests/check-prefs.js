@@ -18,7 +18,7 @@ import { ROOT, check, report } from './check-helper.js';
 
 const PREFS = `${ROOT}/window-control@carlo9890.github.io/prefs`;
 const { SHORTCUT_GROUPS, acceleratorLabel, displayAccelerator, needsModifier, storedAccelerator } = await import(GLib.filename_to_uri(`${PREFS}/../shortcut-list.js`, null));
-const { appendRule, checkRules, elementOffsets, ruleSummary } = await import(GLib.filename_to_uri(`${PREFS}/rules-check.js`, null));
+const { prependRule, checkRules, elementOffsets, ruleSummary } = await import(GLib.filename_to_uri(`${PREFS}/rules-check.js`, null));
 const { dropInNames, windowRuleText } = await import(GLib.filename_to_uri(`${PREFS}/../rules-format.js`, null));
 const { readText, writeText } = await import(GLib.filename_to_uri(`${PREFS}/rules-disk.js`, null));
 const { regularFileNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-files.js`, null));
@@ -137,13 +137,18 @@ GLib.log_set_writer_func((level, fields) => {
         ['an empty array', '[]', `[\n  ${R}\n]\n`],
         ['an empty array over lines', '[\n]\n', `[\n  ${R}\n]\n`],
         ['a file with a rule', '[\n    {"match": {"class": "a"}, "tile": "left"}\n]\n',
-            `[\n    {"match": {"class": "a"}, "tile": "left"},\n  ${R}\n]\n`],
-        ['a file with a rule and no end of line', '[{"match":{"class":"a"},"tile":"left"}]',
-            `[{"match":{"class":"a"},"tile":"left"},\n  ${R}\n]\n`],
-    ])
-        check(`a rule is added to ${name}`, appendRule(text, R) === expected, JSON.stringify(appendRule(text, R)));
+            `[\n  ${R},\n    {"match": {"class": "a"}, "tile": "left"}\n]\n`],
+        ['a file with CRLF line ends', '[\r\n  {"match": {"class": "a"}, "tile": "left"}\r\n]\r\n',
+            `[\n  ${R},\r\n  {"match": {"class": "a"}, "tile": "left"}\r\n]\r\n`],
+        ['a file on one line', '[{"match":{"class":"a"},"tile":"left"}]',
+            `[\n  ${R},\n  {"match":{"class":"a"},"tile":"left"}]`],
+    ]) {
+        const added = prependRule(text, R);
+        check(`a rule is added first to ${name}, and the text stays valid`,
+            added === expected && JSON.parse(added)[0].match.class === 'b', JSON.stringify(added));
+    }
     for (const [name, text] of [['an empty text', ''], ['a JSON error', '[{]'], ['an object', '{}']])
-        check(`no rule is added to ${name}`, appendRule(text, R) === null);
+        check(`no rule is added to ${name}`, prependRule(text, R) === null);
 }
 
 // -- the drop-in list: which names, in which order, and each file's summary --

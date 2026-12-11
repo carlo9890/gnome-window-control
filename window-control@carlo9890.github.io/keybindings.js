@@ -134,7 +134,7 @@ export class WindowKeybindings {
         const target = tileRect(position, workarea);
         this._placer.place(win, () => {
             this._placer.moveResizeFrame(win, target);
-            console.debug(`[Window Control] shortcut -> ${win.get_id()}: tile ${position}`);
+            console.debug(`[Window Control] shortcut or top-bar menu -> ${win.get_id()}: tile ${position}`);
         });
     }
 }

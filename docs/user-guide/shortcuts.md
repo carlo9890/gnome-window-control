@@ -81,9 +81,10 @@ The menu of the top-bar icon has these items:
 - **Apply Rules Again**: places the open windows by the rules, and shows on
   the screen how many a rule matched.
 - **Add Rule for Focused Window…**: opens the Rules page with a new rule at
-  the end of `rules.json`. The rule matches the WM class of the focused window
-  and puts it where it is now. Change the rule if you want, then click
-  **Save**. Nothing changes until you save.
+  the start of `rules.json`, so it wins over an older rule for the same
+  window. The rule matches the WM class of the focused window and puts it
+  where it is now. Change the rule if you want, then click **Save**. Nothing
+  changes until you save. A fullscreen window gets no rule.
 - **Tile Focused Window**: the tiles of the shortcuts, each with its key
   combination.
 - **Settings**: opens the preferences window.
