@@ -2276,20 +2276,19 @@ export class PopupSeparatorMenuItem {
             itemLabelled('Settings')?.activate();
             check('Settings opens the preferences window', preferencesOpened === 2, `${preferencesOpened} call(s)`);
 
-            // GNOME Shell refuses a second preferences window, of any
-            // extension, so an open one of this extension is activated.
+            // GNOME Shell shows one preferences window at a time, for all
+            // extensions, so an open one is activated. Its title is the
+            // extension's name, or an error title when it failed to load.
             const prefsWindow = createWindow({ id: 91, wmClass: 'org.gnome.Shell.Extensions',
                 type: Meta.WindowType.MODAL_DIALOG });
-            prefsWindow.title = 'Window Control';
-            itemLabelled('Settings')?.activate();
-            check('Settings activates the preferences window that is open already',
-                Main.activated.length === 1 && Main.activated[0] === prefsWindow && preferencesOpened === 2,
-                `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
-            prefsWindow.title = 'Another Extension';
-            itemLabelled('Settings')?.activate();
-            check('the preferences window of another extension is not activated',
-                Main.activated.length === 1 && preferencesOpened === 3,
-                `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
+            for (const title of ['Window Control', 'Extension Error']) {
+                prefsWindow.title = title;
+                Main.activated.length = 0;
+                itemLabelled('Settings')?.activate();
+                check(`Settings activates the open preferences window titled ${title}`,
+                    Main.activated.length === 1 && Main.activated[0] === prefsWindow && preferencesOpened === 2,
+                    `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
+            }
             windows.length = 0;
 
             // A file that does not validate and a file that cannot be read.
@@ -2304,7 +2303,7 @@ export class PopupSeparatorMenuItem {
                         'Place New Windows']),
                 JSON.stringify(visibleLabels()));
             menuItems()[0]?.activate();
-            check('the warning item opens the preferences window', preferencesOpened === 4,
+            check('the warning item opens the preferences window', preferencesOpened === 3,
                 `${preferencesOpened} call(s)`);
             matched = 1;
             itemLabelled('Apply Rules Again')?.activate();

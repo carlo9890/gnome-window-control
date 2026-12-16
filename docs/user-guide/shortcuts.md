@@ -88,7 +88,8 @@ The menu of the top-bar icon has these items:
 - **Tile Focused Window**: the tiles of the shortcuts, each with its key
   combination.
 - **Settings**: opens the preferences window, or brings it to the front when it
-  is open already.
+  is open already. GNOME shows the preferences of one extension at a time: while
+  those of another extension are open, that window comes to the front.
 
 While a rules file cannot be read or has an error, the icon shows an amber
 dot, and the menu starts with an item that names the file. Choose that item to
