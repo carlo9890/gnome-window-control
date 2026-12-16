@@ -171,6 +171,10 @@ export const overview = {
     handlerCount: () => handlers.size,
 };
 export const wm = { skipNextEffect() {}, addKeybinding: () => 1, removeKeybinding() {} };
+export const activated = [];
+export function activateWindow(win) {
+    activated.push(win);
+}
 // The GNOME 49 and later form; a check swaps in the form below 49.
 export const osdWindowManager = {
     shown: [],
@@ -2073,7 +2077,7 @@ export class PopupSeparatorMenuItem {
         extension.uuid = 'window-control@test';
         extension.getSettings = () => SETTINGS;
         let preferencesOpened = 0;
-        extension.openPreferences = () => preferencesOpened++;
+        Object.getPrototypeOf(WindowControlExtension.prototype).openPreferences = () => preferencesOpened++;
         const realExport = WindowControlService.prototype.export;
         WindowControlService.prototype.export = function () {
             this._dbusImpl = { export() {}, unexport() {} };
@@ -2272,6 +2276,22 @@ export class PopupSeparatorMenuItem {
             itemLabelled('Settings')?.activate();
             check('Settings opens the preferences window', preferencesOpened === 2, `${preferencesOpened} call(s)`);
 
+            // GNOME Shell refuses a second preferences window, of any
+            // extension, so an open one of this extension is activated.
+            const prefsWindow = createWindow({ id: 91, wmClass: 'org.gnome.Shell.Extensions',
+                type: Meta.WindowType.MODAL_DIALOG });
+            prefsWindow.title = 'Window Control';
+            itemLabelled('Settings')?.activate();
+            check('Settings activates the preferences window that is open already',
+                Main.activated.length === 1 && Main.activated[0] === prefsWindow && preferencesOpened === 2,
+                `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
+            prefsWindow.title = 'Another Extension';
+            itemLabelled('Settings')?.activate();
+            check('the preferences window of another extension is not activated',
+                Main.activated.length === 1 && preferencesOpened === 3,
+                `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
+            windows.length = 0;
+
             // A file that does not validate and a file that cannot be read.
             extension._rules._compile([{ label: 'rules.json', text: 'not json' },
                 { label: 'rules.d/b.json', text: null }]);
@@ -2284,7 +2304,7 @@ export class PopupSeparatorMenuItem {
                         'Place New Windows']),
                 JSON.stringify(visibleLabels()));
             menuItems()[0]?.activate();
-            check('the warning item opens the preferences window', preferencesOpened === 3,
+            check('the warning item opens the preferences window', preferencesOpened === 4,
                 `${preferencesOpened} call(s)`);
             matched = 1;
             itemLabelled('Apply Rules Again')?.activate();

@@ -17,6 +17,8 @@ import { appliedMessage, windowRuleText } from './rules-format.js';
 const SHOW_INDICATOR_KEY = 'show-indicator';
 const PLACE_NEW_WINDOWS_KEY = 'place-new-windows';
 const PENDING_RULE_KEY = 'pending-rule';
+// The WM class of the preferences window of every extension.
+const PREFERENCES_WM_CLASS = 'org.gnome.Shell.Extensions';
 
 // On the monitor of the pointer. GNOME 49 renamed show(monitorIndex, ...) to
 // showOne() and gave show() other arguments.
@@ -101,6 +103,17 @@ export default class WindowControlExtension extends Extension {
         this._settings = null;
         this._gicon = null;
         console.log(`[${this.metadata.name}] D-Bus service unregistered`);
+    }
+
+    // GNOME Shell refuses a second preferences window with an error that no
+    // caller can catch, so one that is open already is brought to the front.
+    openPreferences() {
+        const open = global.display.list_all_windows().find(win =>
+            win.get_wm_class() === PREFERENCES_WM_CLASS && win.get_title() === this.metadata.name);
+        if (open)
+            Main.activateWindow(open);
+        else
+            super.openPreferences();
     }
 
     _syncSessionMode() {
