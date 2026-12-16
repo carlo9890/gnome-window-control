@@ -3,13 +3,14 @@
 ## Logs
 
 ```bash
-journalctl --user -b -g "Window Control|JS ERROR" -n 50 --no-pager
+journalctl --user -b -g "Window Control|JS ERROR|window-control@carlo9890" -n 50 --no-pager
 ```
 
 - Add `-f` to follow, only in a terminal you watch: it does not return.
-- `Window Control` tags every line the extension writes. `JS ERROR` lines are
-  untagged throws that GJS logged for it: a D-Bus handler, a rule placement or
-  a shortcut.
+- `Window Control` tags every line the extension writes.
+- GJS logs an uncaught error untagged, as `JS ERROR` or `Unhandled promise
+  rejection`, for GNOME Shell and every extension. It is this extension's only
+  when its stack trace names a file under `window-control@carlo9890.github.io/`.
 - `journalctl --user` shows the main session only. A nested or headless shell
   writes a new log file per run; its start script prints the path.
 
