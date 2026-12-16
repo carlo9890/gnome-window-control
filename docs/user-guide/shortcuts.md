@@ -94,4 +94,5 @@ The menu of the top-bar icon has these items:
 While a rules file cannot be read or has an error, the icon shows an amber
 dot, and the menu starts with an item that names the file. Choose that item to
 open the preferences window. While a file has errors, the window opens on the
-Rules page.
+Rules page. A window that is open already comes to the front on the page it
+shows: choose **Rules** there.
