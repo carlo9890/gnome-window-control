@@ -68,6 +68,12 @@ Check each rule below on the diff.
   or a `wm_class`, that `wctl` prints outside `--json` goes through
   `table::sanitize` in `cli/src/table.rs`; `table::render` already does. Flag a
   field printed another way: a raw newline in it forges a row.
+- **Doc text**: a new, changed or moved Markdown file anywhere in this
+  repository meets the `instruction-writing:writing-project-docs` standard.
+  Call the Skill tool with it and an argument that says the review only reads
+  its standard, even where it loaded earlier in this session, and apply every
+  rule of the files it names as its standard to the lines the change wrote and
+  to the name and place of each doc it creates or moves.
 
 ## Project-specific rules
 
