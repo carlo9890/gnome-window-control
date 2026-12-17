@@ -171,6 +171,10 @@ export const overview = {
     handlerCount: () => handlers.size,
 };
 export const wm = { skipNextEffect() {}, addKeybinding: () => 1, removeKeybinding() {} };
+export const activated = [];
+export function activateWindow(win) {
+    activated.push(win);
+}
 // The GNOME 49 and later form; a check swaps in the form below 49.
 export const osdWindowManager = {
     shown: [],
@@ -2073,7 +2077,7 @@ export class PopupSeparatorMenuItem {
         extension.uuid = 'window-control@test';
         extension.getSettings = () => SETTINGS;
         let preferencesOpened = 0;
-        extension.openPreferences = () => preferencesOpened++;
+        Object.getPrototypeOf(WindowControlExtension.prototype).openPreferences = () => preferencesOpened++;
         const realExport = WindowControlService.prototype.export;
         WindowControlService.prototype.export = function () {
             this._dbusImpl = { export() {}, unexport() {} };
@@ -2271,6 +2275,21 @@ export class PopupSeparatorMenuItem {
 
             itemLabelled('Settings')?.activate();
             check('Settings opens the preferences window', preferencesOpened === 2, `${preferencesOpened} call(s)`);
+
+            // GNOME Shell shows one preferences window at a time, for all
+            // extensions, so an open one is activated. Its title is the
+            // extension's name, or an error title when it failed to load.
+            const prefsWindow = createWindow({ id: 91, wmClass: 'org.gnome.Shell.Extensions',
+                type: Meta.WindowType.MODAL_DIALOG });
+            for (const title of ['Window Control', 'Extension Error']) {
+                prefsWindow.title = title;
+                Main.activated.length = 0;
+                itemLabelled('Settings')?.activate();
+                check(`Settings activates the open preferences window titled ${title}`,
+                    Main.activated.length === 1 && Main.activated[0] === prefsWindow && preferencesOpened === 2,
+                    `${Main.activated.length} activation(s), ${preferencesOpened} call(s)`);
+            }
+            windows.length = 0;
 
             // A file that does not validate and a file that cannot be read.
             extension._rules._compile([{ label: 'rules.json', text: 'not json' },
