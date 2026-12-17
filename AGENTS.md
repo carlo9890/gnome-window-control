@@ -34,9 +34,8 @@ the user's call: name the record and ask.
 
 ### Writing docs
 
-**MUST call the Skill tool with `instruction-writing:writing-project-docs` AND
-read [docs/DOCUMENTING.md](docs/DOCUMENTING.md) before creating or editing ANY `*.md`
-file.** Each doc tree has its own owner and reader.
+**MUST read [docs/DOCUMENTING.md](docs/DOCUMENTING.md) before creating or editing
+ANY `*.md` file.** Each doc tree has its own owner and reader.
 
 ### taskmgr issues
 

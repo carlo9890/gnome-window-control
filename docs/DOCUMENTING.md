@@ -1,7 +1,8 @@
 # Documenting
 
-Call the Skill tool with `instruction-writing:writing-project-docs` for the
-standard. **Local delta:** everything below wins where the two disagree.
+The standard is `instruction-writing:writing-project-docs`, and the review
+applies it ([REVIEWING.md](REVIEWING.md#quality-rules)). **Local delta:**
+everything below wins where the two disagree.
 
 ## Four trees, four owners
 
