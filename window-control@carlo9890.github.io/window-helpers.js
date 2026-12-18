@@ -359,9 +359,16 @@ export class WindowPlacer {
         this._change(win, () => win.move_resize_frame(true, x, y, width, height), { x, y, width, height });
     }
 
+    // A restore is a new size too: the window takes its restored frame only
+    // when its client answers, so a request made before that waits.
     unmaximize(win) {
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), null);
+    }
+
+    unfullscreen(win) {
+        if (win.is_fullscreen())
+            this._change(win, () => win.unmake_fullscreen(), null);
     }
 
     // Run `change()`, and wait for the window's answer when the frame has not

@@ -974,7 +974,7 @@ export class WindowControlService {
     }
 
     Unfullscreen(windowId) {
-        return this._actOnWindow(windowId, 'Unfullscreen', win => win.unmake_fullscreen());
+        return this._actOnWindow(windowId, 'Unfullscreen', win => this._placer.unfullscreen(win));
     }
 
     SetAbove(windowId, above) {

@@ -1370,6 +1370,39 @@ export class PopupSeparatorMenuItem {
         win.answer();
         await sleep(50);
 
+        // Unfullscreen is a new size too: the window takes its restored frame
+        // only with its answer. Seen in GNOME Shell 46: a Move right after
+        // Unfullscreen was undone by that answer, and a Resize put the window
+        // at the monitor origin, where the fullscreen frame was.
+        const fullscreenFrame = { x: 0, y: 0, width: 1920, height: 1080 };
+        const answerUnfullscreen = async () => {
+            win.frame = { x: 100, y: 100, width: 1000, height: 700 };
+            win.emit('size-changed');
+            await sleep(50);
+        };
+        win.make_fullscreen();
+        win.frame = { ...fullscreenFrame };
+        const beforeUnfullscreen = win.moves.length;
+        service.Unfullscreen(61);
+        service.MoveAsync([61, 400, 300], invocation());
+        check('a Move before the answer to Unfullscreen waits for it', win.moves.length === beforeUnfullscreen,
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)));
+        await answerUnfullscreen();
+        check('the Move lands after the answer to Unfullscreen',
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)) === '[[400,300]]',
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)));
+        win.make_fullscreen();
+        win.frame = { ...fullscreenFrame };
+        service.Unfullscreen(61);
+        service.ResizeAsync([61, 1200, 800], invocation());
+        await answerUnfullscreen();
+        check('a Resize before the answer to Unfullscreen keeps the restored position',
+            last() === '[100,100,1200,800]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+        service.Unfullscreen(61);
+        check('Unfullscreen of a window that is not fullscreen makes nothing wait', !placer.awaitsAnswer(win));
+
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 9, 9], invocation());
         placer.cancel(win);
@@ -1839,9 +1872,11 @@ export class PopupSeparatorMenuItem {
             `position ${JSON.stringify(config.position)}, size ${JSON.stringify(config.size)}`);
 
         service.Unfullscreen(110);
+        win.emit('size-changed');   // the restored frame lands
+        await sleep(50);
         win.moves.length = 0;
         keybindings._tile('tile-left', win, 'left');
-        check('a shortcut tiles the window again once it leaves fullscreen',
+        check('a shortcut tiles the window again once it has left fullscreen',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
 
         service.unexport();

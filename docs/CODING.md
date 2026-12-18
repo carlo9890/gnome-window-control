@@ -43,8 +43,11 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
   `moveResizeFrame`, `move` or `resize` inside it, never `Meta.Window`
   directly. Pass the target monitor as the third argument when the request can
   change monitor. Three kinds stay outside, as the comments there say: a move
-  to a monitor (`moveToMonitor`), the maximize and fullscreen state methods,
-  and the rule frame set inside mutter's `configure` signal in `rules.js`.
+  to a monitor (`moveToMonitor`), a maximize or a fullscreen, and the rule
+  frame set inside mutter's `configure` signal in `rules.js`.
+- Restore a maximized or fullscreen window with the placer's `unmaximize` or
+  `unfullscreen`, never `Meta.Window` directly: a frame request made before
+  the window has answered the restore then waits for it.
 
 ## D-Bus handlers
 
