@@ -9,8 +9,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, maximizeWindow, minimizeWindow,
-    moveToMonitor, skipNextEffect, targetMonitor,
+    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, minimizeWindow, moveToMonitor,
+    skipNextEffect, targetMonitor,
 } from './window-helpers.js';
 
 // Parsed once per shell, never per enable(). GLib keys the GJS method cache by
@@ -962,7 +962,7 @@ export class WindowControlService {
     }
 
     Maximize(windowId) {
-        return this._actOnWindow(windowId, 'Maximize', win => maximizeWindow(win));
+        return this._actOnWindow(windowId, 'Maximize', win => this._placer.maximize(win));
     }
 
     Unmaximize(windowId) {
@@ -970,7 +970,7 @@ export class WindowControlService {
     }
 
     Fullscreen(windowId) {
-        return this._actOnWindow(windowId, 'Fullscreen', win => win.make_fullscreen());
+        return this._actOnWindow(windowId, 'Fullscreen', win => this._placer.fullscreen(win));
     }
 
     Unfullscreen(windowId) {

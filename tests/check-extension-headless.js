@@ -1464,22 +1464,27 @@ export class PopupSeparatorMenuItem {
         check('WaitForGeometry settles once one unanswered wait has ended', chained.replies === 1 &&
             chained.reply.value !== undefined, showReply(chained));
 
-        // A second wait for the same window, from an Unmaximize that does not
-        // go through place(), replaces the first: no timer or handler of the
-        // first is left, and the newest request still waits.
+        // A second change the window has not answered, from an Unmaximize
+        // that does not go through place(), joins the wait of the first: one
+        // timer runs, from the second change, and the held request runs
+        // after both answers.
         service.MoveResizeAsync([61, 40, 60, 320, 240], invocation());
         service.MoveAsync([61, 5, 5], invocation());
         const firstTimer = placer._answers.get(win)?.timeoutId ?? 0;
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;
         service.Unmaximize(61);
-        check('a second wait removes the timer of the first', firstTimer !== 0 && !sourceAlive(firstTimer),
-            `${firstTimer}`);
-        const second = placer._answers.get(win);
-        check('a second wait keeps the request held by the first', second !== undefined &&
+        const secondTimer = placer._answers.get(win)?.timeoutId ?? 0;
+        check('a second unanswered change starts the timer again', firstTimer !== 0 && !sourceAlive(firstTimer) &&
+            sourceAlive(secondTimer), `${firstTimer} ${secondTimer}`);
+        check('a second unanswered change keeps the held request',
             placer.pendingMonitor(win) === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
-        check('the held request runs after the second wait is answered', last() === '[5,5]' &&
+        check('the held request still waits after the first of two answers', last() !== '[5,5]',
+            JSON.stringify(win.moves));
+        win.emit('size-changed');
+        await sleep(50);
+        check('the held request runs after the second answer', last() === '[5,5]' &&
             win.handlerCount() === 0, `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
 
         // The window closes after its answer, before the held request runs.
@@ -1543,8 +1548,10 @@ export class PopupSeparatorMenuItem {
         service.Maximize(maximized.id);
         maximized.answer();
         await sleep(50);
+        maximized.emit('size-changed');   // the answer to the Maximize
+        await sleep(50);
         check('a Maximize after a held Move stays when the window answers',
-            maximized.maximizeFlags === Meta.MaximizeFlags.BOTH &&
+            maximized.maximizeFlags === Meta.MaximizeFlags.BOTH && !placer.awaitsAnswer(maximized) &&
             JSON.stringify(maximized.moves) === '[[10,10,800,600]]', show(maximized));
 
         // Mutter's own maximize shortcut does not pass through the extension.
@@ -1564,9 +1571,11 @@ export class PopupSeparatorMenuItem {
         service.Fullscreen(fullscreen.id);
         fullscreen.answer();
         await sleep(50);
+        fullscreen.emit('size-changed');   // the answer to the Fullscreen
+        await sleep(50);
         check('a window made fullscreen after a held MoveResize to another monitor stays on its monitor',
-            fullscreen.monitorMoves === undefined && JSON.stringify(fullscreen.moves) === '[[0,0,480,540]]',
-            show(fullscreen));
+            fullscreen.monitorMoves === undefined && !placer.awaitsAnswer(fullscreen) &&
+            JSON.stringify(fullscreen.moves) === '[[0,0,480,540]]', show(fullscreen));
 
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
@@ -1602,6 +1611,88 @@ export class PopupSeparatorMenuItem {
         monitors.pop();
         service.unexport();
         placer.destroy();
+        windows.length = 0;
+    }
+
+    // -- WindowPlacer: several changes the window has not answered --------------
+    //
+    // A window answers each new size it is asked for, in the order asked. A
+    // request held behind them runs after the last answer still outstanding.
+    // Seen in GNOME Shell 46: a Move after a Maximize and an Unmaximize with
+    // no pause ran on the answer to the Maximize, and the answer to the
+    // Unmaximize then undid it. An answer that changes the position and the
+    // size emits both signals and counts once. When an answer does not come,
+    // the request runs ANSWER_WAIT_MS after the newest change.
+
+    {
+        windows.length = 0;
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const win = createWindow({ id: 120, wmClass: 'twice' });
+        win.map();
+        win.answersLate = true;
+        const answer = async () => {
+            win.emit('position-changed');
+            win.emit('size-changed');
+            await sleep(50);
+        };
+
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 400, 300], invocation());
+        await answer();
+        check('a Move behind an Unmaximize does not run on the answer to an earlier Maximize',
+            win.moves.length === 0 && placer.awaitsAnswer(win), JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the Unmaximize',
+            JSON.stringify(win.moves) === '[[400,300]]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        service.Fullscreen(120);
+        service.Unfullscreen(120);
+        service.ResizeAsync([120, 1200, 800], invocation());
+        await answer();
+        check('a Resize behind an Unfullscreen does not run on the answer to an earlier Fullscreen',
+            win.moves.length === 1 && placer.awaitsAnswer(win), JSON.stringify(win.moves));
+        await answer();
+        check('the Resize runs after the answer to the Unfullscreen',
+            JSON.stringify(win.moves.at(-1)) === '[400,300,1200,800]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        service.Maximize(120);
+        win.maximizeFlags = 0;
+        win.fullscreen = true;
+        service.Fullscreen(120);
+        win.fullscreen = false;
+        check('a Maximize of a maximized window and a Fullscreen of a fullscreen window make nothing wait',
+            !placer.awaitsAnswer(win) && win.handlerCount() === 0, `${win.handlerCount()} handler(s)`);
+
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 10, 20], invocation());
+        await answer();
+        await sleep(ANSWER_WAIT_MS + 300);
+        check('a request runs after ANSWER_WAIT_MS when one of two answers does not come',
+            JSON.stringify(win.moves.at(-1)) === '[10,20]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // destroy() with two answers outstanding, one of them just counted
+        // for the next idle.
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 30, 40], invocation());
+        const outstandingTimer = placer._answers.get(win)?.timeoutId ?? 0;
+        win.emit('size-changed');
+        const linesBeforeDestroy = consoleLines.length;
+        placer.destroy();
+        await sleep(50);
+        check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
+            win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[10,20]',
+            `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
+        service.unexport();
         windows.length = 0;
     }
 
@@ -1832,6 +1923,8 @@ export class PopupSeparatorMenuItem {
         win.moves.length = 0;
         win.workspaceMoves = undefined;
         service.Fullscreen(110);
+        win.emit('size-changed');   // the fullscreen frame lands
+        await sleep(50);
 
         const calls = [['Move', [110, 5, 5]], ['Resize', [110, 300, 200]], ['MoveResize', [110, 5, 5, 300, 200]]]
             .map(([method, args]) => {

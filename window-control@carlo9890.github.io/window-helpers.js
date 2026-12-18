@@ -70,7 +70,7 @@ export function isFullyMaximized(win) {
     return maximizeFlags(win) === Meta.MaximizeFlags.BOTH;
 }
 
-export function maximizeWindow(win) {
+function maximizeWindow(win) {
     if (typeof win.get_maximized === 'function') {
         win.maximize(Meta.MaximizeFlags.BOTH);                       // GNOME <= 48
     } else {
@@ -279,12 +279,13 @@ class HeldRequests {
 // client answers, and mutter then applies the position of that request. A
 // covered window is suspended and answers only once it is visible again, so
 // the answer can come minutes later. A request made before the answer waits
-// for it, up to ANSWER_WAIT_MS, and the held requests run after it. An
-// answer after that can still undo a request.
+// for it, up to ANSWER_WAIT_MS, and the held requests run after it: after the
+// last answer when the window has several changes to answer. An answer after
+// that can still undo a request.
 export class WindowPlacer {
     constructor() {
         this._pending = new Map();        // Meta.Window -> { wait, held }
-        this._answers = new Map();        // Meta.Window -> { answerIds, unmanagedId, idleId, timeoutId, held, heldFlags }
+        this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, outstanding, held, heldFlags }
         this._unanswered = null;          // the window whose wait just ended without an answer
         this._sources = new SourceSet();
     }
@@ -359,11 +360,24 @@ export class WindowPlacer {
         this._change(win, () => win.move_resize_frame(true, x, y, width, height), { x, y, width, height });
     }
 
-    // A restore is a new size too: the window takes its restored frame only
-    // when its client answers, so a request made before that waits.
+    // A change of the maximize or fullscreen state is a new size too: the
+    // window takes the frame only when its client answers, so a request made
+    // before that waits. A maximize and a fullscreen go through here as well:
+    // their answer then counts as theirs, not as the answer to a restore
+    // made before it came.
+    maximize(win) {
+        if (!isFullyMaximized(win))
+            this._change(win, () => maximizeWindow(win), null);
+    }
+
     unmaximize(win) {
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), null);
+    }
+
+    fullscreen(win) {
+        if (!win.is_fullscreen())
+            this._change(win, () => win.make_fullscreen(), null);
     }
 
     unfullscreen(win) {
@@ -383,47 +397,58 @@ export class WindowPlacer {
         if (win === this._unanswered || win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
             !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)))
             return;
-        // A newer wait replaces an older one and keeps the requests it holds.
-        const older = this._answers.get(win);
-        this._dropAnswer(win);
-        const entry = {
-            answerIds: [], unmanagedId: 0, idleId: 0, timeoutId: 0,
-            held: older?.held ?? new HeldRequests(), heldFlags: older?.heldFlags ?? 0,
-        };
-        const answered = (timedOut = false) => {
-            for (const id of entry.answerIds)
-                win.disconnect(id);
-            entry.answerIds = [];
-            this._sources.remove(entry.timeoutId);
-            entry.timeoutId = 0;
-            // 'size-changed' is emitted from inside mutter's own move-resize,
-            // where a new request would be overwritten (see UnmaximizeWait).
-            // 'unmanaged' stays connected until then, so a window that closes
-            // first gets no request.
-            this._sources.remove(entry.idleId);
-            entry.idleId = this._sources.addIdle(() => {
-                entry.idleId = 0;
-                this._dropAnswer(win);
-                if (heldRequestIsNewest(win, entry.heldFlags)) {
-                    this._unanswered = timedOut ? win : null;
-                    try {
-                        this._placeHeld(win, entry.held);
-                    } finally {
-                        this._unanswered = null;
-                    }
-                }
-            });
-        };
-        entry.answerIds = [
-            win.connect('size-changed', () => answered()),
-            win.connect('position-changed', () => answered()),
-        ];
-        entry.unmanagedId = win.connect('unmanaged', () => this._dropAnswer(win));
+        // A window answers its changes one by one, in the order they were
+        // made. A change made before an older answer joins that wait: what
+        // the window holds runs after the last answer, or ANSWER_WAIT_MS
+        // after the newest change.
+        const entry = this._answers.get(win) ?? this._startAnswerWait(win);
+        entry.outstanding += 1;
+        this._sources.remove(entry.timeoutId);
         entry.timeoutId = this._sources.addTimeout(ANSWER_WAIT_MS, () => {
             entry.timeoutId = 0;
-            answered(true);
+            this._endAnswerWait(win, true);
         });
+    }
+
+    _startAnswerWait(win) {
+        const entry = {
+            signalIds: [], idleId: 0, timeoutId: 0, outstanding: 0, held: new HeldRequests(), heldFlags: 0,
+        };
+        // 'size-changed' is emitted from inside mutter's own move-resize,
+        // where a new request would be overwritten (see UnmaximizeWait), so
+        // an answer counts from an idle callback. An answer that changes the
+        // position and the size emits both signals, and counts once.
+        const answered = () => {
+            if (entry.idleId)
+                return;
+            entry.idleId = this._sources.addIdle(() => {
+                entry.idleId = 0;
+                entry.outstanding -= 1;
+                if (entry.outstanding === 0)
+                    this._endAnswerWait(win, false);
+            });
+        };
+        // A window that closes first drops the wait, so it gets no request.
+        entry.signalIds = [
+            win.connect('size-changed', answered),
+            win.connect('position-changed', answered),
+            win.connect('unmanaged', () => this._dropAnswer(win)),
+        ];
         this._answers.set(win, entry);
+        return entry;
+    }
+
+    _endAnswerWait(win, timedOut) {
+        const { held, heldFlags } = this._answers.get(win);
+        this._dropAnswer(win);
+        if (!heldRequestIsNewest(win, heldFlags))
+            return;
+        this._unanswered = timedOut ? win : null;
+        try {
+            this._placeHeld(win, held);
+        } finally {
+            this._unanswered = null;
+        }
     }
 
     _dropAnswer(win) {
@@ -432,7 +457,7 @@ export class WindowPlacer {
             return;
         this._sources.remove(entry.idleId);
         this._sources.remove(entry.timeoutId);
-        for (const id of [...entry.answerIds, entry.unmanagedId].filter(Boolean))
+        for (const id of entry.signalIds)
             win.disconnect(id);
         this._answers.delete(win);
     }
