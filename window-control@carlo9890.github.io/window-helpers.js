@@ -295,12 +295,9 @@ export class WindowPlacer {
     // window on. `sets` is what the request sets: 'frame' for the position
     // and the size, else 'position' or 'size' (see HeldRequests).
     place(win, request, monitor = win.get_monitor(), sets = 'frame') {
-        const answer = this._answers.get(win);
-        if (answer) {
-            answer.held.hold(sets, request, monitor);
-            answer.heldFlags = maximizeFlags(win);
-            return;
-        }
+        // Held with a pending restore first, also when the window owes an
+        // answer: the requests of the restore move to the answer wait when
+        // the restore lands, and would replace a newer one held there.
         const pending = this._pending.get(win);
         if (pending && maximizeFlags(win) === 0) {
             pending.held.hold(sets, request, monitor);
@@ -308,7 +305,16 @@ export class WindowPlacer {
         }
         // Maximized again while its restore was pending: that restore is
         // spent, so restore again.
-        pending?.wait.destroy();
+        if (pending) {
+            pending.wait.destroy();
+            this._pending.delete(win);
+        }
+        const answer = this._answers.get(win);
+        if (answer) {
+            answer.held.hold(sets, request, monitor);
+            answer.heldFlags = maximizeFlags(win);
+            return;
+        }
         if (maximizeFlags(win) === 0) {
             request();
             return;

@@ -1704,7 +1704,9 @@ export class PopupSeparatorMenuItem {
     // lands after it. Without a restore pending, a request runs at once. A
     // move to a monitor drops the pending requests when they put the window
     // on another monitor, of every kind, and keeps the wait for the restore;
-    // those for the same monitor still land.
+    // those for the same monitor still land. A request made while the window
+    // also owes an answer to a Fullscreen or a Maximize is still newer than
+    // the one its restore holds.
 
     {
         windows.length = 0;
@@ -1889,6 +1891,37 @@ export class PopupSeparatorMenuItem {
         check('a window maximized again while its restore is pending stays maximized',
             win.maximizeFlags === Meta.MaximizeFlags.BOTH && moves === '[]', `flags ${win.maximizeFlags}, ${moves}`);
         win.maximizeFlags = 0;
+
+        // A Fullscreen or a Maximize made while the restore is pending starts
+        // a wait for its answer. The request the restore holds is older than
+        // one made after that, and must not replace it when the restore lands.
+        const answerAll = async () => {
+            for (let answers = 0; answers < 3; answers++) {
+                win.emit('size-changed');
+                await sleep(50);
+            }
+            const ran = JSON.stringify(win.moves);
+            win.moves.length = 0;
+            return ran;
+        };
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.Fullscreen(60);
+        service.Unfullscreen(60);
+        service.MoveResizeAsync([60, 100, 100, 700, 500], invocation());
+        service.MoveAsync([60, 5, 6], invocation());
+        moves = await answerAll();
+        check('a MoveResize and a Move made while the restore and an answer are pending run, not the shortcut\'s older placement',
+            moves === '[[100,100,700,500],[5,6]]' && !placer.awaitsAnswer(win), moves);
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.Maximize(60);
+        keybindings._tile('tile-right', win, 'right');
+        service.Unmaximize(60);
+        moves = await answerAll();
+        check('a shortcut on a window maximized again by Maximize replaces the placement of the spent restore',
+            moves === RIGHT && !placer.awaitsAnswer(win), moves);
 
         keybindings._tile('tile-left', win, 'left');
         check('a request with no restore pending runs at once', JSON.stringify(win.moves) === LEFT,
