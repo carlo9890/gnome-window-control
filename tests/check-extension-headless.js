@@ -3262,6 +3262,15 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(loadedFailed) === '["rules.json","rules.d/h.json"]', JSON.stringify(loadedFailed));
         GLib.unlink(`${dropIns}/h.json`);
 
+        // A rules.d that cannot be listed is a failed file too. The folder
+        // gets its mode back before the check, so a failure costs no later case.
+        GLib.chmod(dropIns, 0);
+        rules._load();
+        const unlistableFailed = await new Promise(resolve => rules.whenLoaded(() => resolve(rules.failedFiles)));
+        GLib.chmod(dropIns, 0o755);
+        check('rules.d: a folder that cannot be listed is a failed file',
+            JSON.stringify(unlistableFailed) === '["rules.json","rules.d"]', JSON.stringify(unlistableFailed));
+
         // A read of a FIFO never finishes, so the load would never land.
         GLib.spawn_command_line_sync(`mkfifo ${GLib.shell_quote(`${dropIns}/e.json`)}`);
         Gio.File.new_for_path(`${dropIns}/f.json`).make_symbolic_link('e.json', null);
