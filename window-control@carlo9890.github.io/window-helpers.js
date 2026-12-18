@@ -142,11 +142,12 @@ export function targetMonitor(win, { x, y, width, height }) {
 
 // Move the window to monitor `index` at once, outside the placer. The move is
 // the newest request, so a pending placement that puts the window on another
-// monitor is dropped, of every kind; one for monitor `index` still runs.
+// monitor is dropped, of every kind; one for monitor `index` still runs. So
+// does a pending size, which puts the window on no monitor.
 export function moveToMonitor(win, placer, index) {
     const pending = placer.pendingMonitor(win);
     if (pending !== null && pending !== index)
-        placer.cancel(win);
+        placer.dropHeldPositions(win);
     // From mutter 49.1 on, move_to_monitor() puts a hidden window (minimized,
     // or on another workspace) at the origin of the monitor's workarea, also
     // when the window is on that monitor already.
@@ -239,12 +240,8 @@ class HeldRequests {
 
     hold(sets, request, monitor) {
         if (sets === 'frame')
-            this.clear();
+            this._held = {};
         this._held[sets] = { sets, request, monitor };
-    }
-
-    clear() {
-        this._held = {};
     }
 
     // The frame first, then the position, which mutter applies at once, then
@@ -254,11 +251,17 @@ class HeldRequests {
         return [frame, position, size].filter(Boolean);
     }
 
-    // The monitor the held requests put the window on, or null for none. A
-    // size held with a position or a frame stays where that one goes.
+    // A held size stays: it keeps the position the frame has when it runs.
+    dropPositions() {
+        delete this._held.frame;
+        delete this._held.position;
+    }
+
+    // The monitor the held requests put the window on, or null when none of
+    // them sets a position.
     get monitor() {
-        const { frame, position, size } = this._held;
-        return (position ?? frame ?? size)?.monitor ?? null;
+        const { frame, position } = this._held;
+        return (position ?? frame)?.monitor ?? null;
     }
 }
 
@@ -292,8 +295,9 @@ export class WindowPlacer {
 
     // Run `request()` now, or once the window's restore or its answer to a
     // new size has landed. `monitor` is the monitor the request puts the
-    // window on. `sets` is what the request sets: 'frame' for the position
-    // and the size, else 'position' or 'size' (see HeldRequests).
+    // window on, null for a size. `sets` is what the request sets: 'frame'
+    // for the position and the size, else 'position' or 'size' (see
+    // HeldRequests).
     place(win, request, monitor = win.get_monitor(), sets = 'frame') {
         // Held with a pending restore first, also when the window owes an
         // answer: the requests of the restore move to the answer wait when
@@ -479,11 +483,12 @@ export class WindowPlacer {
         return this._pending.get(win)?.held.monitor ?? this._answers.get(win)?.held.monitor ?? null;
     }
 
-    // Drop the window's held requests, without running them. Its wait stays,
-    // so a newer request still waits for the restore or the answer.
-    cancel(win) {
-        this._pending.get(win)?.held.clear();
-        this._answers.get(win)?.held.clear();
+    // Drop the window's held frame and position, without running them. Its
+    // wait stays, so a newer request still waits for the restore or the
+    // answer.
+    dropHeldPositions(win) {
+        this._pending.get(win)?.held.dropPositions();
+        this._answers.get(win)?.held.dropPositions();
     }
 
     // Drop every pending request, without running it.

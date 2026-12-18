@@ -1405,7 +1405,7 @@ export class PopupSeparatorMenuItem {
 
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 9, 9], invocation());
-        placer.cancel(win);
+        placer.dropHeldPositions(win);
         win.answer();
         await sleep(50);
         check('a dropped waiting request does not run after the answer', last() === '[0,32,480,524]',
@@ -1704,7 +1704,8 @@ export class PopupSeparatorMenuItem {
     // lands after it. Without a restore pending, a request runs at once. A
     // move to a monitor drops the pending requests when they put the window
     // on another monitor, of every kind, and keeps the wait for the restore;
-    // those for the same monitor still land. A request made while the window
+    // those for the same monitor still land, and so does a Resize, which
+    // puts the window on no monitor. A request made while the window
     // also owes an answer to a Fullscreen or a Maximize is still newer than
     // the one its restore holds.
 
@@ -1811,6 +1812,29 @@ export class PopupSeparatorMenuItem {
         moves = await settle();
         check('MoveToMonitor to the window\'s own monitor drops a pending MoveResize to another monitor',
             JSON.stringify(win.monitorMoves) === '[0]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        // A Resize puts the window on no monitor, so it outlives the request
+        // that the move drops, and runs where the window is then.
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
+        service.ResizeAsync([60, 640, 360], invocation());
+        service.MoveToMonitor(60, 0);
+        moves = await settle();
+        check('MoveToMonitor to the window\'s own monitor keeps the Resize made after a MoveResize it drops',
+            JSON.stringify(win.monitorMoves) === '[0]' && moves === '[[0,0,640,360]]',
+            `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.ResizeAsync([60, 800, 450], invocation());
+        service.MoveToMonitor(60, 1);
+        moves = await settle();
+        check('MoveToMonitor to another monitor keeps the Resize made after a shortcut it drops',
+            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[0,0,800,450]]',
+            `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 
         maximize();

@@ -447,7 +447,7 @@ export class WindowControlService {
                     'Resize: width and height must be positive');
             }
             const win = this._geometryTarget(windowId, 'Resize');
-            this._placer.place(win, () => this._placer.resize(win, width, height), win.get_monitor(), 'size');
+            this._placer.place(win, () => this._placer.resize(win, width, height), null, 'size');
             console.debug(`[Window Control] Resize(${windowId}) -> ok`);
         });
     }
