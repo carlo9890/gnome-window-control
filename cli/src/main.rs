@@ -303,6 +303,28 @@ mod tests {
     }
 
     #[test]
+    fn zsh_completion_replaces_every_character_the_table_replaces() {
+        // Below U+00A0 the table replaces control characters only, which the
+        // script leaves to [[:cntrl:]]. It lists every other one by its
+        // UTF-8 bytes.
+        let listed = completion::ZSH
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("local unsafe=$'"))
+            .and_then(|sequences| sequences.strip_suffix('\''))
+            .expect("zsh completion declares the unsafe sequences");
+        let replaced: Vec<String> = ('\u{a0}'..=char::MAX)
+            .filter(|c| table::sanitize(&c.to_string()) == "?")
+            .map(|c| {
+                c.to_string()
+                    .bytes()
+                    .map(|byte| format!("\\x{byte:02x}"))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(listed, replaced.join("|"));
+    }
+
+    #[test]
     fn help_documents_every_command() {
         let help = help::text();
         for command in COMMANDS {

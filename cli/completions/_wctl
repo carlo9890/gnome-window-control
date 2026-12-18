@@ -12,6 +12,11 @@
 _wctl_window_ids() {
     local -a windows
     local line id title held=$'\1'
+    # The line and paragraph separators and the bidirectional controls that
+    # `wctl list` replaces: U+061C, U+200E, U+200F, U+2028 to U+202E and U+2066
+    # to U+2069. They are UTF-8 bytes, since $'\u...' ends the function outside
+    # a UTF-8 locale.
+    local unsafe=$'\xd8\x9c|\xe2\x80\x8e|\xe2\x80\x8f|\xe2\x80\xa8|\xe2\x80\xa9|\xe2\x80\xaa|\xe2\x80\xab|\xe2\x80\xac|\xe2\x80\xad|\xe2\x80\xae|\xe2\x81\xa6|\xe2\x81\xa7|\xe2\x81\xa8|\xe2\x81\xa9'
 
     while IFS= read -r line; do
         [[ "$line" == *'"id":'* ]] || continue
@@ -20,10 +25,12 @@ _wctl_window_ids() {
         title="${line#*\"title\":\"}"
         title="${title%%\",\"wm_class\"*}"
         # As `wctl list` prints it: every control character becomes '?', the
-        # raw ones (DEL, C1) and the ones the JSON escapes alike. $held holds
-        # an escaped backslash, so "\\n" stays a backslash and an 'n'. A colon
-        # needs no quoting: _describe splits at the first one, in the id.
+        # raw ones (DEL, C1) and the ones the JSON escapes alike, and so does
+        # each sequence in $unsafe. $held holds an escaped backslash, so "\\n"
+        # stays a backslash and an 'n'. A colon needs no quoting: _describe
+        # splits at the first one, in the id.
         title="${title//[[:cntrl:]]/?}"
+        title="${title//(${~unsafe})/?}"
         title="${title//\\\\/$held}"
         title="${title//\\u00[01][[:xdigit:]]/?}"
         title="${title//\\[bfnrt]/?}"
