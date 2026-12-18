@@ -214,6 +214,60 @@ fn geometry_argument_guards() {
     expect_die("Invalid axis", &["center", "123", "diagonal"]);
 }
 
+/// A position or a size past the frame limit of tests/vectors/rules-spec.json
+/// is refused, up to the int32 bounds, where mutter's arithmetic overflows,
+/// and beyond them. The limit itself goes on to the bus.
+#[test]
+fn geometry_arguments_are_bounded_to_the_frame_limit() {
+    let x_range = "X coordinate must be from -1000000 to 1000000";
+    let y_range = "Y coordinate must be from -1000000 to 1000000";
+    for bad in [
+        "1000001",
+        "-1000001",
+        "2147483647",
+        "-2147483648",
+        "9999999999",
+    ] {
+        expect_die(x_range, &["move", "123", bad, "0"]);
+        expect_die(y_range, &["move", "123", "0", bad]);
+        expect_die(x_range, &["move-resize", "123", bad, "0", "100", "100"]);
+        expect_die(y_range, &["move-resize", "123", "0", bad, "100", "100"]);
+    }
+    for bad in ["1000001", "2147483647", "9999999999"] {
+        expect_die(
+            "Width must be at most 1000000",
+            &["resize", "123", bad, "100"],
+        );
+        expect_die(
+            "Height must be at most 1000000",
+            &["resize", "123", "100", bad],
+        );
+        expect_die(
+            "Width must be at most 1000000",
+            &["move-resize", "123", "0", "0", bad, "100"],
+        );
+        expect_die(
+            "Height must be at most 1000000",
+            &["move-resize", "123", "0", "0", "100", bad],
+        );
+    }
+
+    let reaches_the_bus = "Cannot connect to the session bus";
+    expect_die(reaches_the_bus, &["move", "123", "1000000", "-1000000"]);
+    expect_die(reaches_the_bus, &["resize", "123", "1000000", "1000000"]);
+    expect_die(
+        reaches_the_bus,
+        &[
+            "move-resize",
+            "123",
+            "-1000000",
+            "1000000",
+            "1000000",
+            "1000000",
+        ],
+    );
+}
+
 #[test]
 fn state_argument_guards() {
     expect_die("State must be 'on' or 'off'", &["above", "123", "maybe"]);
@@ -344,6 +398,14 @@ fn value_guards_fire_before_the_selector_is_looked_up() {
     expect_die(
         "Width must be a positive number",
         &["resize", "-t", "Doc", "0", "1"],
+    );
+    expect_die(
+        "X coordinate must be from -1000000 to 1000000",
+        &["move", "focused", "2147483647", "2147483647"],
+    );
+    expect_die(
+        "Width must be at most 1000000",
+        &["resize", "-c", "kitty", "2147483647", "2147483647"],
     );
     expect_die(
         "Workspace index must be a number",

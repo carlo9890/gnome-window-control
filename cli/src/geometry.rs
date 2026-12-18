@@ -56,7 +56,7 @@ pub fn is_integer(token: &str) -> bool {
 
 /// A frame position in pixels: an integer from `-FRAME_LIMIT` to
 /// `FRAME_LIMIT`.
-fn frame_position(token: &str) -> Option<i32> {
+pub fn frame_position(token: &str) -> Option<i32> {
     if !is_integer(token) {
         return None;
     }
@@ -67,7 +67,7 @@ fn frame_position(token: &str) -> Option<i32> {
 }
 
 /// A frame size in pixels: an integer from 1 to `FRAME_LIMIT`.
-fn frame_size(token: &str) -> Option<i32> {
+pub fn frame_size(token: &str) -> Option<i32> {
     if !is_positive_integer(token) {
         return None;
     }
