@@ -73,7 +73,7 @@ gdbus call --session \
 | `org.gnome.Shell.Extensions.WindowControl.Refused` | Fullscreen, maximize or tiling holds the frame; the message names which |
 | `org.gnome.Shell.Extensions.WindowControl.Timeout` | `WaitForGeometry`: the frame did not settle, or the window did not answer within `timeout_ms` |
 | `org.gnome.Shell.Extensions.WindowControl.Disabled` | The extension was disabled during a wait, or while `ApplyRules` waited for a rules read |
-| `org.freedesktop.DBus.Error.InvalidArgs` | A size or wait time that is not positive, `timeout_ms` below `quiet_ms`, or a wait selector that is not valid |
+| `org.freedesktop.DBus.Error.InvalidArgs` | A size or wait time that is not positive, a position outside -1000000 to 1000000, a size above 1000000, `timeout_ms` below `quiet_ms`, or a wait selector that is not valid |
 | `org.freedesktop.DBus.Error.Failed` | `Move`, `Resize`, `MoveResize` or `ApplyRules` failed in an unexpected way |
 
 When another method fails in an unexpected way, the error name is

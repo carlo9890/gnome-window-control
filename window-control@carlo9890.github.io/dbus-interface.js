@@ -97,8 +97,9 @@ export const DBUS_INTERFACE_XML = `
             the extension was disabled while a wait, or an ApplyRules waiting
             for the rules files, was pending
         org.freedesktop.DBus.Error.InvalidArgs
-            a non-positive size or wait time, timeout_ms below quiet_ms, or
-            an invalid wait selector
+            a non-positive size or wait time, a position outside -1000000 to
+            1000000, a size above 1000000, timeout_ms below quiet_ms, or an
+            invalid wait selector
         org.freedesktop.DBus.Error.Failed
             Move, Resize, MoveResize or ApplyRules raised something unexpected
     -->

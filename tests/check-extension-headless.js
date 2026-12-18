@@ -1038,6 +1038,51 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
+    // -- InvalidArgs for a position or a size beyond the frame limit ---------------
+    //
+    // The limit is "frame_limit" in tests/vectors/rules-spec.json. A refused call
+    // sends no frame request, and a call at the limit sends one.
+
+    {
+        const service = startService();
+        const win = createWindow({ id: 9, wmClass: 'T' });
+        const calls = {
+            'Move with an x above the limit': call => service.MoveAsync([9, 1000001, 0], call),
+            'Move with a y below the limit': call => service.MoveAsync([9, 0, -1000001], call),
+            'Move to the int32 maximum': call => service.MoveAsync([9, 2147483647, 2147483647], call),
+            'Resize with a width above the limit': call => service.ResizeAsync([9, 1000001, 10], call),
+            'Resize to the int32 maximum': call => service.ResizeAsync([9, 2147483647, 2147483647], call),
+            'MoveResize with an x below the limit': call => service.MoveResizeAsync([9, -1000001, 0, 100, 100], call),
+            'MoveResize with a y at the int32 minimum': call => service.MoveResizeAsync([9, 0, -2147483648, 100, 100], call),
+            'MoveResize with a height above the limit': call => service.MoveResizeAsync([9, 0, 0, 100, 1000001], call),
+        };
+        for (const [name, start] of Object.entries(calls)) {
+            const call = invocation();
+            start(call);
+            check(`${name} raises InvalidArgs once`,
+                call.reply?.error === 'org.freedesktop.DBus.Error.InvalidArgs' && call.replies === 1,
+                `${showReply(call)}, ${call.replies} reply(ies)`);
+        }
+        check('a call beyond the frame limit sends no frame request', win.moves.length === 0,
+            JSON.stringify(win.moves));
+
+        const atLimit = {
+            Move: [call => service.MoveAsync([9, 1000000, -1000000], call), '[1000000,-1000000]'],
+            Resize: [call => service.ResizeAsync([9, 1000000, 1000000], call), '[1000000,-1000000,1000000,1000000]'],
+            MoveResize: [call => service.MoveResizeAsync([9, -1000000, 1000000, 1000000, 1000000], call),
+                '[-1000000,1000000,1000000,1000000]'],
+        };
+        for (const [name, [start, request]] of Object.entries(atLimit)) {
+            const call = invocation();
+            start(call);
+            check(`${name} at the frame limit sends the frame request`,
+                call.reply?.value === null && JSON.stringify(win.moves.at(-1)) === request,
+                `${showReply(call)}, ${JSON.stringify(win.moves.at(-1))}`);
+        }
+        service.unexport();
+        windows.length = 0;
+    }
+
     // -- A synchronous handler that throws ------------------------------------------
     //
     // The throw reaches GJS, which answers org.gnome.gjs.JSError.<name>; a false

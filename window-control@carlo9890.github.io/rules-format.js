@@ -126,8 +126,9 @@ const INT32_MAX = 2147483647;
 // Mutter adds a position to a size in int32, so a value near the int32 bound
 // overflows there and the frame lands off every monitor.
 // "frame_limit" in tests/vectors/rules-spec.json holds the value and says why
-// this one; cli/src/geometry.rs applies it too. docs/specs/RULES-JSON.md and
-// docs/user-guide/concepts.md quote it.
+// this one; cli/src/geometry.rs applies it too. docs/specs/RULES-JSON.md,
+// docs/user-guide/concepts.md, docs/user-guide/dbus.md and the ERRORS block in
+// dbus-interface.js quote it.
 export const FRAME_LIMIT = 1000000;
 
 // WIDTH/HEIGHT: pixels, or a percentage of the workarea, from 1 to
