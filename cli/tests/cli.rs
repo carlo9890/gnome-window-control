@@ -417,6 +417,24 @@ fn place_tokens_are_checked_before_any_bus_call() {
             ["0", "0", "0%", "50%"],
             "WIDTH percentage resolves to 0 pixels: 0%",
         ),
+        // One past the frame limit of tests/vectors/rules-spec.json, and the
+        // int32 bounds, where mutter's arithmetic overflows.
+        (
+            ["1000001", "0", "50%", "50%"],
+            "Invalid X position: 1000001. Use a number or left|center|right",
+        ),
+        (
+            ["0", "-2147483648", "50%", "50%"],
+            "Invalid Y position: -2147483648. Use a number or top|center|bottom",
+        ),
+        (
+            ["0", "0", "1000001", "50%"],
+            "Invalid WIDTH: 1000001. Use a positive number or percentage like 50%",
+        ),
+        (
+            ["0", "0", "50%", "2147483647"],
+            "Invalid HEIGHT: 2147483647. Use a positive number or percentage like 50%",
+        ),
     ];
     for (tokens, message) in cases {
         for command in [
@@ -742,6 +760,17 @@ fn rules_guards_and_verdicts_need_no_bus() {
         &["rules", "check", "--file", &forged],
     );
 
+    // A place at the int32 bound, where mutter's arithmetic overflows, is past
+    // the frame limit.
+    let overflow = write(
+        "overflow.json",
+        r#"[{"match":{"class":"kitty"},"place":[2147483647,2147483647,300,200]}]"#,
+    );
+    expect_die(
+        "rules[0].place: X is a number or left|center|right",
+        &["rules", "check", "--file", &overflow],
+    );
+
     // Malformed JSON names the file rather than the grammar.
     expect_die("not valid JSON", &["rules", "check", "--file", &broken]);
 
@@ -851,6 +880,22 @@ fn rules_file_surface_needs_no_bus() {
         "resolves to 0 pixels",
         &[
             "rules", "add", "--file", &path, "-c", "a", "place", "0", "0", "0%", "100",
+        ],
+    );
+    expect_die(
+        "Invalid X position: 2147483647",
+        &[
+            "rules",
+            "add",
+            "--file",
+            &path,
+            "-c",
+            "a",
+            "place",
+            "2147483647",
+            "2147483647",
+            "300",
+            "200",
         ],
     );
 

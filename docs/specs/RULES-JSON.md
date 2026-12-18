@@ -42,7 +42,7 @@ The top level is an array of rule objects. A rule accepts these keys only:
 - A rule MUST NOT carry more than one of `place`, `tile`, `center`.
 - A rule MUST carry `place`, `tile`, `center`, `workspace`, `monitor`, or
   `"overlay": true`.
-- An index or a pixel value is a signed 32-bit integer; an index is not
+- An index or a `min_width` is a signed 32-bit integer; an index is not
   negative. `2.0` is the integer `2`.
 
 ## match
@@ -75,9 +75,9 @@ Each element is a string or a number. The size resolves before the position.
 
 | Token | Value |
 |---|---|
-| `WIDTH`, `HEIGHT` | `N` pixels, N at least 1; or `N%` of the workarea, floored, MUST NOT be 0 |
-| `X` | pixels, negative allowed; or `left`, `center`, `right` |
-| `Y` | pixels, negative allowed; or `top`, `center`, `bottom` |
+| `WIDTH`, `HEIGHT` | `N` pixels; or `N%` of the workarea, floored. The size MUST be from 1 to 1000000 pixels |
+| `X` | pixels from -1000000 to 1000000; or `left`, `center`, `right` |
+| `Y` | pixels from -1000000 to 1000000; or `top`, `center`, `bottom` |
 
 A keyword aligns the window in the workarea.
 A token that resolves to nothing on the real workarea skips the geometry.
