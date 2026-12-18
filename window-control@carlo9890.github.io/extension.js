@@ -50,7 +50,8 @@ export default class WindowControlExtension extends Extension {
         this._settings = this.getSettings();
         this._gicon = Gio.FileIcon.new(this.dir.resolve_relative_path('icons/window-control-symbolic.svg'));
         // One placer for the D-Bus methods, the rules and the shortcuts, so
-        // the newest request for a window wins whichever of them made it.
+        // the newest position and the newest size asked of a window win
+        // whichever of them asked.
         this._placer = new WindowPlacer();
         this._service = new WindowControlService(this.metadata, this._placer);
         this._rules = new WindowRules(this._placer);

@@ -419,25 +419,26 @@ export class WindowControlService {
         return [0, '', ''];
     }
 
-    // Through the WindowPlacer, a call replaces a placement that still waits
-    // for an unmaximize instead of being overwritten by it. A window
-    // maximized now is refused (_geometryTarget), not restored. The geometry
-    // methods raise; see the ERRORS block in dbus-interface.js.
+    // Through the WindowPlacer, a call made while a placement still waits for
+    // an unmaximize lands after it instead of being overwritten by the
+    // restore. A window maximized now is refused (_geometryTarget), not
+    // restored. The geometry methods raise; see the ERRORS block in
+    // dbus-interface.js.
     MoveAsync([windowId, x, y], invocation) {
         console.debug(`[Window Control] Move(${windowId}, ${x}, ${y}) called`);
         this._namedErrorCall(invocation, 'Move', () => {
             const win = this._geometryTarget(windowId, 'Move');
             const { width, height } = win.get_frame_rect();
             this._placer.place(win, () => this._placer.move(win, x, y),
-                targetMonitor(win, { x, y, width, height }));
+                targetMonitor(win, { x, y, width, height }), 'position');
             console.debug(`[Window Control] Move(${windowId}) -> ok`);
         });
     }
 
-    // Keeps the position the frame has when the request runs: after the
-    // window has answered an earlier new size, or after ANSWER_WAIT_MS without
-    // an answer, when the frame can still have its old position (see
-    // WindowPlacer).
+    // Keeps the position the frame has when the request runs: after a Move
+    // that waited with it, and after the window has answered an earlier new
+    // size, or after ANSWER_WAIT_MS without an answer, when the frame can
+    // still have its old position (see WindowPlacer).
     ResizeAsync([windowId, width, height], invocation) {
         console.debug(`[Window Control] Resize(${windowId}, ${width}, ${height}) called`);
         this._namedErrorCall(invocation, 'Resize', () => {
@@ -446,7 +447,7 @@ export class WindowControlService {
                     'Resize: width and height must be positive');
             }
             const win = this._geometryTarget(windowId, 'Resize');
-            this._placer.place(win, () => this._placer.resize(win, width, height));
+            this._placer.place(win, () => this._placer.resize(win, width, height), win.get_monitor(), 'size');
             console.debug(`[Window Control] Resize(${windowId}) -> ok`);
         });
     }

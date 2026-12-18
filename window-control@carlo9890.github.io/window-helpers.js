@@ -217,55 +217,92 @@ class UnmaximizeWait {
     }
 }
 
-// Whether a held request is still the newest request of the window, which
-// had the maximize flags `heldFlags` when the request was held. A maximize,
-// a tile or a fullscreen since then is newer. The flags it was held with are
-// not: place() restores the window from them first. No caller holds a
-// request for a fullscreen window.
+// Whether the held requests are still the newest requests of the window,
+// which had the maximize flags `heldFlags` when the last of them was held. A
+// maximize, a tile or a fullscreen since then is newer. The flags it was held
+// with are not: place() restores the window from them first. No caller holds
+// a request for a fullscreen window.
 function heldRequestIsNewest(win, heldFlags) {
     const flags = maximizeFlags(win);
     return !win.is_fullscreen() && (flags === 0 || flags === heldFlags);
 }
 
+// The requests a window holds until its restore or its answer has landed: at
+// most one that sets the whole frame, one that sets the position and one that
+// sets the size. A frame replaces all three. A position or a size replaces
+// only the held one that sets the same, so a Move and a Resize held together
+// both run.
+class HeldRequests {
+    constructor() {
+        this._held = {};                  // 'frame', 'position', 'size' -> { sets, request, monitor }
+    }
+
+    hold(sets, request, monitor) {
+        if (sets === 'frame')
+            this.clear();
+        this._held[sets] = { sets, request, monitor };
+    }
+
+    clear() {
+        this._held = {};
+    }
+
+    // The frame first, then the position, which mutter applies at once, then
+    // the size, which keeps the position the frame has then.
+    inRunOrder() {
+        const { frame, position, size } = this._held;
+        return [frame, position, size].filter(Boolean);
+    }
+
+    // The monitor the held requests put the window on, or null for none. A
+    // size held with a position or a frame stays where that one goes.
+    get monitor() {
+        const { frame, position, size } = this._held;
+        return (position ?? frame ?? size)?.monitor ?? null;
+    }
+}
+
 // The one owner of the frame requests of a shown window: the shortcuts, a
 // rule's geometry and the D-Bus geometry methods all place through it, so a
-// window has at most one placement pending and the newest request wins.
+// window holds its pending requests in one place, and the newest position and
+// the newest size asked for win (see HeldRequests).
 // MoveToMonitor and a rule's `monitor` move the window outside it
 // (moveToMonitor). A frame on another monitor goes there inside it
 // (WindowPlacer.moveResizeFrame).
 //
 // A maximized window is restored first, and its request runs once the
 // restore has landed (see UnmaximizeWait). A request made while that restore
-// is still pending replaces the pending one: run at once, it would be
-// overwritten by the restored size, and the older request would then land
-// after it.
+// is still pending is held with it: run at once, it would be overwritten by
+// the restored size, and the older request would then land after it.
 //
 // The same holds for a new size on Wayland: the window takes it only when its
 // client answers, and mutter then applies the position of that request. A
 // covered window is suspended and answers only once it is visible again, so
 // the answer can come minutes later. A request made before the answer waits
-// for it, up to ANSWER_WAIT_MS, and the newest of them runs after it. An
-// answer after that can still undo the request.
+// for it, up to ANSWER_WAIT_MS, and the held requests run after it. An
+// answer after that can still undo a request.
 export class WindowPlacer {
     constructor() {
-        this._pending = new Map();        // Meta.Window -> { wait, request, monitor }
-        this._answers = new Map();        // Meta.Window -> { answerIds, unmanagedId, idleId, timeoutId, request, monitor, heldFlags }
+        this._pending = new Map();        // Meta.Window -> { wait, held }
+        this._answers = new Map();        // Meta.Window -> { answerIds, unmanagedId, idleId, timeoutId, held, heldFlags }
         this._unanswered = null;          // the window whose wait just ended without an answer
         this._sources = new SourceSet();
     }
 
     // Run `request()` now, or once the window's restore or its answer to a
     // new size has landed. `monitor` is the monitor the request puts the
-    // window on.
-    place(win, request, monitor = win.get_monitor()) {
+    // window on. `sets` is what the request sets: 'frame' for the position
+    // and the size, else 'position' or 'size' (see HeldRequests).
+    place(win, request, monitor = win.get_monitor(), sets = 'frame') {
         const answer = this._answers.get(win);
         if (answer) {
-            Object.assign(answer, { request, monitor, heldFlags: maximizeFlags(win) });
+            answer.held.hold(sets, request, monitor);
+            answer.heldFlags = maximizeFlags(win);
             return;
         }
         const pending = this._pending.get(win);
         if (pending && maximizeFlags(win) === 0) {
-            Object.assign(pending, { request, monitor });
+            pending.held.hold(sets, request, monitor);
             return;
         }
         // Maximized again while its restore was pending: that restore is
@@ -275,15 +312,21 @@ export class WindowPlacer {
             request();
             return;
         }
-        const entry = { wait: null, request, monitor };
+        const entry = { wait: null, held: new HeldRequests() };
+        entry.held.hold(sets, request, monitor);
         entry.wait = new UnmaximizeWait(win, landed => {
             this._pending.delete(win);
             // A flag set since the restore cleared them is newer than the
-            // held request: place() replaces it only while they are clear.
+            // held requests: place() holds one only while they are clear.
             if (landed && heldRequestIsNewest(win, 0))
-                entry.request();
+                this._placeHeld(win, entry.held);
         });
         this._pending.set(win, entry);
+    }
+
+    _placeHeld(win, held) {
+        for (const { sets, request, monitor } of held.inRunOrder())
+            this.place(win, request, monitor, sets);
     }
 
     // Request a frame as the program, not as the user. For a user operation,
@@ -333,12 +376,12 @@ export class WindowPlacer {
         if (win === this._unanswered || win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
             !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)))
             return;
-        // A newer wait replaces an older one and keeps the request it holds.
+        // A newer wait replaces an older one and keeps the requests it holds.
         const older = this._answers.get(win);
         this._dropAnswer(win);
         const entry = {
             answerIds: [], unmanagedId: 0, idleId: 0, timeoutId: 0,
-            request: older?.request ?? null, monitor: older?.monitor ?? null, heldFlags: older?.heldFlags ?? 0,
+            held: older?.held ?? new HeldRequests(), heldFlags: older?.heldFlags ?? 0,
         };
         const answered = (timedOut = false) => {
             for (const id of entry.answerIds)
@@ -354,10 +397,10 @@ export class WindowPlacer {
             entry.idleId = this._sources.addIdle(() => {
                 entry.idleId = 0;
                 this._dropAnswer(win);
-                if (entry.request && heldRequestIsNewest(win, entry.heldFlags)) {
+                if (heldRequestIsNewest(win, entry.heldFlags)) {
                     this._unanswered = timedOut ? win : null;
                     try {
-                        this.place(win, entry.request, entry.monitor);
+                        this._placeHeld(win, entry.held);
                     } finally {
                         this._unanswered = null;
                     }
@@ -393,20 +436,16 @@ export class WindowPlacer {
         return this._pending.has(win) || this._answers.has(win);
     }
 
-    // The monitor the window's pending request puts it on, or null for none.
+    // The monitor the window's held requests put it on, or null for none.
     pendingMonitor(win) {
-        return this._pending.get(win)?.monitor ?? this._answers.get(win)?.monitor ?? null;
+        return this._pending.get(win)?.held.monitor ?? this._answers.get(win)?.held.monitor ?? null;
     }
 
-    // Drop the window's pending request, without running it. Its wait stays,
+    // Drop the window's held requests, without running them. Its wait stays,
     // so a newer request still waits for the restore or the answer.
     cancel(win) {
-        const pending = this._pending.get(win);
-        if (pending)
-            pending.request = () => {};
-        const answer = this._answers.get(win);
-        if (answer)
-            Object.assign(answer, { request: null, monitor: null });
+        this._pending.get(win)?.held.clear();
+        this._answers.get(win)?.held.clear();
     }
 
     // Drop every pending request, without running it.
