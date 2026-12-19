@@ -1917,6 +1917,48 @@ fn zsh_completion_installs_as_the_help_says() {
     }
 }
 
+/// A window title cannot reorder its row in the zsh completion menu: the
+/// separators and the bidirectional controls that `wctl list` replaces become
+/// '?' there too, in a UTF-8 locale and in one where zsh reads bytes. A
+/// stand-in `wctl` prints the window list, and a stand-in `_describe` prints
+/// the rows it is given.
+#[test]
+fn zsh_completion_replaces_the_bidirectional_controls_of_a_title() {
+    let replaced = [
+        '\u{061C}', '\u{200E}', '\u{200F}', '\u{2028}', '\u{2029}', '\u{202A}', '\u{202B}',
+        '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+    // Ordinary text and the neighbours of the replaced ranges stay.
+    let kept = "caf\u{e9} \u{5e9}\u{61b}\u{61d}\u{200d}\u{202f}\u{2065}\u{206a}";
+    let mut titles: Vec<String> = replaced.iter().map(|c| format!("a{c}b")).collect();
+    titles.push(kept.to_string());
+    let windows: Vec<String> = titles
+        .iter()
+        .enumerate()
+        .map(|(id, title)| format!(r#"{{"id":{id},"title":"{title}","wm_class":"kitty"}}"#))
+        .collect();
+    let mut expected: String = (0..replaced.len())
+        .map(|id| format!("{id}:a?b\n"))
+        .collect();
+    expected.push_str(&format!(
+        "{}:{kept}\nfocused:Focused window\n",
+        replaced.len()
+    ));
+    for locale in ["C.UTF-8", "C"] {
+        let script = format!(
+            "LC_ALL={locale}\nautoload -Uz compinit\ncompinit -D -u\n\
+             source <(wctl completion zsh)\n\
+             wctl() {{ print -r -- '[{}]' }}\n\
+             _describe() {{ print -rl -- \"${{(@P)4}}\" }}\n_wctl_window_ids",
+            windows.join(",")
+        );
+        if let Some((stdout, stderr)) = run_in_new_home("zsh-bidi", "zsh", &["-f"], &script) {
+            assert_eq!(stderr, "", "{locale}");
+            assert_eq!(stdout, expected, "{locale}");
+        }
+    }
+}
+
 /// `wctl` with XDG_CONFIG_HOME at `config`, so the default rules file and
 /// rules.d are the test's own: stdout, stderr, exit code.
 fn wctl_config(config: &Path, args: &[&str]) -> (String, String, i32) {
