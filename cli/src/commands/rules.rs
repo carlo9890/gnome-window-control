@@ -835,14 +835,14 @@ fn list(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    let mut header = vec![
-        "INDEX".to_string(),
-        "MATCH".to_string(),
-        "ACTION".to_string(),
-        "WORKSPACE".to_string(),
-        "MONITOR".to_string(),
-        "OVERLAY".to_string(),
-    ];
+    let mut header = super::header(&[
+        "INDEX",
+        "MATCH",
+        "ACTION",
+        "WORKSPACE",
+        "MONITOR",
+        "OVERLAY",
+    ]);
     if merged {
         header.insert(0, "SOURCE".to_string());
     }

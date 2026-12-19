@@ -38,6 +38,11 @@ pub fn print_table(rows: &[Vec<String>]) {
     }
 }
 
+/// The header row of a table.
+pub fn header(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
 /// Report the result of a boolean D-Bus action.
 ///
 /// The extension answers `false` for a window it cannot find, so the failure
