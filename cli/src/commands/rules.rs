@@ -585,9 +585,9 @@ fn load(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
 /// a file we could not read correctly would discard whatever the user
 /// actually wrote. So a file that is not UTF-8 is refused here, though the
 /// extension loads it: the rewrite would put U+FFFD over those bytes.
-fn load_to_rewrite(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
+fn load_to_rewrite(path: &Path) -> Result<Vec<Value>> {
     let Some(bytes) = read_file(path)? else {
-        return Ok(Default::default());
+        return Ok(Vec::new());
     };
     let text = String::from_utf8(bytes).map_err(|_| {
         Fail::error(format!(
@@ -596,7 +596,7 @@ fn load_to_rewrite(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
             path.display()
         ))
     })?;
-    compile_text(&text, path, false)
+    compile_text(&text, path, false).map(|(raw, _)| raw)
 }
 
 /// The rules of the file, or None when it does not exist. `name_the_file`
@@ -1136,140 +1136,80 @@ fn files_around(target: &Target) -> (Vec<RuleFile>, Vec<RuleFile>) {
     (before, after)
 }
 
-/// `wctl rules add <MATCH> [ACTION] [--min-width N] [--workspace N] [--monitor N] [--overlay] [--at N] [--dry-run]`
-///
-/// The action may be left out when `--workspace`, `--monitor` or `--overlay` is
-/// given: the grammar accepts a rule that only moves the window there, or only
-/// makes it an overlay.
-fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
-    let (file, args) = take_file_option(args)?;
-    let (dry_run, args) = super::take_flag(&args, "--dry-run");
-    let (overlay, args) = super::take_flag(&args, "--overlay");
+/// The options of `rules add` that take a value.
+#[derive(Default)]
+struct AddOptions {
+    workspace: Option<i64>,
+    monitor: Option<i64>,
+    min_width: Option<i64>,
+    at: Option<String>,
+}
 
-    // The value options come out first: they may appear anywhere, and the
-    // action is positional.
-    let mut workspace = None;
-    let mut monitor = None;
-    let mut min_width = None;
-    let mut at = None;
+/// Split the value options out of the arguments of `rules add`, leaving the
+/// match and the action: the options may appear anywhere, and the action is
+/// positional.
+fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
+    let mut options = AddOptions::default();
     let mut rest = Vec::with_capacity(args.len());
     let mut index = 0;
     while index < args.len() {
         let option = args[index].as_str();
         match option {
-            "--workspace" | "--monitor" | "--min-width" | "--at" => {}
+            "--workspace" | "--monitor" | "--min-width" | "--at" => {
+                let Some(value) = args.get(index + 1) else {
+                    return Err(Fail::error(format!("Option {option} requires a value")));
+                };
+                let not_a_number =
+                    || Fail::error(format!("{option} must be a non-negative number"));
+                // i32 is the bound the rule itself is validated against.
+                let number = super::index(value, option).ok().map(i64::from);
+                match option {
+                    "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
+                    "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
+                    "--min-width" => {
+                        let width = number
+                            .filter(|width| *width > 0)
+                            .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
+                        options.min_width = Some(width);
+                    }
+                    // --at is a position in the file, not a rule field: any run
+                    // of digits is a number here, and one past the end is
+                    // reported as that.
+                    _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
+                    _ => options.at = Some(value.clone()),
+                }
+                index += 2;
+            }
             // A selector option's VALUE is never an option name.
             _ if super::VALUE_OPTIONS.contains(&option) => {
                 rest.extend(args[index..].iter().take(2).cloned());
                 index += 2;
-                continue;
             }
             _ => {
                 rest.push(args[index].clone());
                 index += 1;
-                continue;
             }
         }
-        let Some(value) = args.get(index + 1) else {
-            return Err(Fail::error(format!("Option {option} requires a value")));
-        };
-        let not_a_number = || Fail::error(format!("{option} must be a non-negative number"));
-        if option == "--min-width" {
-            // i32 is the bound the rule itself is validated against, and 0
-            // would be refused by it.
-            let width = super::index(value, option)
-                .ok()
-                .filter(|width| *width > 0)
-                .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
-            min_width = Some(i64::from(width));
-        } else if option == "--at" {
-            // A position in the file, not a rule field: any run of digits is
-            // a number here, and one past the end is reported as that.
-            if !crate::selector::is_window_id(value) {
-                return Err(not_a_number());
-            }
-            at = Some(value.clone());
-        } else {
-            // i32 is the bound the rule itself is validated against.
-            let number = i64::from(super::index(value, option).map_err(|_| not_a_number())?);
-            if option == "--workspace" {
-                workspace = Some(number);
-            } else {
-                monitor = Some(number);
-            }
-        }
-        index += 2;
     }
+    Ok((options, rest))
+}
 
-    let (mut match_block, shift) = parse_rule_match(&rest)?;
-    if let Some(min_width) = min_width {
-        match_block.insert(rules::MIN_WIDTH_KEY.to_string(), Value::from(min_width));
-    }
-    let action = match rest[shift..].split_first() {
-        Some((kind, action_args)) => Some(parse_rule_action(kind, action_args)?),
-        None if workspace.is_some() || monitor.is_some() || overlay => None,
-        None => {
-            return Err(Fail::error(format!(
-                "A rule needs an action, --workspace, --monitor or --overlay. {ADD_USAGE}"
-            )))
-        }
-    };
-
-    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
-    let mut rule = Map::new();
-    rule.insert("match".to_string(), Value::Object(match_block));
-    if let Some((key, value)) = action {
-        rule.insert(key, value);
-    }
-    if let Some(workspace) = workspace {
-        rule.insert("workspace".to_string(), Value::from(workspace));
-    }
-    if let Some(monitor) = monitor {
-        rule.insert("monitor".to_string(), Value::from(monitor));
-    }
-    if overlay {
-        rule.insert("overlay".to_string(), Value::Bool(true));
-    }
-    let rule = Value::Object(rule);
-
-    // The warnings are about the files the extension READS, so any other
-    // `--file` earns neither them nor the bus call they cost.
-    let target = Target::of(file.as_deref());
-    let path = rules_path(file)?;
-    let (mut raw, compiled) = load_to_rewrite(&path)?;
-
-    let position = match at {
-        None => raw.len(),
-        Some(at) => match at.parse::<usize>() {
-            Ok(at) if at <= raw.len() => at,
-            _ => {
-                return Err(Fail::error(format!(
-                    "--at {at} is past the end; the file has {} rule(s)",
-                    raw.len()
-                )))
-            }
-        },
-    };
-
-    // Validate the rule in the position it will occupy, so the index in any
-    // message is the index it would really have.
-    let mut candidate = raw.clone();
-    candidate.insert(position, rule.clone());
-    let recompiled = rules::compile_rules(&Value::Array(candidate.clone())).map_err(Fail::error)?;
-
+/// Warn about each rule that cannot fire once the rule at `position` of
+/// `rules`, the new content of `target`, is there: that rule itself, or a rule
+/// after it, in this file or in another of the load order.
+fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
     // First match wins, so only an EARLIER rule can shadow this one: one in
     // a file loaded before this one, or one before it in this file.
-    let added = &recompiled[position];
-    let (before, after) = files_around(&target);
+    let added = &rules[position];
+    let (before, after) = files_around(target);
     let earlier_files = before.iter().flat_map(|file| {
         file.compiled
             .iter()
             .enumerate()
             .map(|(index, rule)| (format!("rule {index} of {}", file.label), rule))
     });
-    let earlier_here = compiled
+    let earlier_here = rules[..position]
         .iter()
-        .take(position)
         .enumerate()
         .map(|(index, rule)| (format!("rule {index}"), rule));
     if let Some((shadow, _)) = earlier_files
@@ -1282,7 +1222,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         );
     }
     let earlier_file_rules: Vec<_> = before.iter().flat_map(|file| &file.compiled).collect();
-    for index in newly_shadowed(&earlier_file_rules, &recompiled, position) {
+    for index in newly_shadowed(&earlier_file_rules, rules, position) {
         eprintln!(
             "Warning: this rule matches every window rule {index} would, \
              and the first match wins, so rule {index} will never fire."
@@ -1299,13 +1239,81 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             }
         }
     }
+}
+
+/// `wctl rules add <MATCH> [ACTION] [--min-width N] [--workspace N] [--monitor N] [--overlay] [--at N] [--dry-run]`
+///
+/// The action may be left out when `--workspace`, `--monitor` or `--overlay` is
+/// given: the grammar accepts a rule that only moves the window there, or only
+/// makes it an overlay.
+fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
+    let (file, args) = take_file_option(args)?;
+    let (dry_run, args) = super::take_flag(&args, "--dry-run");
+    let (overlay, args) = super::take_flag(&args, "--overlay");
+
+    let (options, rest) = take_add_options(&args)?;
+
+    let (mut match_block, shift) = parse_rule_match(&rest)?;
+    if let Some(min_width) = options.min_width {
+        match_block.insert(rules::MIN_WIDTH_KEY.to_string(), Value::from(min_width));
+    }
+    let action = match rest[shift..].split_first() {
+        Some((kind, action_args)) => Some(parse_rule_action(kind, action_args)?),
+        None if options.workspace.is_some() || options.monitor.is_some() || overlay => None,
+        None => {
+            return Err(Fail::error(format!(
+                "A rule needs an action, --workspace, --monitor or --overlay. {ADD_USAGE}"
+            )))
+        }
+    };
+
+    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
+    let mut rule = Map::new();
+    rule.insert("match".to_string(), Value::Object(match_block));
+    if let Some((key, value)) = action {
+        rule.insert(key, value);
+    }
+    if let Some(workspace) = options.workspace {
+        rule.insert("workspace".to_string(), Value::from(workspace));
+    }
+    if let Some(monitor) = options.monitor {
+        rule.insert("monitor".to_string(), Value::from(monitor));
+    }
+    if overlay {
+        rule.insert("overlay".to_string(), Value::Bool(true));
+    }
+    let rule = Value::Object(rule);
+
+    // The warnings are about the files the extension READS, so any other
+    // `--file` earns neither them nor the bus call they cost.
+    let target = Target::of(file.as_deref());
+    let path = rules_path(file)?;
+    let mut raw = load_to_rewrite(&path)?;
+
+    let position = match options.at {
+        None => raw.len(),
+        Some(at) => match at.parse::<usize>() {
+            Ok(at) if at <= raw.len() => at,
+            _ => {
+                return Err(Fail::error(format!(
+                    "--at {at} is past the end; the file has {} rule(s)",
+                    raw.len()
+                )))
+            }
+        },
+    };
+
+    // Validated in the position it will occupy, so the index in any message is
+    // the index it would really have.
+    raw.insert(position, rule);
+    let compiled = rules::compile_rules(&Value::Array(raw.clone())).map_err(Fail::error)?;
+    warn_about_shadows(&target, &compiled, position);
 
     if dry_run {
-        println!("{}", pretty(&candidate)?);
+        println!("{}", pretty(&raw)?);
         return Ok(());
     }
 
-    raw.insert(position, rule);
     write_atomically(&path, &raw, target.links())?;
     println!("Added rule {position} to {}", path.display());
     target.warn_after_write(ctx, &raw);
@@ -1325,7 +1333,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let target = Target::of(file.as_deref());
     let path = rules_path(file)?;
-    let (mut raw, _) = load_to_rewrite(&path)?;
+    let mut raw = load_to_rewrite(&path)?;
     // A number too large for usize is past the end like any other.
     let Some(index) = index.parse().ok().filter(|index| *index < raw.len()) else {
         return Err(Fail::error(format!(
