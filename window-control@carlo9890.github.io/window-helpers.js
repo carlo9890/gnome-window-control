@@ -257,6 +257,12 @@ class HeldRequests {
         delete this._held.position;
     }
 
+    // Whether a position or a size is held behind a frame.
+    get frameIsFollowed() {
+        const { frame, position, size } = this._held;
+        return Boolean(frame && (position || size));
+    }
+
     // The monitor the held requests put the window on, or null when none of
     // them sets a position.
     get monitor() {
@@ -453,7 +459,9 @@ export class WindowPlacer {
         this._dropAnswer(win);
         if (!heldRequestIsNewest(win, heldFlags))
             return;
-        this._unanswered = timedOut ? win : null;
+        // A position or a size held behind a frame still waits for the answer
+        // to that frame, which would undo it.
+        this._unanswered = timedOut && !held.frameIsFollowed ? win : null;
         try {
             this._placeHeld(win, held);
         } finally {

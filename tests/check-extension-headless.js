@@ -1464,6 +1464,30 @@ export class PopupSeparatorMenuItem {
         check('WaitForGeometry settles once one unanswered wait has ended', chained.replies === 1 &&
             chained.reply.value !== undefined, showReply(chained));
 
+        // A MoveResize and a newer Move or Resize, all held behind a change
+        // that gets no answer: the window can still answer the MoveResize, and
+        // that answer must not undo the newer request.
+        const ranAfterNoAnswer = async (method, ...args) => {
+            win.frame = { x: 10, y: 20, width: 400, height: 300 };
+            service.MoveResizeAsync([61, 20, 50, 1, 1], invocation());
+            service.MoveResizeAsync([61, 50, 60, 700, 500], invocation());
+            service[`${method}Async`]([61, ...args], invocation());
+            await sleep(ANSWER_WAIT_MS + 300);
+            do {
+                const [x, y, width, height] = win.moves.findLast(move => move.length === 4);
+                win.frame = { x, y, width, height };
+                win.emit('size-changed');
+                await sleep(50);
+            } while (placer.awaitsAnswer(win));
+            return JSON.stringify(Object.values(win.frame));
+        };
+        ran = await ranAfterNoAnswer('Move', 300, 320);
+        check('a Move held behind a MoveResize lands when the wait before both ends without an answer',
+            ran === '[300,320,700,500]', ran);
+        ran = await ranAfterNoAnswer('Resize', 640, 360);
+        check('a Resize held behind a MoveResize keeps its position when the wait before both ends without an answer',
+            ran === '[50,60,640,360]', ran);
+
         // A second change the window has not answered, from an Unmaximize
         // that does not go through place(), joins the wait of the first: one
         // timer runs, from the second change, and the held request runs
