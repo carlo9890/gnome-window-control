@@ -70,7 +70,7 @@ export function isFullyMaximized(win) {
     return maximizeFlags(win) === Meta.MaximizeFlags.BOTH;
 }
 
-export function maximizeWindow(win) {
+function maximizeWindow(win) {
     if (typeof win.get_maximized === 'function') {
         win.maximize(Meta.MaximizeFlags.BOTH);                       // GNOME <= 48
     } else {
@@ -142,11 +142,12 @@ export function targetMonitor(win, { x, y, width, height }) {
 
 // Move the window to monitor `index` at once, outside the placer. The move is
 // the newest request, so a pending placement that puts the window on another
-// monitor is dropped, of every kind; one for monitor `index` still runs.
+// monitor is dropped, of every kind; one for monitor `index` still runs. So
+// does a pending size, which puts the window on no monitor.
 export function moveToMonitor(win, placer, index) {
     const pending = placer.pendingMonitor(win);
     if (pending !== null && pending !== index)
-        placer.cancel(win);
+        placer.dropHeldPositions(win);
     // From mutter 49.1 on, move_to_monitor() puts a hidden window (minimized,
     // or on another workspace) at the origin of the monitor's workarea, also
     // when the window is on that monitor already.
@@ -217,73 +218,132 @@ class UnmaximizeWait {
     }
 }
 
-// Whether a held request is still the newest request of the window, which
-// had the maximize flags `heldFlags` when the request was held. A maximize,
-// a tile or a fullscreen since then is newer. The flags it was held with are
-// not: place() restores the window from them first. No caller holds a
-// request for a fullscreen window.
+// Whether the held requests are still the newest requests of the window,
+// which had the maximize flags `heldFlags` when the last of them was held. A
+// maximize, a tile or a fullscreen since then is newer. The flags it was held
+// with are not: place() restores the window from them first. No caller holds
+// a request for a fullscreen window.
 function heldRequestIsNewest(win, heldFlags) {
     const flags = maximizeFlags(win);
     return !win.is_fullscreen() && (flags === 0 || flags === heldFlags);
 }
 
+// The requests a window holds until its restore or its answer has landed: at
+// most one that sets the whole frame, one that sets the position and one that
+// sets the size. A frame replaces all three. A position or a size replaces
+// only the held one that sets the same, so a Move and a Resize held together
+// both run.
+class HeldRequests {
+    constructor() {
+        this._held = {};                  // 'frame', 'position', 'size' -> { sets, request, monitor }
+    }
+
+    hold(sets, request, monitor) {
+        if (sets === 'frame')
+            this._held = {};
+        this._held[sets] = { sets, request, monitor };
+    }
+
+    // The frame first, then the position, which mutter applies at once, then
+    // the size, which keeps the position the frame has then.
+    inRunOrder() {
+        const { frame, position, size } = this._held;
+        return [frame, position, size].filter(Boolean);
+    }
+
+    // A held size stays: it keeps the position the frame has when it runs.
+    dropPositions() {
+        delete this._held.frame;
+        delete this._held.position;
+    }
+
+    // Whether a position or a size is held behind a frame.
+    get frameIsFollowed() {
+        const { frame, position, size } = this._held;
+        return Boolean(frame && (position || size));
+    }
+
+    // The monitor the held requests put the window on, or null when none of
+    // them sets a position.
+    get monitor() {
+        const { frame, position } = this._held;
+        return (position ?? frame)?.monitor ?? null;
+    }
+}
+
 // The one owner of the frame requests of a shown window: the shortcuts, a
 // rule's geometry and the D-Bus geometry methods all place through it, so a
-// window has at most one placement pending and the newest request wins.
+// window holds its pending requests in one place, and the newest position and
+// the newest size asked for win (see HeldRequests).
 // MoveToMonitor and a rule's `monitor` move the window outside it
 // (moveToMonitor). A frame on another monitor goes there inside it
 // (WindowPlacer.moveResizeFrame).
 //
 // A maximized window is restored first, and its request runs once the
 // restore has landed (see UnmaximizeWait). A request made while that restore
-// is still pending replaces the pending one: run at once, it would be
-// overwritten by the restored size, and the older request would then land
-// after it.
+// is still pending is held with it: run at once, it would be overwritten by
+// the restored size, and the older request would then land after it.
 //
 // The same holds for a new size on Wayland: the window takes it only when its
 // client answers, and mutter then applies the position of that request. A
 // covered window is suspended and answers only once it is visible again, so
 // the answer can come minutes later. A request made before the answer waits
-// for it, up to ANSWER_WAIT_MS, and the newest of them runs after it. An
-// answer after that can still undo the request.
+// for it, up to ANSWER_WAIT_MS, and the held requests run after it: after the
+// last answer when the window has several changes to answer. An answer after
+// that can still undo a request.
 export class WindowPlacer {
     constructor() {
-        this._pending = new Map();        // Meta.Window -> { wait, request, monitor }
-        this._answers = new Map();        // Meta.Window -> { answerIds, unmanagedId, idleId, timeoutId, request, monitor, heldFlags }
+        this._pending = new Map();        // Meta.Window -> { wait, held }
+        this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, outstanding, held, heldFlags }
         this._unanswered = null;          // the window whose wait just ended without an answer
         this._sources = new SourceSet();
     }
 
     // Run `request()` now, or once the window's restore or its answer to a
     // new size has landed. `monitor` is the monitor the request puts the
-    // window on.
-    place(win, request, monitor = win.get_monitor()) {
-        const answer = this._answers.get(win);
-        if (answer) {
-            Object.assign(answer, { request, monitor, heldFlags: maximizeFlags(win) });
-            return;
-        }
+    // window on, null for a size. `sets` is what the request sets: 'frame'
+    // for the position and the size, else 'position' or 'size' (see
+    // HeldRequests).
+    place(win, request, monitor = win.get_monitor(), sets = 'frame') {
+        // Held with a pending restore first, also when the window owes an
+        // answer: the requests of the restore move to the answer wait when
+        // the restore lands, and would replace a newer one held there.
         const pending = this._pending.get(win);
         if (pending && maximizeFlags(win) === 0) {
-            Object.assign(pending, { request, monitor });
+            pending.held.hold(sets, request, monitor);
             return;
         }
         // Maximized again while its restore was pending: that restore is
         // spent, so restore again.
-        pending?.wait.destroy();
+        if (pending) {
+            pending.wait.destroy();
+            this._pending.delete(win);
+        }
+        const answer = this._answers.get(win);
+        if (answer) {
+            answer.held.hold(sets, request, monitor);
+            answer.heldFlags = maximizeFlags(win);
+            return;
+        }
         if (maximizeFlags(win) === 0) {
             request();
             return;
         }
-        const entry = { wait: null, request, monitor };
+        const entry = { wait: null, held: new HeldRequests() };
+        entry.held.hold(sets, request, monitor);
         entry.wait = new UnmaximizeWait(win, landed => {
             this._pending.delete(win);
             // A flag set since the restore cleared them is newer than the
-            // held request: place() replaces it only while they are clear.
+            // held requests: place() holds one only while they are clear.
             if (landed && heldRequestIsNewest(win, 0))
-                entry.request();
+                this._placeHeld(win, entry.held);
         });
         this._pending.set(win, entry);
+    }
+
+    _placeHeld(win, held) {
+        for (const { sets, request, monitor } of held.inRunOrder())
+            this.place(win, request, monitor, sets);
     }
 
     // Request a frame as the program, not as the user. For a user operation,
@@ -316,9 +376,29 @@ export class WindowPlacer {
         this._change(win, () => win.move_resize_frame(true, x, y, width, height), { x, y, width, height });
     }
 
+    // A change of the maximize or fullscreen state is a new size too: the
+    // window takes the frame only when its client answers, so a request made
+    // before that waits. A maximize and a fullscreen go through here as well:
+    // their answer then counts as theirs, not as the answer to a restore
+    // made before it came.
+    maximize(win) {
+        if (!isFullyMaximized(win))
+            this._change(win, () => maximizeWindow(win), null);
+    }
+
     unmaximize(win) {
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), null);
+    }
+
+    fullscreen(win) {
+        if (!win.is_fullscreen())
+            this._change(win, () => win.make_fullscreen(), null);
+    }
+
+    unfullscreen(win) {
+        if (win.is_fullscreen())
+            this._change(win, () => win.unmake_fullscreen(), null);
     }
 
     // Run `change()`, and wait for the window's answer when the frame has not
@@ -333,47 +413,60 @@ export class WindowPlacer {
         if (win === this._unanswered || win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
             !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)))
             return;
-        // A newer wait replaces an older one and keeps the request it holds.
-        const older = this._answers.get(win);
-        this._dropAnswer(win);
-        const entry = {
-            answerIds: [], unmanagedId: 0, idleId: 0, timeoutId: 0,
-            request: older?.request ?? null, monitor: older?.monitor ?? null, heldFlags: older?.heldFlags ?? 0,
-        };
-        const answered = (timedOut = false) => {
-            for (const id of entry.answerIds)
-                win.disconnect(id);
-            entry.answerIds = [];
-            this._sources.remove(entry.timeoutId);
-            entry.timeoutId = 0;
-            // 'size-changed' is emitted from inside mutter's own move-resize,
-            // where a new request would be overwritten (see UnmaximizeWait).
-            // 'unmanaged' stays connected until then, so a window that closes
-            // first gets no request.
-            this._sources.remove(entry.idleId);
-            entry.idleId = this._sources.addIdle(() => {
-                entry.idleId = 0;
-                this._dropAnswer(win);
-                if (entry.request && heldRequestIsNewest(win, entry.heldFlags)) {
-                    this._unanswered = timedOut ? win : null;
-                    try {
-                        this.place(win, entry.request, entry.monitor);
-                    } finally {
-                        this._unanswered = null;
-                    }
-                }
-            });
-        };
-        entry.answerIds = [
-            win.connect('size-changed', () => answered()),
-            win.connect('position-changed', () => answered()),
-        ];
-        entry.unmanagedId = win.connect('unmanaged', () => this._dropAnswer(win));
+        // A window answers its changes one by one, in the order they were
+        // made. A change made before an older answer joins that wait: what
+        // the window holds runs after the last answer, or ANSWER_WAIT_MS
+        // after the newest change.
+        const entry = this._answers.get(win) ?? this._startAnswerWait(win);
+        entry.outstanding += 1;
+        this._sources.remove(entry.timeoutId);
         entry.timeoutId = this._sources.addTimeout(ANSWER_WAIT_MS, () => {
             entry.timeoutId = 0;
-            answered(true);
+            this._endAnswerWait(win, true);
         });
+    }
+
+    _startAnswerWait(win) {
+        const entry = {
+            signalIds: [], idleId: 0, timeoutId: 0, outstanding: 0, held: new HeldRequests(), heldFlags: 0,
+        };
+        // 'size-changed' is emitted from inside mutter's own move-resize,
+        // where a new request would be overwritten (see UnmaximizeWait), so
+        // an answer counts from an idle callback. An answer that changes the
+        // position and the size emits both signals, and counts once.
+        const answered = () => {
+            if (entry.idleId)
+                return;
+            entry.idleId = this._sources.addIdle(() => {
+                entry.idleId = 0;
+                entry.outstanding -= 1;
+                if (entry.outstanding === 0)
+                    this._endAnswerWait(win, false);
+            });
+        };
+        // A window that closes first drops the wait, so it gets no request.
+        entry.signalIds = [
+            win.connect('size-changed', answered),
+            win.connect('position-changed', answered),
+            win.connect('unmanaged', () => this._dropAnswer(win)),
+        ];
         this._answers.set(win, entry);
+        return entry;
+    }
+
+    _endAnswerWait(win, timedOut) {
+        const { held, heldFlags } = this._answers.get(win);
+        this._dropAnswer(win);
+        if (!heldRequestIsNewest(win, heldFlags))
+            return;
+        // A position or a size held behind a frame still waits for the answer
+        // to that frame, which would undo it.
+        this._unanswered = timedOut && !held.frameIsFollowed ? win : null;
+        try {
+            this._placeHeld(win, held);
+        } finally {
+            this._unanswered = null;
+        }
     }
 
     _dropAnswer(win) {
@@ -382,7 +475,7 @@ export class WindowPlacer {
             return;
         this._sources.remove(entry.idleId);
         this._sources.remove(entry.timeoutId);
-        for (const id of [...entry.answerIds, entry.unmanagedId].filter(Boolean))
+        for (const id of entry.signalIds)
             win.disconnect(id);
         this._answers.delete(win);
     }
@@ -393,20 +486,17 @@ export class WindowPlacer {
         return this._pending.has(win) || this._answers.has(win);
     }
 
-    // The monitor the window's pending request puts it on, or null for none.
+    // The monitor the window's held requests put it on, or null for none.
     pendingMonitor(win) {
-        return this._pending.get(win)?.monitor ?? this._answers.get(win)?.monitor ?? null;
+        return this._pending.get(win)?.held.monitor ?? this._answers.get(win)?.held.monitor ?? null;
     }
 
-    // Drop the window's pending request, without running it. Its wait stays,
-    // so a newer request still waits for the restore or the answer.
-    cancel(win) {
-        const pending = this._pending.get(win);
-        if (pending)
-            pending.request = () => {};
-        const answer = this._answers.get(win);
-        if (answer)
-            Object.assign(answer, { request: null, monitor: null });
+    // Drop the window's held frame and position, without running them. Its
+    // wait stays, so a newer request still waits for the restore or the
+    // answer.
+    dropHeldPositions(win) {
+        this._pending.get(win)?.held.dropPositions();
+        this._answers.get(win)?.held.dropPositions();
     }
 
     // Drop every pending request, without running it.

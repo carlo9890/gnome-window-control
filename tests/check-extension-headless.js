@@ -1274,8 +1274,12 @@ export class PopupSeparatorMenuItem {
     // mutter then applies the position of that request. Seen in a headless
     // GNOME Shell 50.1: a covered window was suspended, its tile stayed
     // unanswered, and a Move in that time was undone by the late answer. A
-    // request made before the answer waits for it, the newest one runs
-    // after it, and a window that takes its frame at once makes nothing wait.
+    // request made before the answer waits for it. The newest position and
+    // the newest size asked for in that time both run after it: a Move
+    // replaces only a waiting Move, a Resize only a waiting Resize, and a
+    // MoveResize both. Seen in GNOME Shell 46: a Resize and then a Move
+    // before the answer to an Unmaximize left the old size. A window that
+    // takes its frame at once makes nothing wait.
 
     {
         windows.length = 0;
@@ -1294,12 +1298,40 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
-        check('the newest waiting request runs after the answer, from the answered frame',
-            last() === '[0,32,600,400]' && win.moves.length === 2, JSON.stringify(win.moves));
+        check('a Move and a Resize before the answer both run after it, the Resize from the moved frame',
+            JSON.stringify(win.moves.slice(1)) === '[[120,140],[120,140,600,400]]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
         check('the last answer leaves no handler on the window', win.handlerCount() === 0,
             `${win.handlerCount()} handler(s)`);
+
+        // The requests that run after the answer to a MoveResize, for `calls`
+        // made before it. The window answers each new size it is asked for.
+        const ranAfterAnswer = async calls => {
+            service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
+            const waiting = win.moves.length;
+            for (const [method, ...args] of calls)
+                service[`${method}Async`]([61, ...args], invocation());
+            while (placer.awaitsAnswer(win)) {
+                win.answer();
+                await sleep(50);
+            }
+            return JSON.stringify(win.moves.slice(waiting));
+        };
+        let ran = await ranAfterAnswer([['Resize', 600, 400], ['Move', 120, 140]]);
+        check('a Resize and then a Move before the answer both run after it',
+            ran === '[[120,140],[120,140,600,400]]', ran);
+        ran = await ranAfterAnswer([['Move', 1, 2], ['Resize', 700, 500], ['Move', 30, 40], ['Resize', 640, 360]]);
+        check('a Move replaces only a waiting Move, and a Resize only a waiting Resize',
+            ran === '[[30,40],[30,40,640,360]]', ran);
+        ran = await ranAfterAnswer([['Move', 1, 2], ['Resize', 700, 500], ['MoveResize', 50, 60, 300, 200]]);
+        check('a MoveResize replaces a waiting Move and a waiting Resize', ran === '[[50,60,300,200]]', ran);
+        ran = await ranAfterAnswer([['MoveResize', 50, 60, 300, 200], ['Move', 30, 40]]);
+        check('a Move after a waiting MoveResize runs after it and keeps its size',
+            ran === '[[50,60,300,200],[30,40]]', ran);
+        ran = await ranAfterAnswer([['MoveResize', 50, 60, 300, 200], ['Resize', 640, 360]]);
+        check('a Resize after a waiting MoveResize runs after it and keeps its position',
+            ran === '[[50,60,300,200],[50,60,640,360]]', ran);
 
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 120, 140], invocation());
@@ -1327,9 +1359,53 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('the Move lands after the answer to Unmaximize', last() === '[7,8]', JSON.stringify(win.moves));
 
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        service.Unmaximize(61);
+        service.ResizeAsync([61, 1200, 800], invocation());
+        service.MoveAsync([61, 640, 320], invocation());
+        win.emit('size-changed');
+        await sleep(50);
+        check('a Resize and a Move before the answer to Unmaximize both land after it',
+            JSON.stringify(win.moves.slice(-2)) === '[[640,320],[640,320,1200,800]]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+
+        // Unfullscreen is a new size too: the window takes its restored frame
+        // only with its answer. Seen in GNOME Shell 46: a Move right after
+        // Unfullscreen was undone by that answer, and a Resize put the window
+        // at the monitor origin, where the fullscreen frame was.
+        const fullscreenFrame = { x: 0, y: 0, width: 1920, height: 1080 };
+        const answerUnfullscreen = async () => {
+            win.frame = { x: 100, y: 100, width: 1000, height: 700 };
+            win.emit('size-changed');
+            await sleep(50);
+        };
+        win.make_fullscreen();
+        win.frame = { ...fullscreenFrame };
+        const beforeUnfullscreen = win.moves.length;
+        service.Unfullscreen(61);
+        service.MoveAsync([61, 400, 300], invocation());
+        check('a Move before the answer to Unfullscreen waits for it', win.moves.length === beforeUnfullscreen,
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)));
+        await answerUnfullscreen();
+        check('the Move lands after the answer to Unfullscreen',
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)) === '[[400,300]]',
+            JSON.stringify(win.moves.slice(beforeUnfullscreen)));
+        win.make_fullscreen();
+        win.frame = { ...fullscreenFrame };
+        service.Unfullscreen(61);
+        service.ResizeAsync([61, 1200, 800], invocation());
+        await answerUnfullscreen();
+        check('a Resize before the answer to Unfullscreen keeps the restored position',
+            last() === '[100,100,1200,800]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+        service.Unfullscreen(61);
+        check('Unfullscreen of a window that is not fullscreen makes nothing wait', !placer.awaitsAnswer(win));
+
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 9, 9], invocation());
-        placer.cancel(win);
+        placer.dropHeldPositions(win);
         win.answer();
         await sleep(50);
         check('a dropped waiting request does not run after the answer', last() === '[0,32,480,524]',
@@ -1388,22 +1464,51 @@ export class PopupSeparatorMenuItem {
         check('WaitForGeometry settles once one unanswered wait has ended', chained.replies === 1 &&
             chained.reply.value !== undefined, showReply(chained));
 
-        // A second wait for the same window, from an Unmaximize that does not
-        // go through place(), replaces the first: no timer or handler of the
-        // first is left, and the newest request still waits.
+        // A MoveResize and a newer Move or Resize, all held behind a change
+        // that gets no answer: the window can still answer the MoveResize, and
+        // that answer must not undo the newer request.
+        const ranAfterNoAnswer = async (method, ...args) => {
+            win.frame = { x: 10, y: 20, width: 400, height: 300 };
+            service.MoveResizeAsync([61, 20, 50, 1, 1], invocation());
+            service.MoveResizeAsync([61, 50, 60, 700, 500], invocation());
+            service[`${method}Async`]([61, ...args], invocation());
+            await sleep(ANSWER_WAIT_MS + 300);
+            do {
+                const [x, y, width, height] = win.moves.findLast(move => move.length === 4);
+                win.frame = { x, y, width, height };
+                win.emit('size-changed');
+                await sleep(50);
+            } while (placer.awaitsAnswer(win));
+            return JSON.stringify(Object.values(win.frame));
+        };
+        ran = await ranAfterNoAnswer('Move', 300, 320);
+        check('a Move held behind a MoveResize lands when the wait before both ends without an answer',
+            ran === '[300,320,700,500]', ran);
+        ran = await ranAfterNoAnswer('Resize', 640, 360);
+        check('a Resize held behind a MoveResize keeps its position when the wait before both ends without an answer',
+            ran === '[50,60,640,360]', ran);
+
+        // A second change the window has not answered, from an Unmaximize
+        // that does not go through place(), joins the wait of the first: one
+        // timer runs, from the second change, and the held request runs
+        // after both answers.
         service.MoveResizeAsync([61, 40, 60, 320, 240], invocation());
         service.MoveAsync([61, 5, 5], invocation());
         const firstTimer = placer._answers.get(win)?.timeoutId ?? 0;
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;
         service.Unmaximize(61);
-        check('a second wait removes the timer of the first', firstTimer !== 0 && !sourceAlive(firstTimer),
-            `${firstTimer}`);
-        const second = placer._answers.get(win);
-        check('a second wait keeps the request held by the first', second !== undefined &&
-            second.request !== null && last() !== '[5,5]', JSON.stringify(win.moves));
+        const secondTimer = placer._answers.get(win)?.timeoutId ?? 0;
+        check('a second unanswered change starts the timer again', firstTimer !== 0 && !sourceAlive(firstTimer) &&
+            sourceAlive(secondTimer), `${firstTimer} ${secondTimer}`);
+        check('a second unanswered change keeps the held request',
+            placer.pendingMonitor(win) === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
-        check('the held request runs after the second wait is answered', last() === '[5,5]' &&
+        check('the held request still waits after the first of two answers', last() !== '[5,5]',
+            JSON.stringify(win.moves));
+        win.emit('size-changed');
+        await sleep(50);
+        check('the held request runs after the second answer', last() === '[5,5]' &&
             win.handlerCount() === 0, `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
 
         // The window closes after its answer, before the held request runs.
@@ -1467,8 +1572,10 @@ export class PopupSeparatorMenuItem {
         service.Maximize(maximized.id);
         maximized.answer();
         await sleep(50);
+        maximized.emit('size-changed');   // the answer to the Maximize
+        await sleep(50);
         check('a Maximize after a held Move stays when the window answers',
-            maximized.maximizeFlags === Meta.MaximizeFlags.BOTH &&
+            maximized.maximizeFlags === Meta.MaximizeFlags.BOTH && !placer.awaitsAnswer(maximized) &&
             JSON.stringify(maximized.moves) === '[[10,10,800,600]]', show(maximized));
 
         // Mutter's own maximize shortcut does not pass through the extension.
@@ -1488,9 +1595,11 @@ export class PopupSeparatorMenuItem {
         service.Fullscreen(fullscreen.id);
         fullscreen.answer();
         await sleep(50);
+        fullscreen.emit('size-changed');   // the answer to the Fullscreen
+        await sleep(50);
         check('a window made fullscreen after a held MoveResize to another monitor stays on its monitor',
-            fullscreen.monitorMoves === undefined && JSON.stringify(fullscreen.moves) === '[[0,0,480,540]]',
-            show(fullscreen));
+            fullscreen.monitorMoves === undefined && !placer.awaitsAnswer(fullscreen) &&
+            JSON.stringify(fullscreen.moves) === '[[0,0,480,540]]', show(fullscreen));
 
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
@@ -1529,14 +1638,100 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
-    // -- WindowPlacer: one placement per window, the newest wins ----------------
+    // -- WindowPlacer: several changes the window has not answered --------------
     //
-    // A shortcut, a rule and a D-Bus geometry call made while another of them
-    // still waits for the window's unmaximize replace that placement: only
-    // the newest lands, once, after the restore. Without a restore pending,
-    // a request runs at once. A move to a monitor drops a pending placement
-    // that puts the window on another monitor, of every kind, and keeps its
-    // wait for the restore; one for the same monitor still lands.
+    // A window answers each new size it is asked for, in the order asked. A
+    // request held behind them runs after the last answer still outstanding.
+    // Seen in GNOME Shell 46: a Move after a Maximize and an Unmaximize with
+    // no pause ran on the answer to the Maximize, and the answer to the
+    // Unmaximize then undid it. An answer that changes the position and the
+    // size emits both signals and counts once. When an answer does not come,
+    // the request runs ANSWER_WAIT_MS after the newest change.
+
+    {
+        windows.length = 0;
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const win = createWindow({ id: 120, wmClass: 'twice' });
+        win.map();
+        win.answersLate = true;
+        const answer = async () => {
+            win.emit('position-changed');
+            win.emit('size-changed');
+            await sleep(50);
+        };
+
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 400, 300], invocation());
+        await answer();
+        check('a Move behind an Unmaximize does not run on the answer to an earlier Maximize',
+            win.moves.length === 0 && placer.awaitsAnswer(win), JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the Unmaximize',
+            JSON.stringify(win.moves) === '[[400,300]]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        service.Fullscreen(120);
+        service.Unfullscreen(120);
+        service.ResizeAsync([120, 1200, 800], invocation());
+        await answer();
+        check('a Resize behind an Unfullscreen does not run on the answer to an earlier Fullscreen',
+            win.moves.length === 1 && placer.awaitsAnswer(win), JSON.stringify(win.moves));
+        await answer();
+        check('the Resize runs after the answer to the Unfullscreen',
+            JSON.stringify(win.moves.at(-1)) === '[400,300,1200,800]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        service.Maximize(120);
+        win.maximizeFlags = 0;
+        win.fullscreen = true;
+        service.Fullscreen(120);
+        win.fullscreen = false;
+        check('a Maximize of a maximized window and a Fullscreen of a fullscreen window make nothing wait',
+            !placer.awaitsAnswer(win) && win.handlerCount() === 0, `${win.handlerCount()} handler(s)`);
+
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 10, 20], invocation());
+        await answer();
+        await sleep(ANSWER_WAIT_MS + 300);
+        check('a request runs after ANSWER_WAIT_MS when one of two answers does not come',
+            JSON.stringify(win.moves.at(-1)) === '[10,20]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // destroy() with two answers outstanding, one of them just counted
+        // for the next idle.
+        service.Maximize(120);
+        service.Unmaximize(120);
+        service.MoveAsync([120, 30, 40], invocation());
+        const outstandingTimer = placer._answers.get(win)?.timeoutId ?? 0;
+        win.emit('size-changed');
+        const linesBeforeDestroy = consoleLines.length;
+        placer.destroy();
+        await sleep(50);
+        check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
+            win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[10,20]',
+            `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
+        service.unexport();
+        windows.length = 0;
+    }
+
+    // -- WindowPlacer: the requests a window holds for its restore --------------
+    //
+    // A shortcut, a rule and a MoveResize made while another of them still
+    // waits for the window's unmaximize replace that placement: only the
+    // newest lands, once, after the restore. A Move or a Resize made then
+    // lands after it. Without a restore pending, a request runs at once. A
+    // move to a monitor drops the pending requests when they put the window
+    // on another monitor, of every kind, and keeps the wait for the restore;
+    // those for the same monitor still land, and so does a Resize, which
+    // puts the window on no monitor. A request made while the window
+    // also owes an answer to a Fullscreen or a Maximize is still newer than
+    // the one its restore holds.
 
     {
         windows.length = 0;
@@ -1588,9 +1783,11 @@ export class PopupSeparatorMenuItem {
 
         maximize();
         keybindings._tile('tile-left', win, 'left');
+        service.ResizeAsync([60, 640, 360], invocation());
         service.MoveAsync([60, 5, 6], invocation());
         moves = await settle();
-        check('Move after a shortcut replaces the shortcut\'s pending placement', moves === '[[5,6]]', moves);
+        check('a Resize and a Move after a shortcut land after the shortcut\'s pending placement',
+            moves === '[[0,0,480,1080],[5,6],[5,6,640,360]]', moves);
 
         // A move to another monitor runs at once, outside the placer: the
         // older pending placement must not put the window back after it, and
@@ -1639,6 +1836,50 @@ export class PopupSeparatorMenuItem {
         moves = await settle();
         check('MoveToMonitor to the window\'s own monitor drops a pending MoveResize to another monitor',
             JSON.stringify(win.monitorMoves) === '[0]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        // A Resize puts the window on no monitor, so it outlives the request
+        // that the move drops, and runs where the window is then.
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
+        service.ResizeAsync([60, 640, 360], invocation());
+        service.MoveToMonitor(60, 0);
+        moves = await settle();
+        check('MoveToMonitor to the window\'s own monitor keeps the Resize made after a MoveResize it drops',
+            JSON.stringify(win.monitorMoves) === '[0]' && moves === '[[0,0,640,360]]',
+            `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.ResizeAsync([60, 800, 450], invocation());
+        service.MoveToMonitor(60, 1);
+        moves = await settle();
+        check('MoveToMonitor to another monitor keeps the Resize made after a shortcut it drops',
+            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[0,0,800,450]]',
+            `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
+        service.ResizeAsync([60, 640, 360], invocation());
+        service.MoveToMonitor(60, 1);
+        moves = await settle();
+        check('MoveToMonitor keeps a pending MoveResize to that monitor and the Resize made after it',
+            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[2000,100,800,600],[2000,100,640,360]]',
+            `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
+        service.MoveAsync([60, 5, 6], invocation());
+        service.MoveToMonitor(60, 0);
+        moves = await settle();
+        check('MoveToMonitor keeps a pending Move to that monitor made after a MoveResize to another one',
+            moves === '[[2000,100,800,600],[5,6]]', `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 
         maximize();
@@ -1709,6 +1950,37 @@ export class PopupSeparatorMenuItem {
             win.maximizeFlags === Meta.MaximizeFlags.BOTH && moves === '[]', `flags ${win.maximizeFlags}, ${moves}`);
         win.maximizeFlags = 0;
 
+        // A Fullscreen or a Maximize made while the restore is pending starts
+        // a wait for its answer. The request the restore holds is older than
+        // one made after that, and must not replace it when the restore lands.
+        const answerAll = async () => {
+            for (let answers = 0; answers < 3; answers++) {
+                win.emit('size-changed');
+                await sleep(50);
+            }
+            const ran = JSON.stringify(win.moves);
+            win.moves.length = 0;
+            return ran;
+        };
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.Fullscreen(60);
+        service.Unfullscreen(60);
+        service.MoveResizeAsync([60, 100, 100, 700, 500], invocation());
+        service.MoveAsync([60, 5, 6], invocation());
+        moves = await answerAll();
+        check('a MoveResize and a Move made while the restore and an answer are pending run, not the shortcut\'s older placement',
+            moves === '[[100,100,700,500],[5,6]]' && !placer.awaitsAnswer(win), moves);
+
+        maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.Maximize(60);
+        keybindings._tile('tile-right', win, 'right');
+        service.Unmaximize(60);
+        moves = await answerAll();
+        check('a shortcut on a window maximized again by Maximize replaces the placement of the spent restore',
+            moves === RIGHT && !placer.awaitsAnswer(win), moves);
+
         keybindings._tile('tile-left', win, 'left');
         check('a request with no restore pending runs at once', JSON.stringify(win.moves) === LEFT,
             JSON.stringify(win.moves));
@@ -1742,6 +2014,8 @@ export class PopupSeparatorMenuItem {
         win.moves.length = 0;
         win.workspaceMoves = undefined;
         service.Fullscreen(110);
+        win.emit('size-changed');   // the fullscreen frame lands
+        await sleep(50);
 
         const calls = [['Move', [110, 5, 5]], ['Resize', [110, 300, 200]], ['MoveResize', [110, 5, 5, 300, 200]]]
             .map(([method, args]) => {
@@ -1782,9 +2056,11 @@ export class PopupSeparatorMenuItem {
             `position ${JSON.stringify(config.position)}, size ${JSON.stringify(config.size)}`);
 
         service.Unfullscreen(110);
+        win.emit('size-changed');   // the restored frame lands
+        await sleep(50);
         win.moves.length = 0;
         keybindings._tile('tile-left', win, 'left');
-        check('a shortcut tiles the window again once it leaves fullscreen',
+        check('a shortcut tiles the window again once it has left fullscreen',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
 
         service.unexport();

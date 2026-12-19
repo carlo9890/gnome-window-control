@@ -9,8 +9,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, maximizeWindow, minimizeWindow,
-    moveToMonitor, skipNextEffect, targetMonitor,
+    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, minimizeWindow, moveToMonitor,
+    skipNextEffect, targetMonitor,
 } from './window-helpers.js';
 
 // Parsed once per shell, never per enable(). GLib keys the GJS method cache by
@@ -419,25 +419,26 @@ export class WindowControlService {
         return [0, '', ''];
     }
 
-    // Through the WindowPlacer, a call replaces a placement that still waits
-    // for an unmaximize instead of being overwritten by it. A window
-    // maximized now is refused (_geometryTarget), not restored. The geometry
-    // methods raise; see the ERRORS block in dbus-interface.js.
+    // Through the WindowPlacer, a call made while a placement still waits for
+    // an unmaximize lands after it instead of being overwritten by the
+    // restore. A window maximized now is refused (_geometryTarget), not
+    // restored. The geometry methods raise; see the ERRORS block in
+    // dbus-interface.js.
     MoveAsync([windowId, x, y], invocation) {
         console.debug(`[Window Control] Move(${windowId}, ${x}, ${y}) called`);
         this._namedErrorCall(invocation, 'Move', () => {
             const win = this._geometryTarget(windowId, 'Move');
             const { width, height } = win.get_frame_rect();
             this._placer.place(win, () => this._placer.move(win, x, y),
-                targetMonitor(win, { x, y, width, height }));
+                targetMonitor(win, { x, y, width, height }), 'position');
             console.debug(`[Window Control] Move(${windowId}) -> ok`);
         });
     }
 
-    // Keeps the position the frame has when the request runs: after the
-    // window has answered an earlier new size, or after ANSWER_WAIT_MS without
-    // an answer, when the frame can still have its old position (see
-    // WindowPlacer).
+    // Keeps the position the frame has when the request runs: after a Move
+    // that waited with it, and after the window has answered an earlier new
+    // size, or after ANSWER_WAIT_MS without an answer, when the frame can
+    // still have its old position (see WindowPlacer).
     ResizeAsync([windowId, width, height], invocation) {
         console.debug(`[Window Control] Resize(${windowId}, ${width}, ${height}) called`);
         this._namedErrorCall(invocation, 'Resize', () => {
@@ -446,7 +447,7 @@ export class WindowControlService {
                     'Resize: width and height must be positive');
             }
             const win = this._geometryTarget(windowId, 'Resize');
-            this._placer.place(win, () => this._placer.resize(win, width, height));
+            this._placer.place(win, () => this._placer.resize(win, width, height), null, 'size');
             console.debug(`[Window Control] Resize(${windowId}) -> ok`);
         });
     }
@@ -961,7 +962,7 @@ export class WindowControlService {
     }
 
     Maximize(windowId) {
-        return this._actOnWindow(windowId, 'Maximize', win => maximizeWindow(win));
+        return this._actOnWindow(windowId, 'Maximize', win => this._placer.maximize(win));
     }
 
     Unmaximize(windowId) {
@@ -969,11 +970,11 @@ export class WindowControlService {
     }
 
     Fullscreen(windowId) {
-        return this._actOnWindow(windowId, 'Fullscreen', win => win.make_fullscreen());
+        return this._actOnWindow(windowId, 'Fullscreen', win => this._placer.fullscreen(win));
     }
 
     Unfullscreen(windowId) {
-        return this._actOnWindow(windowId, 'Unfullscreen', win => win.unmake_fullscreen());
+        return this._actOnWindow(windowId, 'Unfullscreen', win => this._placer.unfullscreen(win));
     }
 
     SetAbove(windowId, above) {
