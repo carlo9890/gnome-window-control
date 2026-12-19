@@ -8,8 +8,9 @@
 //! `wctl` cannot load GJS, and the whole point of `wctl rules check` is to give
 //! the same verdict without a running shell. The two are kept honest by
 //! `tests/vectors/rules-spec.json`, which both read: the `rules_spec_vectors`,
-//! `geometry_vectors`, `match_vectors`, `min_width_vectors`, `dropin_vectors`
-//! and `decoding_vectors` tests below assert its groups, and
+//! `geometry_vectors`, `frame_limit_vector`, `match_vectors`,
+//! `min_width_vectors`, `dropin_vectors` and `decoding_vectors` tests below
+//! assert its groups, and
 //! `tests/check-rules-format.js` asserts the same ones against the extension.
 //!
 //! So the error strings here are not this file's to choose. They are the
@@ -517,6 +518,15 @@ mod tests {
                 "center: {name}"
             );
         }
+    }
+
+    /// The frame limit, against `geometry::FRAME_LIMIT`.
+    #[test]
+    fn frame_limit_vector() {
+        assert_eq!(
+            vectors()["frame_limit"]["value"].as_i64(),
+            Some(i64::from(geometry::FRAME_LIMIT))
+        );
     }
 
     /// The match vectors, against `Rule::matches_window`. `pid` is not a

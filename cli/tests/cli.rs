@@ -214,6 +214,60 @@ fn geometry_argument_guards() {
     expect_die("Invalid axis", &["center", "123", "diagonal"]);
 }
 
+/// A position or a size past the frame limit of tests/vectors/rules-spec.json
+/// is refused, up to the int32 bounds, where mutter's arithmetic overflows,
+/// and beyond them. The limit itself goes on to the bus.
+#[test]
+fn geometry_arguments_are_bounded_to_the_frame_limit() {
+    let x_range = "X coordinate must be from -1000000 to 1000000";
+    let y_range = "Y coordinate must be from -1000000 to 1000000";
+    for bad in [
+        "1000001",
+        "-1000001",
+        "2147483647",
+        "-2147483648",
+        "9999999999",
+    ] {
+        expect_die(x_range, &["move", "123", bad, "0"]);
+        expect_die(y_range, &["move", "123", "0", bad]);
+        expect_die(x_range, &["move-resize", "123", bad, "0", "100", "100"]);
+        expect_die(y_range, &["move-resize", "123", "0", bad, "100", "100"]);
+    }
+    for bad in ["1000001", "2147483647", "9999999999"] {
+        expect_die(
+            "Width must be at most 1000000",
+            &["resize", "123", bad, "100"],
+        );
+        expect_die(
+            "Height must be at most 1000000",
+            &["resize", "123", "100", bad],
+        );
+        expect_die(
+            "Width must be at most 1000000",
+            &["move-resize", "123", "0", "0", bad, "100"],
+        );
+        expect_die(
+            "Height must be at most 1000000",
+            &["move-resize", "123", "0", "0", "100", bad],
+        );
+    }
+
+    let reaches_the_bus = "Cannot connect to the session bus";
+    expect_die(reaches_the_bus, &["move", "123", "1000000", "-1000000"]);
+    expect_die(reaches_the_bus, &["resize", "123", "1000000", "1000000"]);
+    expect_die(
+        reaches_the_bus,
+        &[
+            "move-resize",
+            "123",
+            "-1000000",
+            "1000000",
+            "1000000",
+            "1000000",
+        ],
+    );
+}
+
 #[test]
 fn state_argument_guards() {
     expect_die("State must be 'on' or 'off'", &["above", "123", "maybe"]);
@@ -346,6 +400,14 @@ fn value_guards_fire_before_the_selector_is_looked_up() {
         &["resize", "-t", "Doc", "0", "1"],
     );
     expect_die(
+        "X coordinate must be from -1000000 to 1000000",
+        &["move", "focused", "2147483647", "2147483647"],
+    );
+    expect_die(
+        "Width must be at most 1000000",
+        &["resize", "-c", "kitty", "2147483647", "2147483647"],
+    );
+    expect_die(
         "Workspace index must be a number",
         &["move-to-workspace", "-s", "Doc", "abc"],
     );
@@ -416,6 +478,24 @@ fn place_tokens_are_checked_before_any_bus_call() {
         (
             ["0", "0", "0%", "50%"],
             "WIDTH percentage resolves to 0 pixels: 0%",
+        ),
+        // One past the frame limit of tests/vectors/rules-spec.json, and the
+        // int32 bounds, where mutter's arithmetic overflows.
+        (
+            ["1000001", "0", "50%", "50%"],
+            "Invalid X position: 1000001. Use a number or left|center|right",
+        ),
+        (
+            ["0", "-2147483648", "50%", "50%"],
+            "Invalid Y position: -2147483648. Use a number or top|center|bottom",
+        ),
+        (
+            ["0", "0", "1000001", "50%"],
+            "Invalid WIDTH: 1000001. Use a positive number or percentage like 50%",
+        ),
+        (
+            ["0", "0", "50%", "2147483647"],
+            "Invalid HEIGHT: 2147483647. Use a positive number or percentage like 50%",
         ),
     ];
     for (tokens, message) in cases {
@@ -742,6 +822,17 @@ fn rules_guards_and_verdicts_need_no_bus() {
         &["rules", "check", "--file", &forged],
     );
 
+    // A place at the int32 bound, where mutter's arithmetic overflows, is past
+    // the frame limit.
+    let overflow = write(
+        "overflow.json",
+        r#"[{"match":{"class":"kitty"},"place":[2147483647,2147483647,300,200]}]"#,
+    );
+    expect_die(
+        "rules[0].place: X is a number or left|center|right",
+        &["rules", "check", "--file", &overflow],
+    );
+
     // Malformed JSON names the file rather than the grammar.
     expect_die("not valid JSON", &["rules", "check", "--file", &broken]);
 
@@ -851,6 +942,22 @@ fn rules_file_surface_needs_no_bus() {
         "resolves to 0 pixels",
         &[
             "rules", "add", "--file", &path, "-c", "a", "place", "0", "0", "0%", "100",
+        ],
+    );
+    expect_die(
+        "Invalid X position: 2147483647",
+        &[
+            "rules",
+            "add",
+            "--file",
+            &path,
+            "-c",
+            "a",
+            "place",
+            "2147483647",
+            "2147483647",
+            "300",
+            "200",
         ],
     );
 

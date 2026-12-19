@@ -578,9 +578,27 @@
       "message": "rules[0].workspace: must be a non-negative integer"
     },
     {
+      "name": "place size at the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [0, 0, 1000000, "1000000"] }],
+      "valid": true
+    },
+    {
+      "name": "place size above the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [0, 0, 1000001, 600] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
+    },
+    {
+      "name": "place size string above the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [0, 0, 800, "1000001"] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
+    },
+    {
       "name": "place size at the int32 bound",
       "document": [{ "match": { "class": "a" }, "place": [0, 0, 2147483647, "2147483647"] }],
-      "valid": true
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
     },
     {
       "name": "place size above the int32 bound",
@@ -603,7 +621,36 @@
     {
       "name": "place position at the int32 bounds",
       "document": [{ "match": { "class": "a" }, "place": [-2147483648, 2147483647, 800, 600] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
+    },
+    {
+      "name": "place position at the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [-1000000, "1000000", 800, 600] }],
       "valid": true
+    },
+    {
+      "name": "place position above the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [1000001, 0, 800, 600] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
+    },
+    {
+      "name": "place position below the frame limit",
+      "document": [{ "match": { "class": "a" }, "place": [0, "-1000001", 800, 600] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
+    },
+    {
+      "name": "place percentage that resolves to the frame limit on the probe workarea",
+      "document": [{ "match": { "class": "a" }, "place": [0, 0, "100000%", 600] }],
+      "valid": true
+    },
+    {
+      "name": "place percentage that resolves above the frame limit on the probe workarea",
+      "document": [{ "match": { "class": "a" }, "place": [0, 0, 800, "100001%"] }],
+      "valid": false,
+      "message": "rules[0].place: X is a number or left|center|right, Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage"
     },
     {
       "name": "place percentage that resolves above the int32 bound",
@@ -751,6 +798,12 @@
         "tokens": ["center", "center", "1001", "701"],
         "workarea": { "x": 100, "y": 50, "width": 800, "height": 600 },
         "rect": { "x": 0, "y": 0, "width": 1001, "height": 701 }
+      },
+      {
+        "name": "positions and sizes at the frame limit",
+        "tokens": ["-1000000", "1000000", "100000%", "1000000"],
+        "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 },
+        "rect": { "x": -1000000, "y": 1000000, "width": 1000000, "height": 1000000 }
       }
     ],
 
@@ -758,7 +811,10 @@
       { "name": "garbage width", "tokens": ["0", "0", "abc", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
       { "name": "zero width", "tokens": ["0", "0", "0", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
       { "name": "percentage flooring to zero", "tokens": ["0", "0", "1%", "100"], "workarea": { "x": 0, "y": 0, "width": 10, "height": 1000 } },
-      { "name": "percentage valid on the probe workarea, above the int32 bound on this one", "tokens": ["0", "0", "200000000%", "100"], "workarea": { "x": 0, "y": 0, "width": 1920, "height": 1000 } },
+      { "name": "percentage valid on the probe workarea, above the frame limit on this one", "tokens": ["0", "0", "100000%", "100"], "workarea": { "x": 0, "y": 0, "width": 1920, "height": 1000 } },
+      { "name": "width above the frame limit", "tokens": ["0", "0", "1000001", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
+      { "name": "X above the frame limit", "tokens": ["1000001", "0", "100", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
+      { "name": "Y below the frame limit", "tokens": ["0", "-1000001", "100", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
       { "name": "X keyword belonging to Y", "tokens": ["top", "top", "100", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
       { "name": "Y keyword belonging to X", "tokens": ["left", "left", "100", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
       { "name": "a percent sign with no digits", "tokens": ["0", "0", "%", "100"], "workarea": { "x": 0, "y": 0, "width": 1000, "height": 1000 } },
@@ -863,6 +919,21 @@
         "rect": { "x": -100, "y": -50, "width": 1001, "height": 701 }
       }
     ]
+  },
+
+  "frame_limit": {
+    "comment": [
+      "The largest position and the largest size of a frame request, in pixels:",
+      "a position is from -value to value, a size from 1 to value. FRAME_LIMIT",
+      "in rules-format.js and in cli/src/geometry.rs is this value.",
+      "",
+      "Mutter adds a position to a size in int32, so a value near the int32",
+      "bound overflows there. 1000000 is 30 times the 32767 pixels per axis",
+      "that mutter allows an X11 screen. Position plus size is at most 2000000,",
+      "and 8000000 at 4, the highest monitor scale: below 2^23, the range of",
+      "the 24.8 fixed-point coordinates of Wayland."
+    ],
+    "value": 1000000
   },
 
   "match": {

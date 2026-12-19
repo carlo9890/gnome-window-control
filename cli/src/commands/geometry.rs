@@ -20,7 +20,7 @@ use crate::commands::{
     self, primary_monitor, rect_json, take_flag, workarea_of, CLIENT_GRACE_SECONDS,
 };
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
-use crate::geometry::{self, Rect, TILE_USAGE};
+use crate::geometry::{self, Rect, FRAME_LIMIT, TILE_USAGE};
 use crate::model::{self, Ctx};
 use crate::selector;
 
@@ -45,28 +45,29 @@ fn tile_usage() -> String {
     format!("Usage: wctl tile <WINDOW> <position> [--json] [--settled]\n{TILE_USAGE}")
 }
 
-/// Parse a signed pixel coordinate.
+/// Parse a signed pixel coordinate within the frame limit.
 fn coordinate(token: &str, label: &str) -> Result<i32> {
     if !geometry::is_integer(token) {
         return Err(Fail::error(format!("{label} coordinate must be a number")));
     }
-    token
-        .parse::<i32>()
-        .map_err(|_| Fail::error(format!("{label} coordinate must be a number")))
+    geometry::frame_position(token).ok_or_else(|| {
+        Fail::error(format!(
+            "{label} coordinate must be from -{FRAME_LIMIT} to {FRAME_LIMIT}"
+        ))
+    })
 }
 
-/// Parse a pixel extent: a positive integer an i32 can hold.
+/// Parse a pixel extent: a positive integer within the frame limit.
 fn extent(token: &str, label: &str) -> Result<i32> {
     if !geometry::is_positive_integer(token) {
         return Err(Fail::error(format!("{label} must be a positive number")));
     }
-    token
-        .parse::<i32>()
-        .map_err(|_| Fail::error(format!("{label} must be a positive number")))
+    geometry::frame_size(token)
+        .ok_or_else(|| Fail::error(format!("{label} must be at most {FRAME_LIMIT}")))
 }
 
 /// Narrow a computed coordinate to the D-Bus argument type. Every token is
-/// parsed as i32, so only a sum of two extremes can leave the range.
+/// within the frame limit, so only an extreme workarea can leave the range.
 fn as_i32(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }

@@ -20,9 +20,9 @@ rule take four tokens, `X Y WIDTH HEIGHT`, relative to the workarea:
 
 | Token | Value |
 |-------|-------|
-| `X` | Pixels, which can be negative, or `left`, `center` or `right` |
-| `Y` | Pixels, which can be negative, or `top`, `center` or `bottom` |
-| `WIDTH`, `HEIGHT` | Positive pixels, or a percentage of the workarea, such as `50%` |
+| `X` | Pixels from -1000000 to 1000000, or `left`, `center` or `right` |
+| `Y` | Pixels from -1000000 to 1000000, or `top`, `center` or `bottom` |
+| `WIDTH`, `HEIGHT` | Pixels from 1 to 1000000, or a percentage of the workarea, such as `50%` |
 
 A keyword aligns the window by its size: `right` puts its right edge on the
 right edge of the workarea.

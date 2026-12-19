@@ -116,29 +116,40 @@ export function fitsMonitor(minWidth, monitorWidth) {
 // The same arithmetic as cli/src/geometry.rs, integer and truncating, so a
 // rule lands on the pixels `wctl place` and `wctl tile` would produce.
 
-// Every pixel value and index is bounded to a signed 32-bit integer: the type
-// mutter takes them as, and the bound cli/src/geometry.rs applies.
+// An index, a min_width and the number of a percentage are bounded to a signed
+// 32-bit integer: the type mutter takes an index as, and the bound
+// cli/src/rules.rs and cli/src/geometry.rs apply.
 const INT32_MAX = 2147483647;
-const INT32_MIN = -2147483648;
 
-// WIDTH/HEIGHT: positive pixels, or a percentage of the workarea that does not
-// floor to zero. Null when the token is neither.
+// The largest position and the largest size of a frame request, in pixels: a
+// position is from -FRAME_LIMIT to FRAME_LIMIT, a size from 1 to FRAME_LIMIT.
+// Mutter adds a position to a size in int32, so a value near the int32 bound
+// overflows there and the frame lands off every monitor.
+// "frame_limit" in tests/vectors/rules-spec.json holds the value and says why
+// this one; cli/src/geometry.rs applies it too. docs/specs/RULES-JSON.md,
+// docs/user-guide/concepts.md, docs/user-guide/dbus.md and the ERRORS block in
+// dbus-interface.js quote it.
+export const FRAME_LIMIT = 1000000;
+
+// WIDTH/HEIGHT: pixels, or a percentage of the workarea, from 1 to
+// FRAME_LIMIT pixels. Null when the token is neither.
 function resolvePlaceSize(token, baseSize) {
     if (/^[1-9][0-9]*$/.test(token))
-        return Number(token) <= INT32_MAX ? Number(token) : null;
+        return Number(token) <= FRAME_LIMIT ? Number(token) : null;
     const percent = /^([0-9]+)%$/.exec(token);
     if (percent && Number(percent[1]) <= INT32_MAX) {
         const value = Math.trunc(baseSize * Number(percent[1]) / 100);
-        return value > 0 && value <= INT32_MAX ? value : null;
+        return value > 0 && value <= FRAME_LIMIT ? value : null;
     }
     return null;
 }
 
-// X/Y: pixels, or one of the three alignment keywords of the axis resolved
-// against the workarea and the window's own size. Null for anything else.
+// X/Y: pixels from -FRAME_LIMIT to FRAME_LIMIT, or one of the three alignment
+// keywords of the axis resolved against the workarea and the window's own
+// size. Null for anything else.
 function resolvePlacePosition(token, keywords, workareaPos, workareaSize, windowSize) {
     if (/^-?[0-9]+$/.test(token))
-        return Number(token) >= INT32_MIN && Number(token) <= INT32_MAX ? Number(token) : null;
+        return Math.abs(Number(token)) <= FRAME_LIMIT ? Number(token) : null;
     const [start, center, end] = keywords;
     switch (token) {
     case start:

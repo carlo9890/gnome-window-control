@@ -35,6 +35,13 @@ impl From<(i32, i32, i32, i32)> for Rect {
     }
 }
 
+/// The largest position and the largest size of a frame request, in pixels: a
+/// position is from `-FRAME_LIMIT` to `FRAME_LIMIT`, a size from 1 to
+/// `FRAME_LIMIT`. The extension refuses a value outside it, as FRAME_LIMIT in
+/// rules-format.js says, so wctl refuses it first. `frame_limit` in
+/// `tests/vectors/rules-spec.json` holds the value and says why this one.
+pub const FRAME_LIMIT: i32 = 1_000_000;
+
 /// `^[1-9][0-9]*$`: the shape every positive count in the grammar takes.
 pub fn is_positive_integer(token: &str) -> bool {
     let mut chars = token.chars();
@@ -45,6 +52,26 @@ pub fn is_positive_integer(token: &str) -> bool {
 pub fn is_integer(token: &str) -> bool {
     let digits = token.strip_prefix('-').unwrap_or(token);
     !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A frame position in pixels: an integer from `-FRAME_LIMIT` to
+/// `FRAME_LIMIT`.
+pub fn frame_position(token: &str) -> Option<i32> {
+    if !is_integer(token) {
+        return None;
+    }
+    token
+        .parse()
+        .ok()
+        .filter(|value| (-FRAME_LIMIT..=FRAME_LIMIT).contains(value))
+}
+
+/// A frame size in pixels: an integer from 1 to `FRAME_LIMIT`.
+pub fn frame_size(token: &str) -> Option<i32> {
+    if !is_positive_integer(token) {
+        return None;
+    }
+    token.parse().ok().filter(|value| *value <= FRAME_LIMIT)
 }
 
 /// A WIDTH/HEIGHT token, parsed without a workarea.
@@ -71,16 +98,14 @@ fn zero_pixels(token: &str, label: &str) -> Fail {
     Fail::error(format!("{label} percentage resolves to 0 pixels: {token}"))
 }
 
-/// Literals and percentages are bounded to i32, the D-Bus type of the
-/// geometry arguments: a value that could not be sent as requested must not
-/// be reported as requested either.
+/// A literal is bounded to `FRAME_LIMIT`: a value the extension would refuse
+/// must not be reported as requested. The number of a percentage is bounded
+/// to i32, so its product with a workarea size fits i64.
 ///
 /// 0% is refused here, because it resolves to 0 pixels on every workarea.
 fn parse_place_size(token: &str, label: &str) -> Result<SizeToken> {
-    if is_positive_integer(token) {
-        if let Ok(value) = token.parse::<i32>() {
-            return Ok(SizeToken::Pixels(i64::from(value)));
-        }
+    if let Some(value) = frame_size(token) {
+        return Ok(SizeToken::Pixels(i64::from(value)));
     }
 
     if let Some(percent) = token.strip_suffix('%') {
@@ -97,10 +122,8 @@ fn parse_place_size(token: &str, label: &str) -> Result<SizeToken> {
 }
 
 fn parse_place_position(token: &str, axis: Axis) -> Result<PositionToken> {
-    if is_integer(token) {
-        if let Ok(value) = token.parse::<i32>() {
-            return Ok(PositionToken::Pixels(i64::from(value)));
-        }
+    if let Some(value) = frame_position(token) {
+        return Ok(PositionToken::Pixels(i64::from(value)));
     }
 
     match (axis, token) {
@@ -117,8 +140,8 @@ fn parse_place_position(token: &str, axis: Axis) -> Result<PositionToken> {
 }
 
 /// Resolve a WIDTH/HEIGHT token: absolute pixels, or a percentage of the
-/// workarea. There is no upper clamp (150% is allowed), but a percentage that
-/// floors to zero pixels is refused.
+/// workarea. A percentage above 100 is allowed, but one that floors to zero
+/// pixels or resolves above `FRAME_LIMIT` is refused.
 pub fn resolve_place_size(token: &str, base_size: i64, label: &str) -> Result<i64> {
     match parse_place_size(token, label)? {
         SizeToken::Pixels(value) => Ok(value),
@@ -127,7 +150,7 @@ pub fn resolve_place_size(token: &str, base_size: i64, label: &str) -> Result<i6
             let value = base_size * percent / 100;
             if value <= 0 {
                 Err(zero_pixels(token, label))
-            } else if value > i64::from(i32::MAX) {
+            } else if value > i64::from(FRAME_LIMIT) {
                 Err(invalid_size(token, label))
             } else {
                 Ok(value)
@@ -364,16 +387,18 @@ mod tests {
     }
 
     #[test]
-    fn place_size_is_bounded_to_the_wire_type() {
-        // A literal or a product that cannot be sent as i32 must not be
-        // reported as the requested size either. Unchecked, the first
-        // percentage's i64 product wraps to 1920 in a release build and gives
-        // width 19.
+    fn place_size_is_bounded_to_the_frame_limit() {
+        // A literal or a product above the frame limit must not be reported
+        // as the requested size. Unchecked, the first percentage's i64
+        // product wraps to 1920 in a release build and gives width 19.
         for token in [
             "4611686018427387905%",
             "9223372036854775807%",
             "200000000%",
             "9999999999",
+            "2147483647",
+            "1000001",
+            "52084%",
         ] {
             assert!(
                 resolve_place_size(token, 1920, "Width").is_err(),
@@ -381,18 +406,35 @@ mod tests {
             );
         }
         assert_eq!(
-            resolve_place_size("2147483647", 1920, "Width").unwrap(),
-            2147483647
+            resolve_place_size("1000000", 1920, "Width").unwrap(),
+            1000000
         );
+        // 52083% of 1920 is 999993 pixels, and 52084% is 1000012.
+        assert_eq!(resolve_place_size("52083%", 1920, "Width").unwrap(), 999993);
     }
 
     #[test]
-    fn place_position_literal_is_bounded_to_the_wire_type() {
-        assert!(resolve_place_position("9999999999", Axis::X, 0, 1920, 100).is_err());
-        assert!(resolve_place_position("-9999999999", Axis::Y, 0, 1080, 100).is_err());
+    fn place_position_literal_is_bounded_to_the_frame_limit() {
+        for token in [
+            "9999999999",
+            "-9999999999",
+            "2147483647",
+            "-2147483648",
+            "1000001",
+            "-1000001",
+        ] {
+            assert!(
+                resolve_place_position(token, Axis::X, 0, 1920, 100).is_err(),
+                "expected {token} to be refused"
+            );
+        }
         assert_eq!(
-            resolve_place_position("-2147483648", Axis::X, 0, 1920, 100).unwrap(),
-            -2147483648
+            resolve_place_position("1000000", Axis::X, 0, 1920, 100).unwrap(),
+            1000000
+        );
+        assert_eq!(
+            resolve_place_position("-1000000", Axis::Y, 0, 1080, 100).unwrap(),
+            -1000000
         );
     }
 
@@ -552,6 +594,18 @@ mod tests {
             (
                 ["0", "0", "50%", "9999999999"],
                 "Invalid HEIGHT: 9999999999. Use a positive number or percentage like 50%",
+            ),
+            (
+                ["0", "0", "1000001", "50%"],
+                "Invalid WIDTH: 1000001. Use a positive number or percentage like 50%",
+            ),
+            (
+                ["1000001", "0", "50%", "50%"],
+                "Invalid X position: 1000001. Use a number or left|center|right",
+            ),
+            (
+                ["0", "-1000001", "50%", "50%"],
+                "Invalid Y position: -1000001. Use a number or top|center|bottom",
             ),
             (
                 ["sideways", "top", "50%", "100%"],

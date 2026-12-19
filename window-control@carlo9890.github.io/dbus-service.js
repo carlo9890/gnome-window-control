@@ -7,7 +7,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
-import { matchPredicate } from './rules-format.js';
+import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
     SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, minimizeWindow, moveToMonitor,
     skipNextEffect, targetMonitor,
@@ -49,6 +49,26 @@ class NamedError extends Error {
     constructor(name, message) {
         super(message);
         this.dbusName = name;
+    }
+}
+
+// Mutter adds a position to a size in int32, so Move, Resize and MoveResize
+// refuse an argument beyond FRAME_LIMIT.
+function _checkPosition(method, x, y) {
+    if (Math.abs(x) > FRAME_LIMIT || Math.abs(y) > FRAME_LIMIT) {
+        throw new NamedError(DBUS_ERROR_INVALID_ARGS,
+            `${method}: x and y must be from -${FRAME_LIMIT} to ${FRAME_LIMIT}`);
+    }
+}
+
+function _checkSize(method, width, height) {
+    if (width <= 0 || height <= 0) {
+        throw new NamedError(DBUS_ERROR_INVALID_ARGS,
+            `${method}: width and height must be positive`);
+    }
+    if (width > FRAME_LIMIT || height > FRAME_LIMIT) {
+        throw new NamedError(DBUS_ERROR_INVALID_ARGS,
+            `${method}: width and height must be at most ${FRAME_LIMIT}`);
     }
 }
 
@@ -427,6 +447,7 @@ export class WindowControlService {
     MoveAsync([windowId, x, y], invocation) {
         console.debug(`[Window Control] Move(${windowId}, ${x}, ${y}) called`);
         this._namedErrorCall(invocation, 'Move', () => {
+            _checkPosition('Move', x, y);
             const win = this._geometryTarget(windowId, 'Move');
             const { width, height } = win.get_frame_rect();
             this._placer.place(win, () => this._placer.move(win, x, y),
@@ -442,10 +463,7 @@ export class WindowControlService {
     ResizeAsync([windowId, width, height], invocation) {
         console.debug(`[Window Control] Resize(${windowId}, ${width}, ${height}) called`);
         this._namedErrorCall(invocation, 'Resize', () => {
-            if (width <= 0 || height <= 0) {
-                throw new NamedError(DBUS_ERROR_INVALID_ARGS,
-                    'Resize: width and height must be positive');
-            }
+            _checkSize('Resize', width, height);
             const win = this._geometryTarget(windowId, 'Resize');
             this._placer.place(win, () => this._placer.resize(win, width, height), null, 'size');
             console.debug(`[Window Control] Resize(${windowId}) -> ok`);
@@ -457,10 +475,8 @@ export class WindowControlService {
     MoveResizeAsync([windowId, x, y, width, height], invocation) {
         console.debug(`[Window Control] MoveResize(${windowId}, ${x}, ${y}, ${width}, ${height}) called`);
         this._namedErrorCall(invocation, 'MoveResize', () => {
-            if (width <= 0 || height <= 0) {
-                throw new NamedError(DBUS_ERROR_INVALID_ARGS,
-                    'MoveResize: width and height must be positive');
-            }
+            _checkPosition('MoveResize', x, y);
+            _checkSize('MoveResize', width, height);
             const win = this._geometryTarget(windowId, 'MoveResize');
             const rect = { x, y, width, height };
             this._placer.place(win, () => this._placer.moveResizeFrame(win, rect), targetMonitor(win, rect));

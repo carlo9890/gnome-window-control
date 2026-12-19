@@ -24,7 +24,7 @@ const format = await import(
     GLib.filename_to_uri(`${ROOT}/window-control@carlo9890.github.io/rules-format.js`, null));
 const {
     compileRules, resolvePlaceRect, tileRect, centerRect, matchPredicate, fitsMonitor, nextWidePosition,
-    isDropInName, dropInNames, TILE_CELLS,
+    isDropInName, dropInNames, TILE_CELLS, FRAME_LIMIT,
 } = format;
 
 const [, bytes] = GLib.file_get_contents(`${ROOT}/tests/vectors/rules-spec.json`);
@@ -97,6 +97,11 @@ for (const vector of VECTORS.geometry.place_invalid) {
     check(`place invalid: ${vector.name}`, actual === null,
         `expected null, got ${showRect(actual)}`);
 }
+
+// -- the frame limit: tests/vectors/rules-spec.json "frame_limit" -----------
+
+check('frame limit: FRAME_LIMIT is the value of the vectors', FRAME_LIMIT === VECTORS.frame_limit.value,
+    `expected ${VECTORS.frame_limit.value}, got ${FRAME_LIMIT}`);
 
 // -- geometry: tile --------------------------------------------------------
 
