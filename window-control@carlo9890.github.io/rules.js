@@ -37,8 +37,8 @@ const PLACES_BEFORE_FIRST_FRAME = Meta.WindowConfig !== undefined &&
 // no Meta.is_wayland_compositor().
 const STAGE_ALWAYS_LOGICAL = Number.parseInt(Config.PACKAGE_VERSION) >= 50;
 
-function ruleName(rule) {
-    return `${rule.source} rules[${rule.index}]`;
+function logRule(rule, win, outcome) {
+    console.debug(`[Window Control] ${rule.source} rules[${rule.index}] -> ${win.get_id()}: ${outcome}`);
 }
 
 export class WindowRules {
@@ -413,7 +413,7 @@ export class WindowRules {
         config.set_position(target.x, target.y);
         config.set_size(target.width, target.height);
         this._tracked.get(win).headStart = { rule, monitor };
-        console.debug(`[Window Control] ${ruleName(rule)} -> ${win.get_id()}: ${rule.geometry.kind} set before the first frame`);
+        logRule(rule, win, `${rule.geometry.kind} set before the first frame`);
     }
 
     _evaluate(win) {
@@ -475,30 +475,29 @@ export class WindowRules {
     // mutter appends one workspace and moves the window there; it creates none
     // between, so the window does not land on the rule's index.
     _apply(win, rule, headStartMonitor, again = false) {
-        const id = win.get_id();
         // A load between the match and this call has decided the open
         // windows already; a rule it dropped makes no overlay.
         if (rule.overlay && this._rules.includes(rule))
             this._overlays.add(win);
         if (rule.workspace !== null) {
             if (again && rule.workspace >= global.workspace_manager.get_n_workspaces())
-                console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: no such workspace, skipped`);
+                logRule(rule, win, 'no such workspace, skipped');
             else
                 win.change_workspace_by_index(rule.workspace, true);
         }
         if (rule.monitor !== null) {
             if (rule.monitor >= global.display.get_n_monitors()) {
-                console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: no such monitor, skipped`);
+                logRule(rule, win, 'no such monitor, skipped');
                 return;
             }
             moveToMonitor(win, this._placer, rule.monitor);
         }
         if (!rule.geometry) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: applied`);
+            logRule(rule, win, 'applied');
             return;
         }
         if (win.is_fullscreen()) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: fullscreen, geometry skipped`);
+            logRule(rule, win, 'fullscreen, geometry skipped');
             return;
         }
         // A maximized window is restored first (see WindowPlacer); the frame
@@ -508,15 +507,14 @@ export class WindowRules {
     }
 
     _placeFrame(win, rule, headStartMonitor) {
-        const id = win.get_id();
         const workarea = workareaOf(win, rule.monitor ?? headStartMonitor ?? win.get_monitor());
         const target = this._resolve(rule.geometry, win, workarea);
         if (!target) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: resolves to nothing on this workarea, skipped`);
+            logRule(rule, win, 'resolves to nothing on this workarea, skipped');
             return;
         }
         this._placer.moveResizeFrame(win, target);
-        console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: ${rule.geometry.kind} applied`);
+        logRule(rule, win, `${rule.geometry.kind} applied`);
     }
 
     _resolve(geometry, win, workarea) {
