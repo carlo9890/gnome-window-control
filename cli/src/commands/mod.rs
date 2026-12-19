@@ -72,12 +72,8 @@ pub fn rect_json(rect: Rect) -> Value {
 /// hold. `label` is "Workspace" or "Monitor" and names the index in the
 /// message the suites pin.
 pub fn index(token: &str, label: &str) -> Result<i32> {
-    if !crate::selector::is_window_id(token) {
-        return Err(Fail::error(format!("{label} index must be a number")));
-    }
-    token
-        .parse::<i32>()
-        .map_err(|_| Fail::error(format!("{label} index must be a number")))
+    crate::selector::parse_digits(token)
+        .ok_or_else(|| Fail::error(format!("{label} index must be a number")))
 }
 
 /// Seconds the client waits beyond the extension's own timeout, as a guard

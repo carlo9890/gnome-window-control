@@ -9,6 +9,7 @@
 //! a usage error never needs the extension.
 
 use std::fmt;
+use std::str::FromStr;
 
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
 use crate::model::{self, Ctx, Window};
@@ -56,24 +57,24 @@ pub fn is_window_id(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|c| c.is_ascii_digit())
 }
 
-pub fn validate_id(token: &str) -> Result<u64> {
+/// The number a run of ASCII digits holds, or None for any other token and for
+/// a number `T` cannot hold. `str::parse` alone also takes a sign.
+pub fn parse_digits<T: FromStr>(token: &str) -> Option<T> {
     if !is_window_id(token) {
-        return Err(Fail::error("Window ID must be a number"));
+        return None;
     }
-    token
-        .parse::<u64>()
-        .map_err(|_| Fail::error("Window ID must be a number"))
+    token.parse().ok()
+}
+
+pub fn validate_id(token: &str) -> Result<u64> {
+    parse_digits(token).ok_or_else(|| Fail::error("Window ID must be a number"))
 }
 
 /// A process ID: a positive integer an i32 can hold, which is what the
 /// extension's `i` argument carries and what `_matchPredicate` accepts.
 pub fn validate_pid(token: &str) -> Result<i32> {
-    let pid = if is_window_id(token) {
-        token.parse::<i32>().ok()
-    } else {
-        None
-    };
-    pid.filter(|pid| *pid > 0)
+    parse_digits(token)
+        .filter(|pid| *pid > 0)
         .ok_or_else(|| Fail::error("PID must be a number"))
 }
 
