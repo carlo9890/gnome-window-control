@@ -72,26 +72,20 @@ const PROBE_WORKAREA = { x: 0, y: 0, width: 1000, height: 1000 };
 // a pid that is not a positive integer: get_pid() is 0 for an unknown client
 // pid. The window is duck-typed, which keeps this file free of gi://Meta.
 export function matchPredicate(kind, value) {
+    if (value === '' && kind !== 'class' && kind !== 'title')
+        return null;
     switch (kind) {
     case 'class':
         return w => w.get_wm_class() === value;
     case 'title':
         return w => w.get_title() === value;
     case 'substring':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').includes(value);
     case 'prefix':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').startsWith(value);
     case 'suffix':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').endsWith(value);
     case 'class_prefix':
-        if (value === '')
-            return null;
         return w => (w.get_wm_class() || '').startsWith(value);
     case 'pid': {
         if (!/^[0-9]+$/.test(value))
