@@ -629,6 +629,11 @@ fn compile_text(
     Ok((raw, compiled))
 }
 
+/// The document as `list --json` and `--dry-run` print it and a write stores it.
+fn pretty(document: &[Value]) -> Result<String> {
+    serde_json::to_string_pretty(document).map_err(|e| Fail::error(e.to_string()))
+}
+
 /// Write the document, atomically.
 ///
 /// Serialise to a temp file in the SAME directory and rename over the target.
@@ -649,10 +654,7 @@ fn compile_text(
 /// and a write in place that fails half way leaves both names cut off. A
 /// drop-in is always renamed, as docs/specs/RULES-JSON.md requires.
 fn write_atomically(path: &Path, document: &[Value], links: Links) -> Result<()> {
-    let text = format!(
-        "{}\n",
-        serde_json::to_string_pretty(document).map_err(|e| Fail::error(e.to_string()))?
-    );
+    let text = format!("{}\n", pretty(document)?);
     let Ok(link) = std::fs::read_link(path) else {
         return replace_file(path, &text, links);
     };
@@ -791,10 +793,7 @@ fn list(args: &[String]) -> Result<()> {
         // The file unchanged, the way `list --json` and `info --json` emit the
         // extension's document unchanged.
         let (raw, _) = load(&rules_path(file)?)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&raw).map_err(|e| Fail::error(e.to_string()))?
-        );
+        println!("{}", pretty(&raw)?);
         return Ok(());
     }
 
@@ -1302,10 +1301,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     }
 
     if dry_run {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&candidate).map_err(|e| Fail::error(e.to_string()))?
-        );
+        println!("{}", pretty(&candidate)?);
         return Ok(());
     }
 
@@ -1340,10 +1336,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     raw.remove(index);
     if dry_run {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&raw).map_err(|e| Fail::error(e.to_string()))?
-        );
+        println!("{}", pretty(&raw)?);
         return Ok(());
     }
     write_atomically(&path, &raw, target.links())?;
