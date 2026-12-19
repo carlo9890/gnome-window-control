@@ -112,13 +112,11 @@ impl Placement {
     /// `resolve-place` and `place --json` cannot describe the same placement
     /// differently. `window_id` is inserted first for readability; with
     /// serde_json's preserve_order the rest keep the order `document()` set.
-    fn outcome(
-        &self,
-        id: u64,
-        placed: bool,
-        settle: Option<Settle>,
-        message: Option<&str>,
-    ) -> Value {
+    ///
+    /// `report_placement` adds the settle fields only with --settled, so a
+    /// caller can tell "the frame did not settle" from "nobody waited for it
+    /// to".
+    fn outcome(&self, id: u64, placed: bool) -> Value {
         let mut doc = serde_json::json!({ "window_id": id });
         if let Some(fields) = self.document().as_object() {
             for (key, value) in fields {
@@ -126,31 +124,8 @@ impl Placement {
             }
         }
         doc["placed"] = Value::Bool(placed);
-        // The settle fields appear only with --settled, so a caller can tell
-        // "the frame did not settle" from "nobody waited for it to".
-        if let Some(settle) = settle {
-            match settle {
-                Settle::Observed(rect) => {
-                    doc["settled"] = Value::Bool(true);
-                    doc["observed"] = rect_json(rect);
-                }
-                Settle::Unsettled => doc["settled"] = Value::Bool(false),
-            }
-        }
-        if let Some(message) = message {
-            doc["message"] = Value::String(message.to_string());
-        }
         doc
     }
-}
-
-/// The outcome of a `--settled` wait.
-#[derive(Clone, Copy)]
-enum Settle {
-    /// The frame stopped changing, and this is where it stopped.
-    Observed(Rect),
-    /// It was still moving when the wait gave up.
-    Unsettled,
 }
 
 /// How long a frame must hold still before `--settled` calls it settled.
@@ -208,13 +183,15 @@ fn report_placement(
         if !json_output || !matches!(failure.code(), EXIT_NOT_FOUND | EXIT_REFUSED) {
             return Err(failure);
         }
-        let document = placement.outcome(id, false, None, Some(&failure.to_string()));
+        let mut document = placement.outcome(id, false);
+        document["message"] = Value::String(failure.to_string());
         return Err(Fail::plain(document.to_string()).with_code(failure.code()));
     }
 
+    let mut document = placement.outcome(id, true);
     if !settled {
         if json_output {
-            println!("{}", placement.outcome(id, true, None, None));
+            println!("{document}");
         } else {
             println!("{success}");
         }
@@ -226,10 +203,9 @@ fn report_placement(
     match settle(ctx, id, SETTLE_BOUND) {
         Ok(observed) => {
             if json_output {
-                println!(
-                    "{}",
-                    placement.outcome(id, true, Some(Settle::Observed(observed)), None)
-                );
+                document["settled"] = Value::Bool(true);
+                document["observed"] = rect_json(observed);
+                println!("{document}");
             } else {
                 println!("{success}");
                 println!(
@@ -249,14 +225,9 @@ fn report_placement(
                 println!("{success}");
                 return Err(failure);
             }
-            let document = placement.outcome(
-                id,
-                true,
-                Some(Settle::Unsettled),
-                Some(&failure.to_string()),
-            );
-            let code = failure.code();
-            Err(Fail::plain(document.to_string()).with_code(code))
+            document["settled"] = Value::Bool(false);
+            document["message"] = Value::String(failure.to_string());
+            Err(Fail::plain(document.to_string()).with_code(failure.code()))
         }
     }
 }
