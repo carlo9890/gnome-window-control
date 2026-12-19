@@ -37,8 +37,8 @@ const PLACES_BEFORE_FIRST_FRAME = Meta.WindowConfig !== undefined &&
 // no Meta.is_wayland_compositor().
 const STAGE_ALWAYS_LOGICAL = Number.parseInt(Config.PACKAGE_VERSION) >= 50;
 
-function ruleName(rule) {
-    return `${rule.source} rules[${rule.index}]`;
+function logRule(rule, win, outcome) {
+    console.debug(`[Window Control] ${rule.source} rules[${rule.index}] -> ${win.get_id()}: ${outcome}`);
 }
 
 export class WindowRules {
@@ -224,8 +224,7 @@ export class WindowRules {
             const entry = this._tracked.get(win);
             if (entry ? !entry.shown : looksUnmapped(win))
                 continue;
-            const index = this._winningIndex(win);
-            if (index >= 0 && this._rules[index].overlay)
+            if (this._winningRule(win)?.overlay)
                 this._overlays.add(win);
             else
                 this._overlays.remove(win);
@@ -244,11 +243,10 @@ export class WindowRules {
         for (const win of only ? [only] : global.display.list_all_windows()) {
             if (this._tracked.has(win) || isUnshown(win))
                 continue;
-            const index = this._winningIndex(win);
-            const rule = this._rules[index];
+            const rule = this._winningRule(win);
             if (!rule?.overlay)
                 this._overlays.remove(win);
-            if (index < 0)
+            if (!rule)
                 continue;
             this._apply(win, rule, null, true);
             applied++;
@@ -345,12 +343,13 @@ export class WindowRules {
     // rule that took the head start, the monitor that head start resolved
     // against; else `fallbackMonitor`, the one the window is on or will be
     // shown on. So the monitor tested is the monitor the rule is placed on.
-    _matchIndex(win, fallbackMonitor, headStart = null) {
+    // Null when no rule matches.
+    _matchingRule(win, fallbackMonitor, headStart = null) {
         const resolvesAgainst = rule =>
             rule.monitor ?? (rule === headStart?.rule ? headStart.monitor : fallbackMonitor);
         const fits = rule => rule.minWidth === null ||
             fitsMonitor(rule.minWidth, this._monitorWidth(resolvesAgainst(rule)));
-        return this._rules.findIndex(rule => rule.predicates.every(p => p(win)) && fits(rule));
+        return this._rules.find(rule => rule.predicates.every(p => p(win)) && fits(rule)) ?? null;
     }
 
     _monitorExists(monitor) {
@@ -375,9 +374,9 @@ export class WindowRules {
         return this._overlays.has(win);
     }
 
-    _winningIndex(win, headStart = null) {
+    _winningRule(win, headStart = null) {
         return win.get_window_type() === Meta.WindowType.NORMAL
-            ? this._matchIndex(win, win.get_monitor(), headStart) : -1;
+            ? this._matchingRule(win, win.get_monitor(), headStart) : null;
     }
 
     // Put the rule's frame into the window's initial configuration: mutter
@@ -402,11 +401,8 @@ export class WindowRules {
         // derive one from yet.
         const predicted = win.get_transient_for()?.get_monitor() ??
             global.display.get_current_monitor();
-        const index = this._matchIndex(win, predicted);
-        if (index < 0)
-            return;
-        const rule = this._rules[index];
-        if (!rule.geometry || rule.geometry.kind === 'center')
+        const rule = this._matchingRule(win, predicted);
+        if (!rule?.geometry || rule.geometry.kind === 'center')
             return;
         const monitor = rule.monitor ?? predicted;
         if (!this._monitorExists(monitor))
@@ -417,7 +413,7 @@ export class WindowRules {
         config.set_position(target.x, target.y);
         config.set_size(target.width, target.height);
         this._tracked.get(win).headStart = { rule, monitor };
-        console.debug(`[Window Control] ${ruleName(rule)} -> ${win.get_id()}: ${rule.geometry.kind} set before the first frame`);
+        logRule(rule, win, `${rule.geometry.kind} set before the first frame`);
     }
 
     _evaluate(win) {
@@ -432,9 +428,8 @@ export class WindowRules {
         // A shown window that is not NORMAL matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it
         // still gets the rule, and one after it cannot move the window.
-        const index = this._winningIndex(win, entry.headStart);
-        if (index >= 0) {
-            const rule = this._rules[index];
+        const rule = this._winningRule(win, entry.headStart);
+        if (rule) {
             // A rule that took the head start resolves against the same
             // monitor again: literal coordinates can have put the frame on
             // another one, and its workarea would resize the window.
@@ -480,30 +475,29 @@ export class WindowRules {
     // mutter appends one workspace and moves the window there; it creates none
     // between, so the window does not land on the rule's index.
     _apply(win, rule, headStartMonitor, again = false) {
-        const id = win.get_id();
         // A load between the match and this call has decided the open
         // windows already; a rule it dropped makes no overlay.
         if (rule.overlay && this._rules.includes(rule))
             this._overlays.add(win);
         if (rule.workspace !== null) {
             if (again && rule.workspace >= global.workspace_manager.get_n_workspaces())
-                console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: no such workspace, skipped`);
+                logRule(rule, win, 'no such workspace, skipped');
             else
                 win.change_workspace_by_index(rule.workspace, true);
         }
         if (rule.monitor !== null) {
             if (rule.monitor >= global.display.get_n_monitors()) {
-                console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: no such monitor, skipped`);
+                logRule(rule, win, 'no such monitor, skipped');
                 return;
             }
             moveToMonitor(win, this._placer, rule.monitor);
         }
         if (!rule.geometry) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: applied`);
+            logRule(rule, win, 'applied');
             return;
         }
         if (win.is_fullscreen()) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: fullscreen, geometry skipped`);
+            logRule(rule, win, 'fullscreen, geometry skipped');
             return;
         }
         // A maximized window is restored first (see WindowPlacer); the frame
@@ -513,15 +507,14 @@ export class WindowRules {
     }
 
     _placeFrame(win, rule, headStartMonitor) {
-        const id = win.get_id();
         const workarea = workareaOf(win, rule.monitor ?? headStartMonitor ?? win.get_monitor());
         const target = this._resolve(rule.geometry, win, workarea);
         if (!target) {
-            console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: resolves to nothing on this workarea, skipped`);
+            logRule(rule, win, 'resolves to nothing on this workarea, skipped');
             return;
         }
         this._placer.moveResizeFrame(win, target);
-        console.debug(`[Window Control] ${ruleName(rule)} -> ${id}: ${rule.geometry.kind} applied`);
+        logRule(rule, win, `${rule.geometry.kind} applied`);
     }
 
     _resolve(geometry, win, workarea) {

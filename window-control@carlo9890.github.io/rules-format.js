@@ -72,26 +72,20 @@ const PROBE_WORKAREA = { x: 0, y: 0, width: 1000, height: 1000 };
 // a pid that is not a positive integer: get_pid() is 0 for an unknown client
 // pid. The window is duck-typed, which keeps this file free of gi://Meta.
 export function matchPredicate(kind, value) {
+    if (value === '' && kind !== 'class' && kind !== 'title')
+        return null;
     switch (kind) {
     case 'class':
         return w => w.get_wm_class() === value;
     case 'title':
         return w => w.get_title() === value;
     case 'substring':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').includes(value);
     case 'prefix':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').startsWith(value);
     case 'suffix':
-        if (value === '')
-            return null;
         return w => (w.get_title() || '').endsWith(value);
     case 'class_prefix':
-        if (value === '')
-            return null;
         return w => (w.get_wm_class() || '').startsWith(value);
     case 'pid': {
         if (!/^[0-9]+$/.test(value))
@@ -237,6 +231,60 @@ function compileIndex(rule, key, label) {
     return value;
 }
 
+function compileMatch(match, label) {
+    if (!isPlainObject(match))
+        throw new Error(`${label}.match: must be an object`);
+    const predicates = [];
+    let minWidth = null;
+    for (const [key, value] of Object.entries(match)) {
+        if (key === MIN_WIDTH_KEY) {
+            if (!isIntegerFrom(value, 1))
+                throw new Error(`${label}.match.${key}: must be a positive integer`);
+            minWidth = value;
+            continue;
+        }
+        if (!Object.hasOwn(MATCH_KINDS, key))
+            throw new Error(`${label}.match.${shownKey(key)}: unknown key (use ${ALL_MATCH_KEY_NAMES})`);
+        if (typeof value !== 'string')
+            throw new Error(`${label}.match.${key}: must be a string`);
+        // matchPredicate accepts an empty class or title, but such a rule
+        // silently never fires, so refuse it here with a message.
+        if (value === '')
+            throw new Error(`${label}.match.${key}: must not be empty`);
+        predicates.push(matchPredicate(MATCH_KINDS[key], value));
+    }
+    if (predicates.length === 0)
+        throw new Error(`${label}.match: must name at least one of ${MATCH_KEY_NAMES}`);
+    return { predicates, minWidth };
+}
+
+// What the rule's place, tile or center asks for, or null without one.
+function compileGeometry(rule, label) {
+    if (['place', 'tile', 'center'].filter(key => key in rule).length > 1)
+        throw new Error(`${label}: place, tile and center are mutually exclusive`);
+    if ('place' in rule) {
+        const tokens = rule.place;
+        if (!Array.isArray(tokens) || tokens.length !== 4)
+            throw new Error(`${label}.place: must be [X, Y, WIDTH, HEIGHT]`);
+        if (!resolvePlaceRect(tokens, PROBE_WORKAREA)) {
+            throw new Error(`${label}.place: X is a number or left|center|right, ` +
+                'Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage');
+        }
+        return { kind: 'place', tokens };
+    }
+    if ('tile' in rule) {
+        if (typeof rule.tile !== 'string' || !Object.hasOwn(TILE_CELLS, rule.tile))
+            throw new Error(`${label}.tile: must be one of ${Object.keys(TILE_CELLS).join(', ')}`);
+        return { kind: 'tile', position: rule.tile };
+    }
+    if ('center' in rule) {
+        if (!CENTER_AXES.includes(rule.center))
+            throw new Error(`${label}.center: must be one of ${CENTER_AXES.join(', ')}`);
+        return { kind: 'center', axis: rule.center };
+    }
+    return null;
+}
+
 // Turn one rule into predicates and an action, or throw with a message that
 // names the offending key.
 function compileRule(rule, index) {
@@ -248,54 +296,8 @@ function compileRule(rule, index) {
             throw new Error(`${label}.${shownKey(key)}: unknown key (use ${RULE_KEYS.join(', ')})`);
     }
 
-    if (!isPlainObject(rule.match))
-        throw new Error(`${label}.match: must be an object`);
-    const predicates = [];
-    let minWidth = null;
-    for (const [key, value] of Object.entries(rule.match)) {
-        if (key === MIN_WIDTH_KEY) {
-            if (!isIntegerFrom(value, 1))
-                throw new Error(`${label}.match.${key}: must be a positive integer`);
-            minWidth = value;
-            continue;
-        }
-        if (!Object.hasOwn(MATCH_KINDS, key))
-            throw new Error(`${label}.match.${shownKey(key)}: unknown key (use ${ALL_MATCH_KEY_NAMES})`);
-        const kind = MATCH_KINDS[key];
-        if (typeof value !== 'string')
-            throw new Error(`${label}.match.${key}: must be a string`);
-        // matchPredicate accepts an empty class or title, but such a rule
-        // silently never fires, so refuse it here with a message.
-        if (value === '')
-            throw new Error(`${label}.match.${key}: must not be empty`);
-        predicates.push(matchPredicate(kind, value));
-    }
-    if (predicates.length === 0)
-        throw new Error(`${label}.match: must name at least one of ${MATCH_KEY_NAMES}`);
-
-    const actions = ['place', 'tile', 'center'].filter(key => key in rule);
-    if (actions.length > 1)
-        throw new Error(`${label}: place, tile and center are mutually exclusive`);
-    let geometry = null;
-    if ('place' in rule) {
-        const tokens = rule.place;
-        if (!Array.isArray(tokens) || tokens.length !== 4)
-            throw new Error(`${label}.place: must be [X, Y, WIDTH, HEIGHT]`);
-        if (!resolvePlaceRect(tokens, PROBE_WORKAREA)) {
-            throw new Error(`${label}.place: X is a number or left|center|right, ` +
-                'Y a number or top|center|bottom, WIDTH and HEIGHT a positive number or a percentage');
-        }
-        geometry = { kind: 'place', tokens };
-    } else if ('tile' in rule) {
-        if (typeof rule.tile !== 'string' || !Object.hasOwn(TILE_CELLS, rule.tile))
-            throw new Error(`${label}.tile: must be one of ${Object.keys(TILE_CELLS).join(', ')}`);
-        geometry = { kind: 'tile', position: rule.tile };
-    } else if ('center' in rule) {
-        if (!CENTER_AXES.includes(rule.center))
-            throw new Error(`${label}.center: must be one of ${CENTER_AXES.join(', ')}`);
-        geometry = { kind: 'center', axis: rule.center };
-    }
-
+    const { predicates, minWidth } = compileMatch(rule.match, label);
+    const geometry = compileGeometry(rule, label);
     const workspace = compileIndex(rule, 'workspace', label);
     const monitor = compileIndex(rule, 'monitor', label);
     if ('overlay' in rule && typeof rule.overlay !== 'boolean')
