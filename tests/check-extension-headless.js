@@ -1873,6 +1873,16 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
+        keybindings._tile('tile-left', win, 'left');
+        service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
+        service.MoveAsync([60, 5, 6], invocation());
+        service.MoveToMonitor(60, 0);
+        moves = await settle();
+        check('MoveToMonitor keeps a pending Move to that monitor made after a MoveResize to another one',
+            moves === '[[2000,100,800,600],[5,6]]', `${showMonitorMoves()}, moves ${moves}`);
+        toMonitor0();
+
+        maximize();
         service.applyRulesToAll(() => {});
         service.MoveToMonitor(60, 1);
         moves = await settle();
