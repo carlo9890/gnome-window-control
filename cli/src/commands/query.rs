@@ -309,42 +309,8 @@ pub fn version(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         "min_extension": crate::MIN_EXTENSION_VERSION,
     });
 
-    match ctx.bus.get_version() {
-        Ok(loaded) => {
-            let compatible = in_version_range(
-                &loaded,
-                crate::MIN_EXTENSION_VERSION,
-                crate::EXPECTED_EXTENSION_VERSION,
-            );
-            document["extension"] = Value::String(loaded);
-            document["compatible"] = Value::Bool(compatible);
-            // The capability names, not the number: see
-            // docs/decisions/0008-a-client-learns-what-the-extension-supports-from-a-capability-name.md.
-            // An extension too old to serve the method reports none.
-            match ctx.bus.capabilities_of_answering() {
-                Ok(names) => {
-                    document["capabilities"] =
-                        Value::Array(names.into_iter().map(Value::String).collect());
-                }
-                Err(failure) => {
-                    document["capabilities"] = Value::Null;
-                    document["message"] = Value::String(failure.to_string());
-                    return Err(Fail::plain(document.to_string()).with_code(failure.code()));
-                }
-            }
-            if compatible {
-                println!("{document}");
-                return Ok(());
-            }
-            document["message"] = Value::String(format!(
-                "wctl {} works with extension versions {} to {}. Install a matching \
-                 extension and restart GNOME Shell (log out and back in on Wayland).",
-                crate::VERSION,
-                crate::MIN_EXTENSION_VERSION,
-                crate::EXPECTED_EXTENSION_VERSION
-            ));
-            Err(Fail::plain(document.to_string()).with_code(EXIT_NO_EXTENSION))
-        }
+    let loaded = match ctx.bus.get_version() {
+        Ok(loaded) => loaded,
         // Not running, or too old to answer GetVersion at all -- which is the
         // very state this command exists to name. Still a document, so a caller
         // parses one shape on every outcome.
@@ -352,9 +318,41 @@ pub fn version(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             document["extension"] = Value::Null;
             document["compatible"] = Value::Bool(false);
             document["message"] = Value::String(failure.to_string());
-            Err(Fail::plain(document.to_string()).with_code(failure.code()))
+            return Err(Fail::plain(document.to_string()).with_code(failure.code()));
+        }
+    };
+    let compatible = in_version_range(
+        &loaded,
+        crate::MIN_EXTENSION_VERSION,
+        crate::EXPECTED_EXTENSION_VERSION,
+    );
+    document["extension"] = Value::String(loaded);
+    document["compatible"] = Value::Bool(compatible);
+
+    // The capability names, not the number: see
+    // docs/decisions/0008-a-client-learns-what-the-extension-supports-from-a-capability-name.md.
+    // An extension too old to serve the method reports none.
+    match ctx.bus.capabilities_of_answering() {
+        Ok(names) => document["capabilities"] = Value::from(names),
+        Err(failure) => {
+            document["capabilities"] = Value::Null;
+            document["message"] = Value::String(failure.to_string());
+            return Err(Fail::plain(document.to_string()).with_code(failure.code()));
         }
     }
+
+    if !compatible {
+        document["message"] = Value::String(format!(
+            "wctl {} works with extension versions {} to {}. Install a matching \
+             extension and restart GNOME Shell (log out and back in on Wayland).",
+            crate::VERSION,
+            crate::MIN_EXTENSION_VERSION,
+            crate::EXPECTED_EXTENSION_VERSION
+        ));
+        return Err(Fail::plain(document.to_string()).with_code(EXIT_NO_EXTENSION));
+    }
+    println!("{document}");
+    Ok(())
 }
 
 /// True when `loaded` is an integer version from `min` to `max`, both included.
