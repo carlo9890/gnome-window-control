@@ -443,56 +443,44 @@ fn no_file_line(path: &Path) -> String {
     format!("No rules file at {}; no rules are loaded", path.display())
 }
 
+/// The `check --json` document of one file, from what loading it produced.
+fn check_report(path: &Path, rules: &Result<Option<RuleFile>>) -> Value {
+    let path = path.display().to_string();
+    match rules {
+        Ok(None) => serde_json::json!({
+            "path": path,
+            "exists": false,
+            "valid": true,
+            "rules": 0,
+        }),
+        Ok(Some(file)) => serde_json::json!({
+            "path": path,
+            "exists": true,
+            "valid": true,
+            "rules": file.compiled.len(),
+        }),
+        Err(failure) => serde_json::json!({
+            "path": path,
+            "exists": true,
+            "valid": false,
+            "error": failure.to_string(),
+        }),
+    }
+}
+
 /// `check` of one file, from what loading it produced.
 fn check_file(path: &Path, rules: Result<Option<RuleFile>>, json: bool) -> Result<()> {
-    let report_invalid = |message: String| -> Fail {
-        if json {
-            Fail::plain(
-                serde_json::json!({
-                    "path": path.display().to_string(),
-                    "exists": true,
-                    "valid": false,
-                    "error": message,
-                })
-                .to_string(),
-            )
-        } else {
-            Fail::error(message)
-        }
-    };
-
-    let compiled = match rules {
-        Err(failure) => return Err(report_invalid(failure.to_string())),
-        Ok(None) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "path": path.display().to_string(),
-                        "exists": false,
-                        "valid": true,
-                        "rules": 0,
-                    })
-                );
-            } else {
-                println!("{}", no_file_line(path));
-            }
-            return Ok(());
-        }
-        Ok(Some(file)) => file.compiled,
-    };
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "path": path.display().to_string(),
-                "exists": true,
-                "valid": true,
-                "rules": compiled.len(),
-            })
-        );
-    } else {
-        println!("{}", valid_line(path, compiled.len()));
+        let report = check_report(path, &rules).to_string();
+        if rules.is_err() {
+            return Err(Fail::plain(report));
+        }
+        println!("{report}");
+        return Ok(());
+    }
+    match rules? {
+        None => println!("{}", no_file_line(path)),
+        Some(file) => println!("{}", valid_line(path, file.compiled.len())),
     }
     Ok(())
 }
@@ -508,38 +496,7 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
     let mut report = Value::Null;
     let mut drop_in_reports = Vec::new();
     for (source, rules) in order {
-        let path = source.path.display().to_string();
-        let mut entry = match rules {
-            Ok(None) => {
-                if !json {
-                    println!("No rules file at {path}");
-                }
-                serde_json::json!({"path": path, "exists": false, "valid": true, "rules": 0})
-            }
-            Ok(Some(file)) => {
-                if !json {
-                    println!("{}", valid_line(&source.path, file.compiled.len()));
-                }
-                let entry = serde_json::json!({
-                    "path": path,
-                    "exists": true,
-                    "valid": true,
-                    "rules": file.compiled.len(),
-                });
-                loaded.push(file);
-                entry
-            }
-            Err(failure) => {
-                let entry = serde_json::json!({
-                    "path": path,
-                    "exists": true,
-                    "valid": false,
-                    "error": failure.to_string(),
-                });
-                errors.push(failure.to_string());
-                entry
-            }
-        };
+        let mut entry = check_report(&source.path, &rules);
         if source.name.is_none() {
             report = entry;
         } else {
@@ -548,6 +505,20 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
                 fields.remove("exists");
             }
             drop_in_reports.push(entry);
+        }
+        match rules {
+            Ok(None) => {
+                if !json {
+                    println!("No rules file at {}", source.path.display());
+                }
+            }
+            Ok(Some(file)) => {
+                if !json {
+                    println!("{}", valid_line(&source.path, file.compiled.len()));
+                }
+                loaded.push(file);
+            }
+            Err(failure) => errors.push(failure),
         }
     }
 
@@ -571,9 +542,9 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
         return Ok(());
     };
     for error in errors {
-        Fail::error(error).report();
+        error.report();
     }
-    Err(Fail::error(last))
+    Err(last)
 }
 
 /// Each rule that a rule of an earlier file shadows, as (earlier label, index,
