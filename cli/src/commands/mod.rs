@@ -38,25 +38,19 @@ pub fn print_table(rows: &[Vec<String>]) {
     }
 }
 
+/// The header row of a table.
+pub fn header(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
 /// Report the result of a boolean D-Bus action.
 ///
 /// The extension answers `false` for a window it cannot find, so the failure
-/// message goes to stdout, the shape the suites assert. The caller supplies the `Fail`, because it
-/// is the caller that knows which `EXIT_*` code the refusal deserves.
-pub fn report(ok: bool, success: &str, failure: Fail) -> Result<()> {
-    if ok {
-        println!("{success}");
-        Ok(())
-    } else {
-        Err(failure)
-    }
-}
-
-/// `report` for a failure that costs something to build.
-///
-/// The geometry commands have to ask the extension why it refused, so the
-/// message must not be built on the success path.
-pub fn report_with(ok: bool, success: &str, failure: impl FnOnce() -> Fail) -> Result<()> {
+/// message goes to stdout, the shape the suites assert. The caller supplies the
+/// `Fail`, because it knows which `EXIT_*` code the refusal deserves. It is a
+/// closure, because a caller may have to ask the extension why it refused, and
+/// the success path must not pay for that call.
+pub fn report(ok: bool, success: &str, failure: impl FnOnce() -> Fail) -> Result<()> {
     if ok {
         println!("{success}");
         Ok(())
@@ -78,12 +72,8 @@ pub fn rect_json(rect: Rect) -> Value {
 /// hold. `label` is "Workspace" or "Monitor" and names the index in the
 /// message the suites pin.
 pub fn index(token: &str, label: &str) -> Result<i32> {
-    if !crate::selector::is_window_id(token) {
-        return Err(Fail::error(format!("{label} index must be a number")));
-    }
-    token
-        .parse::<i32>()
-        .map_err(|_| Fail::error(format!("{label} index must be a number")))
+    crate::selector::parse_digits(token)
+        .ok_or_else(|| Fail::error(format!("{label} index must be a number")))
 }
 
 /// Seconds the client waits beyond the extension's own timeout, as a guard

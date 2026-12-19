@@ -245,20 +245,6 @@ fn serves_object(conn: &Connection) -> bool {
     .is_ok()
 }
 
-fn call_on<B, R>(
-    conn: &Connection,
-    method: &str,
-    body: &B,
-    mapper: fn(zbus::Error, Box<dyn FnOnce() -> bool + '_>) -> Fail,
-) -> Result<R>
-where
-    B: serde::ser::Serialize + DynamicType,
-    R: serde::de::DeserializeOwned + zbus::Type,
-{
-    block_on(proxy(conn)?.call(method, body))
-        .map_err(|err| mapper(err, Box::new(|| serves_object(conn))))
-}
-
 pub struct Bus {
     conn: OnceCell<Connection>,
     /// The `--timeout` flag, if given. The reply timeout is resolved from it,
@@ -296,7 +282,9 @@ impl Bus {
         B: serde::ser::Serialize + DynamicType,
         R: serde::de::DeserializeOwned + zbus::Type,
     {
-        call_on(self.conn()?, method, body, |err, asks| map_err(err, asks))
+        let conn = self.conn()?;
+        block_on(proxy(conn)?.call(method, body))
+            .map_err(|err| map_err(err, || serves_object(conn)))
     }
 
     /// Call a method that returns a JSON document as a string.
@@ -340,12 +328,9 @@ impl Bus {
         // The variable does not set this bound, but a bad one is still an
         // error for every command that opens a connection.
         crate::reply_timeout(self.timeout_flag)?;
-        call_on(
-            &session_connection(client_bound)?,
-            method,
-            body,
-            |err, asks| map_bounded_err(err, asks),
-        )
+        let conn = session_connection(client_bound)?;
+        block_on(proxy(&conn)?.call(method, body))
+            .map_err(|err| map_bounded_err(err, || serves_object(&conn)))
     }
 
     /// The extension version the running shell has loaded.
