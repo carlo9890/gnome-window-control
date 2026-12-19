@@ -58,3 +58,16 @@ An app can change the size you ask for, and its frame can move for a short
 time after the call. Add `--settled` to the command, and compare the result
 with the requested rectangle with a tolerance. `wctl help` describes
 `--settled`.
+
+## A move right after unfullscreen is lost
+
+When a script makes a window fullscreen and ends it at once, some apps, such as
+kitty, can undo a move or a resize that follows. Add a short pause after
+`wctl fullscreen`:
+
+```bash
+wctl fullscreen -c kitty
+sleep 0.2
+wctl unfullscreen -c kitty
+wctl move -c kitty 400 300
+```
