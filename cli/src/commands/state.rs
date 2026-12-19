@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Activation, focus and the window-state commands.
 
-use crate::commands::{not_found, report, report_with, take_flag};
+use crate::commands::{not_found, report, take_flag};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::model::{self, Ctx};
 use crate::selector;
@@ -75,18 +75,16 @@ pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         }
     };
 
-    report(
-        ok,
-        "Window activated",
-        Fail::plain(format!("Window not found: {value}")).with_code(EXIT_NOT_FOUND),
-    )
+    report(ok, "Window activated", || {
+        Fail::plain(format!("Window not found: {value}")).with_code(EXIT_NOT_FOUND)
+    })
 }
 
 pub fn focus(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let selector = selector::parse_exact(0, "Usage: wctl focus <WINDOW>", args)?;
     let id = selector::lookup(ctx, &selector)?;
     let ok = ctx.bus.call_bool("Focus", &(id,))?;
-    report_with(ok, "Window focused", || focus_failure(ctx, id))
+    report(ok, "Window focused", || focus_failure(ctx, id))
 }
 
 /// Why a focus came back `false`: no such window, or one mutter does not
@@ -108,7 +106,7 @@ pub fn simple(ctx: &mut Ctx, method: &str, success: &str, args: &[String]) -> Re
     let selector = selector::parse_exact(0, &usage, args)?;
     let id = selector::lookup(ctx, &selector)?;
     let ok = ctx.bus.call_bool(method, &(id,))?;
-    report(ok, success, not_found(id))
+    report(ok, success, || not_found(id))
 }
 
 /// `minimize` and `unminimize`: a window, and optionally no animation.
@@ -125,7 +123,7 @@ pub fn minimizing(ctx: &mut Ctx, method: &str, success: &str, args: &[String]) -
     } else {
         ctx.bus.call_bool(method, &(id,))?
     };
-    report_with(ok, success, || minimizing_failure(ctx, id, method))
+    report(ok, success, || minimizing_failure(ctx, id, method))
 }
 
 /// Why a minimize or an unminimize came back `false`. The extension answers
@@ -163,7 +161,7 @@ pub fn boolean(
 
     let ok = ctx.bus.call_bool(method, &(id, state))?;
     let message = if state { on_message } else { off_message };
-    report_with(ok, message, || {
+    report(ok, message, || {
         if method == "SetSticky" {
             sticky_failure(ctx, id, state)
         } else {

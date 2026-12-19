@@ -41,22 +41,11 @@ pub fn print_table(rows: &[Vec<String>]) {
 /// Report the result of a boolean D-Bus action.
 ///
 /// The extension answers `false` for a window it cannot find, so the failure
-/// message goes to stdout, the shape the suites assert. The caller supplies the `Fail`, because it
-/// is the caller that knows which `EXIT_*` code the refusal deserves.
-pub fn report(ok: bool, success: &str, failure: Fail) -> Result<()> {
-    if ok {
-        println!("{success}");
-        Ok(())
-    } else {
-        Err(failure)
-    }
-}
-
-/// `report` for a failure that costs something to build.
-///
-/// The geometry commands have to ask the extension why it refused, so the
-/// message must not be built on the success path.
-pub fn report_with(ok: bool, success: &str, failure: impl FnOnce() -> Fail) -> Result<()> {
+/// message goes to stdout, the shape the suites assert. The caller supplies the
+/// `Fail`, because it knows which `EXIT_*` code the refusal deserves. It is a
+/// closure, because a caller may have to ask the extension why it refused, and
+/// the success path must not pay for that call.
+pub fn report(ok: bool, success: &str, failure: impl FnOnce() -> Fail) -> Result<()> {
     if ok {
         println!("{success}");
         Ok(())

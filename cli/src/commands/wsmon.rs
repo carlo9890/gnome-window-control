@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Switching workspaces and moving a window between workspaces or monitors.
 
-use crate::commands::{index, report, report_with};
+use crate::commands::{index, report};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::model::{self, Ctx};
 use crate::selector;
@@ -14,7 +14,7 @@ pub fn workspace(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let index = index(token, "Workspace")?;
 
     let ok = ctx.bus.call_bool("ActivateWorkspace", &(index,))?;
-    report_with(ok, &format!("Switched to workspace {index}"), || {
+    report(ok, &format!("Switched to workspace {index}"), || {
         workspace_switch_failure(ctx, index)
     })
 }
@@ -46,7 +46,7 @@ pub fn move_to_workspace(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let id = selector::lookup(ctx, &selector)?;
 
     let ok = ctx.bus.call_bool("MoveToWorkspace", &(id, index))?;
-    report_with(ok, &format!("Window moved to workspace {index}"), || {
+    report(ok, &format!("Window moved to workspace {index}"), || {
         workspace_move_failure(ctx, id, index)
     })
 }
@@ -107,12 +107,10 @@ pub fn move_to_monitor(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let id = selector::lookup(ctx, &selector)?;
 
     let ok = ctx.bus.call_bool("MoveToMonitor", &(id, index))?;
-    report(
-        ok,
-        &format!("Window moved to monitor {index}"),
+    report(ok, &format!("Window moved to monitor {index}"), || {
         Fail::plain(format!(
             "Window {id} not found or monitor {index} does not exist"
         ))
-        .with_code(EXIT_NOT_FOUND),
-    )
+        .with_code(EXIT_NOT_FOUND)
+    })
 }
