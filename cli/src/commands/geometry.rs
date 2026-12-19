@@ -67,7 +67,7 @@ fn extent(token: &str, label: &str) -> Result<i32> {
 }
 
 /// Narrow a computed coordinate to the D-Bus argument type. Every token is
-/// parsed as i32, so only a sum of two extremes can leave the range.
+/// within the frame limit, so only an extreme workarea can leave the range.
 fn as_i32(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
