@@ -674,8 +674,8 @@ export class WindowControlService {
             watcher, DBUS_ERROR_NOT_FOUND,
             `Window ${windowId} closed while waiting for its frame to settle`)));
         watcher.callerWatch = this._watchCaller(invocation, () => {
-            if (this._retireGeometryWatcher(watcher))
-                console.debug(`[Window Control] WaitForGeometry(${windowId}) dropped (caller left the bus)`);
+            console.debug(`[Window Control] WaitForGeometry(${windowId}) dropped (caller left the bus)`);
+            this._retireGeometryWatcher(watcher);
         });
 
         // Attached before the timeout: GLib dispatches equal-priority sources
@@ -703,14 +703,8 @@ export class WindowControlService {
         });
     }
 
-    // Drop a watcher's timers, signal handlers and list entry. Returns false if
-    // it was already retired, which is what keeps the quiet timer, the overall
-    // timeout and 'unmanaged' from replying twice when they race.
     _retireGeometryWatcher(watcher) {
-        const index = this._geometryWatchers.indexOf(watcher);
-        if (index === -1)
-            return false;
-        this._geometryWatchers.splice(index, 1);
+        this._geometryWatchers = this._geometryWatchers.filter(w => w !== watcher);
         this._sources.remove(watcher.quietId);
         watcher.quietId = 0;
         this._sources.remove(watcher.timeoutId);
@@ -719,12 +713,10 @@ export class WindowControlService {
             watcher.win.disconnect(id);
         watcher.signalIds = [];
         this._unwatchCaller(watcher);
-        return true;
     }
 
     _settleGeometryWatcher(watcher) {
-        if (!this._retireGeometryWatcher(watcher))
-            return;
+        this._retireGeometryWatcher(watcher);
         const rect = watcher.win.get_frame_rect();
         console.debug(`[Window Control] WaitForGeometry(${watcher.windowId}) -> settled`);
         watcher.invocation.return_value(
@@ -732,13 +724,12 @@ export class WindowControlService {
     }
 
     _failGeometryWatcher(watcher, name, message) {
-        if (!this._retireGeometryWatcher(watcher))
-            return;
+        this._retireGeometryWatcher(watcher);
         watcher.invocation.return_dbus_error(name, message);
     }
 
     _cancelGeometryWatchers() {
-        const pending = [...this._geometryWatchers];
+        const pending = this._geometryWatchers;
         for (const watcher of pending) {
             this._failGeometryWatcher(watcher, DBUS_ERROR_DISABLED,
                 'Window Control extension disabled');
@@ -747,7 +738,6 @@ export class WindowControlService {
             console.debug(`[Window Control] cancelled ${pending.length} pending WaitForGeometry call(s)`);
     }
 
-    // Drop the handlers of a pending wait.
     _stopWatching() {
         for (const win of [...this._trackedWindows.keys()])
             this._untrackWindow(win);
@@ -859,10 +849,8 @@ export class WindowControlService {
         waiter.invocation.return_value(new GLib.Variant('(t)', [windowId]));
     }
 
-    // Drop a waiter's timeout source and caller watch and remove it from the
-    // pending list, so exactly one reply can still be sent on its invocation.
     // A waiter whose caller left the bus is only retired: there is no one to
-    // reply to. The last waiter gone ends the watch.
+    // reply to.
     _retireWaiter(waiter) {
         this._sources.remove(waiter.timeoutId);
         waiter.timeoutId = 0;
@@ -872,19 +860,12 @@ export class WindowControlService {
             this._stopWatching();
     }
 
-    // Fail every pending WaitForWindow call and remove its timeout and caller
-    // watch, then every per-window handler and first-show watch. Called from
-    // unexport(); leaves nothing behind.
     _cancelWaiters() {
         const pending = this._waiters;
-        this._waiters = [];
         for (const waiter of pending) {
-            this._sources.remove(waiter.timeoutId);
-            waiter.timeoutId = 0;
-            this._unwatchCaller(waiter);
+            this._retireWaiter(waiter);
             waiter.invocation.return_dbus_error(DBUS_ERROR_DISABLED, 'Window Control extension disabled');
         }
-        this._stopWatching();
         for (const win of [...this._firstShowWatches.keys()])
             this._dropFirstShowWatch(win);
         if (pending.length > 0)
