@@ -1929,6 +1929,18 @@ export class PopupSeparatorMenuItem {
         check('the Move runs after the answer to the change of the workspace',
             JSON.stringify(win.moves.at(-1)) === '[310,210]' && win.handlerCount() === 0,
             `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        win.stick = () => win.emit('workspace-changed');
+        service.Unmaximize(120);
+        service.SetSticky(120, true);
+        service.MoveAsync([120, 320, 220], invocation());
+        await answer();
+        check('a Move after an Unmaximize and a SetSticky waits past the answer to the Unmaximize',
+            JSON.stringify(win.moves.at(-1)) === '[310,210]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the SetSticky',
+            JSON.stringify(win.moves.at(-1)) === '[320,220]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
         service.Unfullscreen(120);
         service.Fullscreen(120);
         win.emit('workspace-changed');
@@ -1949,7 +1961,7 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
             win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
-            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[310,210]',
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[320,220]',
             `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
         service.unexport();
         windows.length = 0;

@@ -369,10 +369,18 @@ export class WindowPlacer {
             if (held)
                 held.workspace = null;
         }
-        if (sticky)
-            win.stick();
-        else
-            win.unstick();
+        this._changeOwnWorkspace(win, () => sticky ? win.stick() : win.unstick());
+    }
+
+    // Mutter up to 48 sends a frame that is not answered yet once more with a
+    // change of the workspace, so the window has one more answer to give.
+    _changeOwnWorkspace(win, change) {
+        const entry = this._answers.get(win);
+        if (entry)
+            entry.changesWorkspace = true;
+        change();
+        if (entry)
+            entry.changesWorkspace = false;
     }
 
     // Move the window to monitor `index`, in the state it is in, now or once it
@@ -416,7 +424,7 @@ export class WindowPlacer {
         if (held)
             held.workspace = waits ? { index, append } : null;
         if (!waits)
-            win.change_workspace_by_index(index, append);
+            this._changeOwnWorkspace(win, () => win.change_workspace_by_index(index, append));
         return waits;
     }
 
@@ -521,7 +529,7 @@ export class WindowPlacer {
 
     _startAnswerWait(win) {
         const entry = {
-            signalIds: [], idleId: 0, timeoutId: 0, changeTimes: [], held: new HeldRequests(),
+            signalIds: [], idleId: 0, timeoutId: 0, changeTimes: [], changesWorkspace: false, held: new HeldRequests(),
         };
         // 'size-changed' is emitted from inside mutter's own move-resize,
         // where a new request would be overwritten, so an answer counts from
@@ -544,9 +552,8 @@ export class WindowPlacer {
         // Mutter sends the window its last frame again with a change of the
         // focus, so the window has one more answer to give, and that answer
         // would undo a move made before it. The same holds for a change of the
-        // workspace, which comes with the first answer when that one takes the
-        // window to another monitor, but only for a frame that is not answered
-        // yet.
+        // workspace. Mutter makes one with the answer that takes the window to
+        // another monitor, and it counts only when a later frame is not answered.
         entry.signalIds = [
             win.connect('size-changed', answered),
             win.connect('position-changed', answered),
@@ -554,7 +561,7 @@ export class WindowPlacer {
                 entry.changeTimes.push(nowMs());
             }),
             win.connect('workspace-changed', () => {
-                if (entry.changeTimes.length > 1)
+                if (entry.changesWorkspace || entry.changeTimes.length > 1)
                     entry.changeTimes.push(nowMs());
             }),
             win.connect('unmanaged', () => this._dropAnswer(win)),
