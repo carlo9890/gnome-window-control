@@ -14,8 +14,17 @@
 // modifiers go first. Names are the xkb keysym names; the table holds the
 // modifiers the shortcuts use and each numpad key under both of its names, so
 // the user guide's claim that a shortcut fires with Num Lock on or off can be
-// pressed by hand. Mutter accepts a session's calls only from the bus name
-// that created it, so the whole sequence runs on this one connection.
+// pressed by hand. A KEY_ name is a key of the keyboard, as evdev numbers it,
+// whatever the layout prints on it.
+//
+//     gjs -m tests/inject-keys.js -
+//
+// reads one chord per line from standard input. For a chord a client must
+// receive: a client sees the virtual keyboard come and go with each run, and
+// misses the keys pressed before it has reacted.
+//
+// Mutter accepts a session's calls only from the bus name that created it, so
+// every key goes over this one connection.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -37,18 +46,37 @@ const KEYSYMS = {
     KP_Multiply: 0xffaa,
 };
 
-const names = ARGV;
-if (names.length === 0) {
-    printerr('Usage: inject-keys.js <KEYSYM>...');
+// linux/input-event-codes.h
+const KEYCODES = {
+    KEY_LEFTMETA: 125,
+    KEY_LEFTSHIFT: 42,
+    KEY_LEFTCTRL: 29,
+    KEY_LEFTALT: 56,
+    KEY_RIGHTALT: 100,
+    KEY_ENTER: 28,
+    KEY_TAB: 15,
+    KEY_4: 5,
+    KEY_9: 10,
+    KEY_E: 18,
+    KEY_COMMA: 51,
+    KEY_KP7: 71,
+    KEY_KPPLUS: 78,
+};
+
+if (ARGV.length === 0) {
+    printerr('Usage: inject-keys.js <KEY>... | -');
     imports.system.exit(2);
 }
-const keysyms = names.map(name => {
-    if (!Object.hasOwn(KEYSYMS, name)) {
-        printerr(`Unknown keysym: ${name}`);
-        imports.system.exit(2);
-    }
-    return KEYSYMS[name];
-});
+
+// The method that presses a key, and the number it takes.
+function keyCall(name) {
+    if (Object.hasOwn(KEYCODES, name))
+        return ['NotifyKeyboardKeycode', KEYCODES[name]];
+    if (Object.hasOwn(KEYSYMS, name))
+        return ['NotifyKeyboardKeysym', KEYSYMS[name]];
+    printerr(`Unknown key: ${name}`);
+    imports.system.exit(2);
+}
 
 const bus = Gio.DBus.session;
 
@@ -63,12 +91,22 @@ const [session] = call('/org/gnome/Mutter/RemoteDesktop', 'org.gnome.Mutter.Remo
 const SESSION_IFACE = 'org.gnome.Mutter.RemoteDesktop.Session';
 call(session, SESSION_IFACE, 'Start', null);
 
-const key = (keysym, pressed) => call(session, SESSION_IFACE, 'NotifyKeyboardKeysym',
-    new GLib.Variant('(ub)', [keysym, pressed]));
+function pressChord(names) {
+    const keys = names.map(keyCall);
+    const send = ([method, number], pressed) => call(session, SESSION_IFACE, method,
+        new GLib.Variant('(ub)', [number, pressed]));
+    for (const key of keys)
+        send(key, true);
+    for (const key of [...keys].reverse())
+        send(key, false);
+}
 
-for (const keysym of keysyms)
-    key(keysym, true);
-for (const keysym of [...keysyms].reverse())
-    key(keysym, false);
+if (ARGV[0] === '-') {
+    const input = new Gio.DataInputStream({ base_stream: Gio.File.new_for_path('/dev/stdin').read(null) });
+    for (let [line] = input.read_line_utf8(null); line !== null; [line] = input.read_line_utf8(null))
+        pressChord(line.split(' '));
+} else {
+    pressChord(ARGV);
+}
 
 call(session, SESSION_IFACE, 'Stop', null);

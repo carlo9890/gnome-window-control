@@ -14,6 +14,7 @@ MODIFICATION_TESTS=(
     test-frame-requests.sh
     test-xwayland.sh
     test-rules-placement.sh
+    test-prefs.sh
 )
 
 if [[ -t 1 ]]; then

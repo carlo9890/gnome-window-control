@@ -78,8 +78,9 @@ export function displayAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_DIGITS);
 }
 
-// The accelerator to store for a captured chord: a digit pressed with Num Lock
-// on (KP_7) becomes the Num-Lock-off name (KP_Home).
+// The accelerator to store for a captured chord: the digit of a numpad that
+// types digits with Num Lock off too (KP_7) becomes the name the other numpads
+// have (KP_Home).
 export function storedAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_KEYS);
 }

@@ -149,8 +149,16 @@ function captureShortcut(window, settings, key, title, titles) {
     // these shortcuts included, before the dialog sees it.
     dialog.connect('map', () => dialog.get_surface().inhibit_system_shortcuts(null));
 
+    // GDK reports no modifier for AltGr, so its key is followed here.
+    let altGr = false;
     const controller = new Gtk.EventControllerKey();
+    controller.connect('key-released', (_controller, keyval) => {
+        if (keyval === Gdk.KEY_ISO_Level3_Shift)
+            altGr = false;
+    });
     controller.connect('key-pressed', (_controller, keyval, keycode, state) => {
+        if (keyval === Gdk.KEY_ISO_Level3_Shift)
+            altGr = true;
         const mods = state & Gtk.accelerator_get_default_mod_mask();
         if (mods === 0 && keyval === Gdk.KEY_Escape) {
             dialog.close();
@@ -161,14 +169,27 @@ function captureShortcut(window, settings, key, title, titles) {
             dialog.close();
             return Gdk.EVENT_STOP;
         }
-        const lower = Gdk.keyval_to_lower(keyval);
-        if (!Gtk.accelerator_valid(lower, mods))
+        // The symbol of the key without a modifier. Mutter looks for a stored
+        // symbol among those first: parenleft, which Shift makes of the 9 of a
+        // US keyboard, is another key there.
+        const [, base] = dialog.get_display().translate_key(keycode, 0, controller.get_group());
+        if (!Gtk.accelerator_valid(base, mods))
             return Gdk.EVENT_STOP;
         if (needsModifier(mods, Gdk.ModifierType.SHIFT_MASK)) {
             status.description = 'Hold Super, Ctrl or Alt with the key. Press another shortcut, or Esc to cancel.';
             return Gdk.EVENT_STOP;
         }
-        const accelerator = storedAccelerator(Gtk.accelerator_name(lower, mods));
+        if (altGr) {
+            status.description = 'A shortcut cannot use AltGr. Press another shortcut, or Esc to cancel.';
+            return Gdk.EVENT_STOP;
+        }
+        // GDK writes a symbol that has no name, such as the Romanian ș, as
+        // U+0219, which neither GTK nor mutter reads.
+        const accelerator = storedAccelerator(Gtk.accelerator_name(base, mods));
+        if (!Gtk.accelerator_parse(accelerator)[0]) {
+            status.description = 'A shortcut cannot use this key. Press another shortcut, or Esc to cancel.';
+            return Gdk.EVENT_STOP;
+        }
         const holder = holderOf(window, settings, accelerator, key, titles);
         if (holder) {
             status.description = GLib.markup_escape_text(

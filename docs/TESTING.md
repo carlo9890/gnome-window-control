@@ -57,6 +57,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
   keyboard-shortcut suite injects keys over `org.gnome.Mutter.RemoteDesktop`
   into the shell that runs it.
 - In a nested session, run `tests/test-modifications.sh` directly.
+- `tests/test-prefs.sh` skips without `HEADLESS_SCRATCH`, `at-spi2-core` or
+  `gir1.2-atspi-2.0`.
 - The suites test the loaded extension. Against an older loaded build, a suite
   fails on "No such method" instead of skipping.
 - Read the suite summary, never an assertion's exit status: an assertion records
