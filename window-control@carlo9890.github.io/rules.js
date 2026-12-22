@@ -28,7 +28,7 @@ const RELOAD_DEBOUNCE_MS = 100;
 // window's initial configuration before the client has drawn anything. Mutter
 // 48 has the signal too but applies the handler's values another way, so the
 // get_maximize_flags() probe, new in 49, leaves it out.
-const PLACES_BEFORE_FIRST_FRAME = Meta.WindowConfig !== undefined &&
+const PLACES_BEFORE_FIRST_FRAME =
     typeof Meta.Window.prototype.get_maximize_flags === 'function';
 
 // get_monitor_geometry() is in mutter's stage coordinates: logical or
@@ -312,8 +312,6 @@ export class WindowRules {
 
     _untrack(win) {
         const entry = this._tracked.get(win);
-        if (!entry)
-            return;
         for (const id of entry.ids)
             win.disconnect(id);
         entry.endFirstShowWatch();
@@ -398,7 +396,7 @@ export class WindowRules {
 
     _evaluate(win) {
         const entry = this._tracked.get(win);
-        if (!entry || !entry.shown || entry.applyId)
+        if (!entry.shown || entry.applyId)
             return;
         // A shown window that is not NORMAL matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it

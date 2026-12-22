@@ -587,8 +587,6 @@ export class WindowPlacer {
 
     _dropAnswer(win) {
         const entry = this._answers.get(win);
-        if (!entry)
-            return;
         this._sources.remove(entry.idleId);
         this._sources.remove(entry.timeoutId);
         for (const id of entry.signalIds)
