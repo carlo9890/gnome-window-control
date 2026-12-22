@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 //! move, resize, move-resize, place, tile, center and resolve-place.
 //!
-//! The four geometry methods raise a NAMED D-Bus error instead of answering
-//! false, so there is no failure to diagnose here any more: `dbus::map_err`
-//! turns the name straight into the right message and exit code. What this
-//! module used to do -- refetch the window and guess which state was in the way
-//! -- is gone, and with it the guess it could never get right for a tiled
-//! window.
+//! The four geometry methods raise a NAMED D-Bus error, and `dbus::map_err`
+//! turns the name into the message and the exit code: only the extension can
+//! tell a missing window from a maximized or a tiled one.
 //!
 //! Every command parses and validates ALL of its arguments before the selector
 //! is looked up, so a usage error never costs a bus call.

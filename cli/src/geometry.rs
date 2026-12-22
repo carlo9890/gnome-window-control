@@ -3,8 +3,8 @@
 //! Workarea-relative geometry: the `place` tokens, the `tile` grid, and the
 //! centring formula `center` shares with `place center`.
 //!
-//! All arithmetic is integer and truncating, the same as the shell arithmetic
-//! it replaces, so the pixel results are identical.
+//! All arithmetic is integer and truncating, as in rules-format.js, so a rule
+//! and a command land on the same pixels.
 
 use crate::fail::{Fail, Result};
 
