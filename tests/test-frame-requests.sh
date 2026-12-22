@@ -14,6 +14,7 @@ source "$(dirname "$0")/test-helper.sh"
 source "$(dirname "$0")/geometry-helper.sh"
 
 CLIENT="$(dirname "$0")/frame-client.py"
+INJECT="$(dirname "$0")/inject-keys.js"
 CLIENT_PIDS=()
 trap close_clients EXIT
 
@@ -201,6 +202,53 @@ test_move_to_monitor() {
     assert_window 1 "$x" "$y" "$width" "$height" "$1: tile after resize, activate and move-to-monitor"
 }
 
+# ============================================================================
+# A tile shortcut restores a maximized window. That restore and the changes the
+# commands ask for count in one order, so the last request wins.
+# ============================================================================
+
+test_shortcut_between_maximizes() {
+    if ! extension_reports keybindings; then
+        skip "a tile shortcut between two maximizes needs the keybindings capability"
+        return
+    fi
+    open_client "auto-test:slower" --delay 600
+    TEST_WINDOW_ID="$CLIENT_ID"
+    start_from
+    send maximize
+    gjs -m "$INJECT" Super_L Control_L KP_Left
+    send maximize
+    settle
+    assert_equals "$(get_window_field .is_maximized)" "true" "maximize after a tile shortcut on a maximized window stays"
+
+    start_from maximize
+    gjs -m "$INJECT" Super_L Control_L KP_Left
+    send "move 300 200"
+    settle
+    assert_window 0 300 200 "$TILE_WIDTH" "$TILE_HEIGHT" "a move after a tile shortcut on a maximized window"
+}
+
+# An X11 window takes its restored frame at once, so the tile runs at once too.
+test_shortcut_on_x11_window() {
+    if [[ -z "${DISPLAY:-}" ]] || ! command -v xterm >/dev/null || ! extension_reports keybindings; then
+        skip "a tile shortcut on a maximized X11 window needs DISPLAY, xterm and the keybindings capability"
+        return
+    fi
+    xterm &
+    CLIENT_PIDS+=($!)
+    TEST_WINDOW_ID=$("$WCTL" wait -p $! --timeout 10)
+    wait_for_change
+    start_from maximize
+    gjs -m "$INJECT" Super_L Control_L KP_Left
+    settle
+    assert_equals "$(get_window_field .is_maximized)" "false" "a tile shortcut on an X11 window restores it"
+    # xterm takes whole cells, so its size is a little below the tile.
+    assert_within "$(get_window_field .frame_rect.x)" "$TILE_X" "$GEOM_TOLERANCE" "a tile shortcut on an X11 window: x"
+    assert_within "$(get_window_field .frame_rect.y)" "$TILE_Y" "$GEOM_TOLERANCE" "a tile shortcut on an X11 window: y"
+    assert_within "$(get_window_field .frame_rect.width)" "$TILE_WIDTH" 20 "a tile shortcut on an X11 window: width"
+    assert_within "$(get_window_field .frame_rect.height)" "$TILE_HEIGHT" 30 "a tile shortcut on an X11 window: height"
+}
+
 for client in "instant:$INSTANT_ID" "slow:$SLOW_ID"; do
     TEST_WINDOW_ID="${client#*:}"
     echo ""
@@ -213,5 +261,12 @@ done
 echo ""
 echo "--- A very slow client ---"
 test_change_just_before_an_answer
+
+echo ""
+echo "--- Tile shortcuts ---"
+read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea 0)"
+read -r TILE_X TILE_Y TILE_WIDTH TILE_HEIGHT <<< "$(resolve_tile_geometry left "$wa_x" "$wa_y" "$wa_w" "$wa_h")"
+test_shortcut_between_maximizes
+test_shortcut_on_x11_window
 
 summary

@@ -1193,7 +1193,7 @@ export class PopupSeparatorMenuItem {
         win.map();
         await sleep(100);
         check('a maximized window under a rule waits for its unmaximize',
-            placer._pending.has(win) && win.moves.length === 0, JSON.stringify(win.moves));
+            placer.awaitsAnswer(win) && win.moves.length === 0, JSON.stringify(win.moves));
         rules._compile([{ label: 'rules.json', text: '[]' }]);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('a load to no rules lets the pending unmaximize wait place the window',
@@ -1213,7 +1213,7 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
-    // -- WindowPlacer.destroy() while an UnmaximizeWait is pending ---------------
+    // -- WindowPlacer.destroy() while a restore is pending ---------------
 
     {
         const placer = new WindowPlacer();
@@ -1222,19 +1222,19 @@ export class PopupSeparatorMenuItem {
         const win = createWindow({ id: 8, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
         win.map();
         keybindings._tile('tile-left', win, 'left');
-        const wait = placer._pending.get(win)?.wait;
-        check('a maximized window gets an UnmaximizeWait', wait !== undefined && win.handlerCount() > 0,
+        const wait = placer._answers.get(win);
+        check('a shortcut on a maximized window waits for its restore', wait !== undefined && win.handlerCount() > 0,
             `${win.handlerCount()} handler(s)`);
-        const waitSources = [...(wait?._sources._ids ?? [])];
-        check('an UnmaximizeWait starts its timer', waitSources.length > 0, `${waitSources.length} source(s)`);
+        const waitSources = [wait?.timeoutId].filter(Boolean);
+        check('the wait for a restore starts its timer', waitSources.length > 0, `${waitSources.length} source(s)`);
         keybindings.disable();
         placer.destroy();
         check('destroy() leaves no handler on the window', win.handlerCount() === 0,
             `${win.handlerCount()} handler(s)`);
-        check('destroy() leaves no UnmaximizeWait source', !waitSources.some(sourceAlive),
+        check('destroy() leaves no source of a wait for a restore', !waitSources.some(sourceAlive),
             `${waitSources.filter(sourceAlive)}`);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
-        check('a cancelled UnmaximizeWait never places the window', win.moves.length === 0,
+        check('a cancelled wait for a restore never places the window', win.moves.length === 0,
             JSON.stringify(win.moves));
         windows.length = 0;
     }
@@ -1650,7 +1650,7 @@ export class PopupSeparatorMenuItem {
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
         keybindings._tile('tile-left', restoring, 'left');
-        const restorePending = placer._pending.has(restoring);
+        const restorePending = placer.awaitsAnswer(restoring);
         service.Fullscreen(restoring.id);
         restoring.emit('size-changed');
         await sleep(50);
@@ -1808,6 +1808,48 @@ export class PopupSeparatorMenuItem {
             unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[300,200]',
             `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
         service.unexport();
+        windows.length = 0;
+    }
+
+    // -- WindowPlacer: a shortcut's restore among other changes -----------------
+    //
+    // The restore a shortcut starts counts in the same order as the changes the
+    // D-Bus methods make, so the newest request wins. A restore can get no
+    // answer, when the restored size is the maximized one; the window still
+    // answers the placement that runs then, and what follows waits for it.
+
+    {
+        windows.length = 0;
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const keybindings = new WindowKeybindings(placer, () => {});
+        const win = createWindow({ id: 140, wmClass: 'newest' });
+        win.map();
+        win.answersLate = true;
+
+        service.Maximize(140);
+        keybindings._tile('tile-left', win, 'left');
+        const accepted = service.Maximize(140);
+        for (let answers = 0; answers < 3; answers++) {
+            win.emit('size-changed');
+            await sleep(50);
+        }
+        check('a Maximize after a shortcut on a window that has not answered an earlier Maximize wins',
+            accepted && win.maximizeFlags === Meta.MaximizeFlags.BOTH && win.moves.length === 0 &&
+            !placer.awaitsAnswer(win), `flags ${win.maximizeFlags}, ${JSON.stringify(win.moves)}`);
+
+        keybindings._tile('tile-left', win, 'left');
+        await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
+        service.MoveAsync([140, 5, 6], invocation());
+        check('a Move waits for the answer to a tile that ran after an unanswered restore',
+            JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+        check('the Move runs after the answer to the tile', JSON.stringify(win.moves.at(-1)) === '[5,6]',
+            JSON.stringify(win.moves));
+
+        service.unexport();
+        placer.destroy();
         windows.length = 0;
     }
 
@@ -1986,7 +2028,7 @@ export class PopupSeparatorMenuItem {
         maximize();
         keybindings._tile('tile-left', win, 'left');
         const movedToMonitor = service.MoveToMonitor(60, 1);
-        const waitKept = placer._pending.has(win);
+        const waitKept = placer.awaitsAnswer(win);
         moves = await settle();
         check('MoveToMonitor drops the shortcut\'s pending placement, and its wait for the restore stays',
             movedToMonitor && waitKept && JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]',
@@ -2470,7 +2512,7 @@ export class PopupSeparatorMenuItem {
             const maximized = createWindow({ id: 90, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
             maximized.map();
             extension._keybindings._tile('tile-left', maximized, 'left');
-            const pendingSources = [...(extension._placer._pending.get(maximized)?.wait?._sources._ids ?? [])];
+            const pendingSources = [extension._placer._answers.get(maximized)?.timeoutId].filter(Boolean);
             check('a shortcut on a maximized window leaves a placement pending', pendingSources.length > 0,
                 `${pendingSources.length} source(s)`);
             // Each owner clears its own SourceSet in its own teardown: a source
@@ -2493,7 +2535,7 @@ export class PopupSeparatorMenuItem {
             check('disable() leaves no shortcut', adds() === 0, `${adds()} bound`);
             check('disable() leaves no handler on a window with a pending placement',
                 maximized.handlerCount() === 0, `${maximized.handlerCount()} handler(s)`);
-            check('extension disable() ends the UnmaximizeWait sources', !pendingSources.some(sourceAlive),
+            check('extension disable() ends the sources of a wait for a restore', !pendingSources.some(sourceAlive),
                 `${pendingSources.filter(sourceAlive)}`);
             await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
             check('a placement cancelled by disable() never lands', maximized.moves.length === 0,
@@ -3543,7 +3585,7 @@ export class PopupSeparatorMenuItem {
         check('ApplyRules places a minimized window and leaves it minimized',
             JSON.stringify(hidden.moves) === LEFT && hidden.minimized, JSON.stringify(hidden.moves));
         check('ApplyRules unmaximizes a maximized window before it places it',
-            maximized.maximizeFlags === 0 && maximized.moves.length === 0 && placer._pending.has(maximized),
+            maximized.maximizeFlags === 0 && maximized.moves.length === 0 && placer.awaitsAnswer(maximized),
             JSON.stringify(maximized.moves));
         check('ApplyRules keeps an overlay rule an overlay', JSON.stringify(quake.moves) === RIGHT &&
             rules.isOverlay(quake), JSON.stringify(quake.moves));
@@ -3555,7 +3597,7 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(maximized.moves));
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('ApplyRules places a maximized window once, after the unmaximize landed',
-            JSON.stringify(maximized.moves) === LEFT && !placer._pending.has(maximized),
+            JSON.stringify(maximized.moves) === LEFT && !placer.awaitsAnswer(maximized),
             JSON.stringify(maximized.moves));
 
         placed.moves.length = 0;
