@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Switching workspaces and moving a window between workspaces or monitors.
 
+use crate::commands::geometry::wait_until_still;
 use crate::commands::{index, report};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::model::{self, Ctx};
@@ -107,6 +108,12 @@ pub fn move_to_monitor(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let id = selector::lookup(ctx, &selector)?;
 
     let ok = ctx.bus.call_bool("MoveToMonitor", &(id, index))?;
+    // A window that still has a new size to answer can arrive after the reply.
+    // `tile` and `place` resolve against the monitor the window is on, so one
+    // that follows this command must find it there.
+    if ok {
+        wait_until_still(ctx, id)?;
+    }
     report(ok, &format!("Window moved to monitor {index}"), || {
         Fail::plain(format!(
             "Window {id} not found or monitor {index} does not exist"

@@ -150,12 +150,20 @@ const SETTLE_BOUND: Duration =
     Duration::from_millis(SETTLE_TIMEOUT_MS as u64 + CLIENT_GRACE_SECONDS * 1000);
 
 /// Wait for the frame to stop changing, with the client giving up after
-/// `bound`: after a placement for `--settled`, and before `center` reads the
-/// size it centers.
+/// `bound`.
 fn settle(ctx: &mut Ctx, id: u64, bound: Duration) -> Result<Rect> {
     ctx.bus
         .wait_for_geometry(id, SETTLE_QUIET_MS, SETTLE_TIMEOUT_MS, bound)
         .map(Rect::from)
+}
+
+/// Wait for the frame to hold still, keeping to `--timeout` as the other calls
+/// of the caller do. A failed wait is ignored: the caller goes on with the
+/// window as it is then.
+pub fn wait_until_still(ctx: &mut Ctx, id: u64) -> Result<()> {
+    let bound = SETTLE_BOUND.min(ctx.bus.reply_timeout()?);
+    let _ = settle(ctx, id, bound);
+    Ok(())
 }
 
 /// Report a geometry command that resolved a rectangle first.
@@ -480,11 +488,8 @@ pub fn center(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     // A resize or a move just before can still be on its way to the client.
     // Read the window once its frame holds still, so the size, the monitor and
-    // the workarea are the ones it lands at. A failed wait is ignored: center
-    // then uses the frame as it is now. The wait keeps to `--timeout`, as
-    // center's other calls do.
-    let bound = SETTLE_BOUND.min(ctx.bus.reply_timeout()?);
-    let _ = settle(ctx, id, bound);
+    // the workarea are the ones it lands at.
+    wait_until_still(ctx, id)?;
     ctx.invalidate_windows();
     let (window, monitor_index, workarea) = unresolved_workarea(ctx, id, json_output)?;
     let frame = model::frame_rect(&window);

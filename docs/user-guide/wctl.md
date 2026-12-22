@@ -52,6 +52,10 @@ new size after 2 s, such as one another window covers, is not centered
 reliably: when it takes the new size later, it can go back to where it was
 before `center`.
 
+`move-to-monitor` returns after the same wait, so `wctl move-to-monitor`
+followed by `wctl tile` or `wctl place` uses the workarea of the new monitor.
+A wait that ends early does not make it fail.
+
 ## Examples
 
 ```bash
