@@ -306,8 +306,9 @@ export class WindowPlacer {
 
     // Move the window to monitor `index`, in the state it is in, now or once it
     // has answered: the answer sets the position of an older request, and would
-    // undo the move. A maximized window stays maximized. Mutter aborts the shell for a monitor that does not exist, and a monitor
-    // can go away while the move waits.
+    // undo the move. A maximized window stays maximized. Mutter aborts the shell
+    // for a monitor that does not exist, and a monitor can go away while the
+    // move waits.
     moveToMonitor(win, index) {
         if (!monitorExists(index))
             return;
@@ -463,12 +464,19 @@ export class WindowPlacer {
         // A window that closes first drops the wait, so it gets no request.
         // Mutter sends the window its last frame again with a change of the
         // focus, so the window has one more answer to give, and that answer
-        // would undo a move made before it.
+        // would undo a move made before it. The same holds for a change of the
+        // workspace, which comes with the first answer when that one takes the
+        // window to another monitor, but only for a frame that is not answered
+        // yet.
         entry.signalIds = [
             win.connect('size-changed', answered),
             win.connect('position-changed', answered),
             win.connect('notify::appears-focused', () => {
                 entry.changeTimes.push(nowMs());
+            }),
+            win.connect('workspace-changed', () => {
+                if (entry.changeTimes.length > 1)
+                    entry.changeTimes.push(nowMs());
             }),
             win.connect('unmanaged', () => this._dropAnswer(win)),
         ];

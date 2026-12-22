@@ -1819,6 +1819,9 @@ export class PopupSeparatorMenuItem {
     // A change of the focus while the window owes an answer adds one: mutter
     // sends the window its last frame again, and in GNOME Shell 46 and 50 the
     // answer to that undid a Move made after an Unmaximize and an Activate.
+    // A change of the workspace adds one when more than one answer is to come:
+    // seen in both, for a maximized window that reached another monitor with
+    // the first answer, before the answer to its restore.
 
     {
         windows.length = 0;
@@ -1914,6 +1917,26 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(win.moves.at(-1)) === '[300,200]' && win.handlerCount() === 0,
             `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
 
+        service.Maximize(120);
+        service.Unmaximize(120);
+        win.emit('workspace-changed');
+        service.MoveAsync([120, 310, 210], invocation());
+        await answer();
+        await answer();
+        check('a Move waits past the answers to two changes when the window changed its workspace between them',
+            JSON.stringify(win.moves.at(-1)) === '[300,200]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the change of the workspace',
+            JSON.stringify(win.moves.at(-1)) === '[310,210]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+        service.Unfullscreen(120);
+        service.Fullscreen(120);
+        win.emit('workspace-changed');
+        service.Unfullscreen(120);
+        await answer();
+        await answer();
+        check('a change of the workspace with one answer to come adds none', !placer.awaitsAnswer(win));
+
         // destroy() with two answers outstanding, one of them just counted
         // for the next idle.
         service.Maximize(120);
@@ -1926,7 +1949,7 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
             win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
-            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[300,200]',
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[310,210]',
             `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
         service.unexport();
         windows.length = 0;
@@ -3773,8 +3796,8 @@ export class PopupSeparatorMenuItem {
         apply(never);
         apply(never);
         check('a second apply replaces the wait of the first',
-            placer._answers.get(never).held.workspace.index === 0 && never.handlerCount() === 4,
-            `${never.handlerCount()} handler(s)`);
+            placer._answers.get(never).held.workspace.index === 0 && placer._answers.size === 1,
+            `${placer._answers.size} wait(s)`);
         await sleep(ANSWER_WAIT_MS + 200);
         await never.arrive();
         check('the wait for the monitor ends', moves(never) === undefined && !placer.awaitsAnswer(never),
