@@ -258,8 +258,8 @@ export class WindowPlacer {
     constructor() {
         this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, changeTimes, held }
         this._unanswered = null;          // the window whose wait just ended without an answer
-        // Meta.Window -> its maximized frame, from the start of its restore to
-        // the end of a wait that finds another frame.
+        // Meta.Window -> its maximized frame, from the start of the first wait
+        // of a maximized window to the end of a wait that finds another frame.
         this._maximizedFrames = new WeakMap();
         this._sources = new SourceSet();
     }
@@ -272,13 +272,8 @@ export class WindowPlacer {
     place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
         if (monitor !== null && !monitorExists(monitor))
             return;
-        if (maximizeFlags(win) !== 0) {
-            // A window that has not answered its maximize has no maximized
-            // frame yet.
-            if (!this._answers.has(win))
-                this._maximizedFrames.set(win, win.get_frame_rect());
+        if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), { waitMs: UNMAXIMIZE_SETTLE_MS });
-        }
         const waiting = this._answers.get(win);
         if (waiting)
             waiting.held.hold(sets, request, monitor);
@@ -380,6 +375,7 @@ export class WindowPlacer {
     // for and `monitor` the monitor it puts the window on, null for none.
     _change(win, change, { target = null, monitor = null, waitMs = ANSWER_WAIT_MS } = {}) {
         const before = win.get_frame_rect();
+        const wasMaximized = maximizeFlags(win) !== 0;
         change();
         // After a wait that ended without an answer, the window is not
         // expected to answer this one either: waiting again would only add
@@ -392,7 +388,14 @@ export class WindowPlacer {
         // the window holds runs after the last answer, or when no answer comes
         // for `waitMs` after the newest change, or in time after an answer (see
         // NEXT_ANSWER_WAIT_MS).
-        const entry = this._answers.get(win) ?? this._startAnswerWait(win);
+        let entry = this._answers.get(win);
+        if (!entry) {
+            entry = this._startAnswerWait(win);
+            // A window that has not answered its maximize has no maximized
+            // frame yet, so the first change of a wait alone can tell.
+            if (wasMaximized)
+                this._maximizedFrames.set(win, before);
+        }
         entry.changeTimes.push(nowMs());
         entry.held.monitor = monitor ?? entry.held.monitor;
         // A window whose restored size is its maximized one does not answer the

@@ -156,10 +156,10 @@ center_slow_client() {
     kill -CONT "$TEST_WINDOW_PID"
     wait_for_change
 }
-# Usage: assert_centered <LABEL>
+# Usage: assert_centered <LABEL> [MONITOR]
 assert_centered() {
     local wa_x wa_y wa_w wa_h
-    read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea "$primary")"
+    read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea "${2:-$primary}")"
     assert_normal_size "$1"
     assert_window_field_within .frame_rect.x $((wa_x + (wa_w - normal_w) / 2)) "$GEOM_TOLERANCE" "$1: x"
     assert_window_field_within .frame_rect.y $((wa_y + (wa_h - normal_h) / 2)) "$GEOM_TOLERANCE" "$1: y"
@@ -167,6 +167,8 @@ assert_centered() {
 
 center_slow_client '"center": "both"'
 assert_centered "a client that answers after 1.6 s"
+center_slow_client "\"center\": \"both\", \"monitor\": $secondary"
+assert_centered "a client that answers after 1.6 s, on another monitor" "$secondary"
 center_slow_client '"center": "both"' rules apply
 assert_centered "a client that answers after a second apply"
 center_slow_client '"center": "both"' move -t "$TITLE" 300 200

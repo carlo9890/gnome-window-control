@@ -3824,6 +3824,21 @@ export class PopupSeparatorMenuItem {
         check('a center places the window once it is restored', moves(slow) === CENTERED, moves(slow));
         check('a restored window keeps no handler', slow.handlerCount() === 0, `${slow.handlerCount()} handler(s)`);
 
+        // A move of a maximized window waits for its answer too.
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const moveAtOnce = FakeWindow.prototype.move_to_monitor;
+        FakeWindow.prototype.move_to_monitor = () => {};
+        const slowElsewhere = applyTo(137, '"center":"both","monitor":1');
+        FakeWindow.prototype.move_to_monitor = moveAtOnce;
+        await sleep(1200);
+        check('a center on another monitor waits for a window that is not restored yet', moves(slowElsewhere) === '[]',
+            moves(slowElsewhere));
+        restore(slowElsewhere);
+        await sleep(50);
+        check('a center on another monitor places the window once it is restored',
+            moves(slowElsewhere) === '[[2680,390,400,300]]', moves(slowElsewhere));
+        monitors.pop();
+
         const again = applyTo(133, '"center":"both"');
         await sleep(1200);
         rules.applyRules(again, () => false);
