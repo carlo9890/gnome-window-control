@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start a headless GNOME Shell for automated testing: no window on the real
-# screen, a virtual monitor, its own session bus, its own extension directory.
+# screen, virtual monitors, its own session bus, its own extension directory.
 #
 # Isolation follows scripts/start-nested.sh, whose reasons apply unchanged:
 # the session variables are removed, --sm-disable is passed where the shell
@@ -15,7 +15,8 @@
 # tests/inject-keys.js. Starting it still needs the user's consent under the
 # hard rules at the top of docs/RUNNING.md.
 #
-# Usage: scripts/start-headless.sh [WxH]
+# Usage: scripts/start-headless.sh [WxH]...
+# Each WxH is one virtual monitor, from left to right; the first is primary.
 # Prints the PIDs, the log path, the Wayland display, the bus address and the
 # scratch directory, then keeps running until the shell exits. Stop it with
 # `kill <HEADLESS_SHELL_PID>`: the shell's own PID, which takes the runner
@@ -26,7 +27,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 UUID="window-control@carlo9890.github.io"
-MONITOR="${1:-1920x1080}"
+
+MONITORS=()
+for size in "${@:-1920x1080}"; do
+    MONITORS+=(--virtual-monitor "$size")
+done
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUTPUT_FILE="$PROJECT_ROOT/nested-headless-$STAMP.log"
@@ -50,7 +55,7 @@ env -u SESSION_MANAGER -u GNOME_SHELL_SESSION_MODE -u DESKTOP_AUTOSTART_ID \
     GSETTINGS_BACKEND=memory \
     XDG_DATA_HOME="$SCRATCH/data" XDG_CONFIG_HOME="$SCRATCH/config" \
     dbus-run-session gnome-shell --headless --no-x11 "${SM_DISABLE[@]}" \
-        --virtual-monitor "$MONITOR" --wayland-display "$WAYLAND_NAME" \
+        "${MONITORS[@]}" --wayland-display "$WAYLAND_NAME" \
         > "$OUTPUT_FILE" 2>&1 &
 RUNNER_PID=$!
 
