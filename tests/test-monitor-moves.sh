@@ -10,11 +10,13 @@ source "$(dirname "$0")/test-helper.sh"
 source "$(dirname "$0")/geometry-helper.sh"
 
 trap cleanup EXIT
+MONITOR_REMOVED=""
 
 # A stopped client ignores the kill of cleanup_test_window until it runs again.
 cleanup() {
     [[ -z "$TEST_WINDOW_PID" ]] || kill -CONT "$TEST_WINDOW_PID" 2>/dev/null || true
     cleanup_test_window
+    [[ -z "$MONITOR_REMOVED" ]] || gjs -m "$(dirname "$0")/set-monitors.js" 2
 }
 
 echo "========================================"
@@ -105,7 +107,12 @@ fi
 echo ""
 echo "--- A monitor that goes away before the window answers ---"
 
+if [[ -z "${HEADLESS_SCRATCH:-}" ]]; then
+    skip "a monitor that goes away: only a headless shell can remove one"
+    summary
+fi
 info "Testing: move-to-monitor 1 of a stopped window, then no monitor 1"
+MONITOR_REMOVED=1
 owe_an_answer
 run_wctl --timeout 1 move-to-monitor "$TEST_WINDOW_ID" 1
 gjs -m "$(dirname "$0")/set-monitors.js" 1
@@ -115,6 +122,4 @@ assert_exit_code 0 "$WCTL_EXIT_CODE" "a move to a monitor that is gone: the shel
 kill -CONT "$TEST_WINDOW_PID"
 wait_for_change
 assert_equals "$(get_window_field '.monitor_index')" 0 "a move to a monitor that is gone: the window stays"
-gjs -m "$(dirname "$0")/set-monitors.js" 2
-
 summary
