@@ -200,7 +200,8 @@ export const NEXT_ANSWER_WAIT_MS = 300;
 // sets the size. A frame replaces all three. A position or a size replaces
 // only the held one that sets the same, so a Move and a Resize held together
 // both run. A move to a monitor is held beside them and runs before them. It
-// and a frame or a position for another monitor replace each other.
+// and a frame or a position for another monitor replace each other. A maximize
+// and a fullscreen run after all of these; a newer frame replaces a maximize.
 class HeldRequests {
     constructor() {
         this._held = {};                  // 'frame', 'position', 'size' -> { sets, request, monitor }
@@ -209,9 +210,12 @@ class HeldRequests {
         // to the window and not answered; null when none names a monitor.
         this.monitor = null;
         this.workspace = null;            // a held change of workspace: { index, append }
+        this.maximize = false;
+        this.fullscreen = false;
     }
 
     hold(sets, request, monitor) {
+        this.maximize = false;
         if (sets === 'frame')
             this._held = {};
         this._held[sets] = { sets, request, monitor };
@@ -302,9 +306,9 @@ export class WindowPlacer {
     _runHeld(win, held) {
         if (held.moveToMonitor !== null)
             this.moveToMonitor(win, held.moveToMonitor);
-        // place() holds a request only for a restored window, so a maximize, a
-        // tile or a fullscreen the window has now is newer than the rest. It
-        // is no newer place for the window than the monitor above.
+        // A maximize, a tile or a fullscreen that the window has now, and had
+        // not when place() held a request, is newer than that request. It is
+        // no newer place for the window than the monitor above.
         if (!win.is_fullscreen() && maximizeFlags(win) === 0) {
             for (const { sets, request, monitor } of held.inRunOrder())
                 this.place(win, request, monitor, sets);
@@ -312,10 +316,14 @@ export class WindowPlacer {
             // The request that names the monitor does not run.
             held.monitor = null;
         }
-        // Last: a request above can be the one that takes the window to its
-        // monitor, and the workspace then waits again.
+        if (held.maximize)
+            this.maximize(win);
+        if (held.fullscreen)
+            this.fullscreen(win);
         if (!held.workspace)
             return;
+        // A request above can be the one that takes the window to its monitor,
+        // and the workspace then waits again.
         const { index, append } = held.workspace;
         const primary = global.display.get_primary_monitor();
         if (!this._answers.has(win) && held.monitor === primary && win.get_monitor() !== primary)
@@ -465,22 +473,39 @@ export class WindowPlacer {
     // before that waits. A maximize and a fullscreen go through here as well:
     // their answer then counts as theirs, not as the answer to a restore
     // made before it came.
+    //
+    // Mutter restores a window to the frame it had at the maximize or the
+    // fullscreen, and that is the old one while a request for a new one is not
+    // answered. So these two wait for the answer, and count as done until then
+    // (isMaximized, isFullscreen). The two that end a state never wait.
     maximize(win) {
-        if (!isFullyMaximized(win))
-            this._change(win, () => maximizeWindow(win));
+        const waiting = this._answers.get(win);
+        if (waiting?.changesFrame)
+            waiting.held.maximize = true;
+        else if (!isFullyMaximized(win))
+            this._change(win, () => maximizeWindow(win), { changesFrame: true });
     }
 
     unmaximize(win) {
+        const held = this._answers.get(win)?.held;
+        if (held)
+            held.maximize = false;
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win));
     }
 
     fullscreen(win) {
-        if (!win.is_fullscreen())
+        const waiting = this._answers.get(win);
+        if (waiting?.changesFrame)
+            waiting.held.fullscreen = true;
+        else if (!win.is_fullscreen())
             this._change(win, () => win.make_fullscreen());
     }
 
     unfullscreen(win) {
+        const held = this._answers.get(win)?.held;
+        if (held)
+            held.fullscreen = false;
         if (win.is_fullscreen())
             this._change(win, () => win.unmake_fullscreen());
     }
@@ -489,7 +514,10 @@ export class WindowPlacer {
     // changed yet. An X11 window takes the frame inside the call, as does a
     // Wayland window whose size stays. `target` is the frame the change asks
     // for and `monitor` the monitor it puts the window on, null for none.
-    _change(win, change, { target = null, monitor = null, waitMs = ANSWER_WAIT_MS } = {}) {
+    // `changesFrame`: the frame mutter would restore later changes with it.
+    _change(win, change, {
+        target = null, monitor = null, waitMs = ANSWER_WAIT_MS, changesFrame = target !== null || monitor !== null,
+    } = {}) {
         const before = win.get_frame_rect();
         const wasMaximized = maximizeFlags(win) !== 0;
         change();
@@ -513,6 +541,7 @@ export class WindowPlacer {
                 this._maximizedFrames.set(win, before);
         }
         entry.changeTimes.push(nowMs());
+        entry.changesFrame ||= changesFrame;
         entry.held.monitor = monitor ?? entry.held.monitor;
         // A window whose restored size is its maximized one does not answer the
         // restore, but it answers the next change.
@@ -529,7 +558,8 @@ export class WindowPlacer {
 
     _startAnswerWait(win) {
         const entry = {
-            signalIds: [], idleId: 0, timeoutId: 0, changeTimes: [], changesWorkspace: false, held: new HeldRequests(),
+            signalIds: [], idleId: 0, timeoutId: 0, changeTimes: [], changesWorkspace: false, changesFrame: false,
+            held: new HeldRequests(),
         };
         // 'size-changed' is emitted from inside mutter's own move-resize,
         // where a new request would be overwritten, so an answer counts from
@@ -600,6 +630,14 @@ export class WindowPlacer {
     // not taken. Its frame changes again when the answer comes.
     awaitsAnswer(win) {
         return this._answers.has(win);
+    }
+
+    isMaximized(win) {
+        return isFullyMaximized(win) || Boolean(this._answers.get(win)?.held.maximize);
+    }
+
+    isFullscreen(win) {
+        return win.is_fullscreen() || Boolean(this._answers.get(win)?.held.fullscreen);
     }
 
     // The monitor the window is on once it has answered and its held requests

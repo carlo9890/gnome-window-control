@@ -1737,13 +1737,41 @@ export class PopupSeparatorMenuItem {
         service.ResizeAsync([maximized.id, 800, 600], invocation());
         service.MoveAsync([maximized.id, 100, 100], invocation());
         service.Maximize(maximized.id);
+        const reported = JSON.parse(service.ListDetailed()).find(({ id }) => id === maximized.id);
+        const refused = invocation();
+        service.MoveAsync([maximized.id, 5, 5], refused);
+        check('a Maximize that waits for the frame counts as done: reported, and a Move is refused',
+            maximized.maximizeFlags === 0 && reported.is_maximized && showReply(refused).includes('is maximized'),
+            `${show(maximized)}, ${showReply(refused)}`);
         maximized.answer();
         await sleep(50);
         maximized.emit('size-changed');   // the answer to the Maximize
         await sleep(50);
-        check('a Maximize after a held Move stays when the window answers',
+        check('a Maximize after a held Move runs after it, so the window keeps the place to restore',
             maximized.maximizeFlags === Meta.MaximizeFlags.BOTH && !placer.awaitsAnswer(maximized) &&
-            JSON.stringify(maximized.moves) === '[[10,10,800,600]]', show(maximized));
+            JSON.stringify(maximized.moves) === '[[10,10,800,600],[100,100]]', show(maximized));
+
+        const ended = slowWindow();
+        service.ResizeAsync([ended.id, 800, 600], invocation());
+        service.Maximize(ended.id);
+        service.Fullscreen(ended.id);
+        const both = JSON.parse(service.ListDetailed()).find(({ id }) => id === ended.id);
+        service.Unmaximize(ended.id);
+        service.Unfullscreen(ended.id);
+        ended.answer();
+        await sleep(50);
+        check('an Unmaximize and an Unfullscreen take back the requests that wait',
+            both.is_maximized && both.is_fullscreen && ended.maximizeFlags === 0 && !ended.fullscreen &&
+            !placer.awaitsAnswer(ended), show(ended));
+
+        const tiledLater = slowWindow();
+        service.ResizeAsync([tiledLater.id, 800, 600], invocation());
+        service.Maximize(tiledLater.id);
+        keybindings.tileWindow('tile-left', tiledLater);
+        tiledLater.answer();
+        await sleep(50);
+        check('a tile shortcut replaces a Maximize that waits', tiledLater.maximizeFlags === 0 &&
+            JSON.stringify(tiledLater.moves.at(-1)) === '[0,0,480,1080]', show(tiledLater));
 
         // Mutter's own maximize shortcut does not pass through the extension.
         const tiled = slowWindow();
@@ -1762,11 +1790,15 @@ export class PopupSeparatorMenuItem {
         service.Fullscreen(fullscreen.id);
         fullscreen.answer();
         await sleep(50);
+        const beforeAnswer = fullscreen.fullscreen;
+        fullscreen.emit('size-changed');   // the answer to the second MoveResize
+        await sleep(50);
         fullscreen.emit('size-changed');   // the answer to the Fullscreen
         await sleep(50);
-        check('a window made fullscreen after a held MoveResize to another monitor stays on its monitor',
-            fullscreen.monitorMoves === undefined && !placer.awaitsAnswer(fullscreen) &&
-            JSON.stringify(fullscreen.moves) === '[[0,0,480,540]]', show(fullscreen));
+        check('a Fullscreen after a held MoveResize to another monitor runs once the window is there',
+            !beforeAnswer && fullscreen.fullscreen && JSON.stringify(fullscreen.monitorMoves) === '[1]' &&
+            !placer.awaitsAnswer(fullscreen) &&
+            JSON.stringify(fullscreen.moves) === '[[0,0,480,540],[2000,100,800,600]]', show(fullscreen));
 
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
@@ -1795,9 +1827,9 @@ export class PopupSeparatorMenuItem {
         service.MoveAsync([unanswered.id, 200, 200], invocation());
         service.Maximize(unanswered.id);
         await sleep(ANSWER_WAIT_MS + 300);
-        check('a Maximize after a held Move stays when no answer comes',
+        check('a Maximize after a held Move runs when no answer comes',
             unanswered.maximizeFlags === Meta.MaximizeFlags.BOTH &&
-            JSON.stringify(unanswered.moves) === '[[10,10,800,600]]', show(unanswered));
+            JSON.stringify(unanswered.moves) === '[[10,10,800,600],[200,200]]', show(unanswered));
 
         monitors.pop();
         service.unexport();
@@ -1986,19 +2018,20 @@ export class PopupSeparatorMenuItem {
         service.Maximize(140);
         keybindings.tileWindow('tile-left', win);
         const accepted = service.Maximize(140);
-        for (let answers = 0; answers < 3; answers++) {
+        for (let answers = 0; answers < 4; answers++) {
             win.emit('size-changed');
             await sleep(50);
         }
         check('a Maximize after a shortcut on a window that has not answered an earlier Maximize wins',
-            accepted && win.maximizeFlags === Meta.MaximizeFlags.BOTH && win.moves.length === 0 &&
+            accepted && win.maximizeFlags === Meta.MaximizeFlags.BOTH &&
+            JSON.stringify(win.moves) === '[[0,0,480,1080]]' &&
             !placer.awaitsAnswer(win), `flags ${win.maximizeFlags}, ${JSON.stringify(win.moves)}`);
 
         keybindings.tileWindow('tile-left', win);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         service.MoveAsync([140, 5, 6], invocation());
         check('a Move waits for the answer to a tile that ran after an unanswered restore',
-            JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
+            JSON.stringify(win.moves) === '[[0,0,480,1080],[0,0,480,1080]]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
         check('the Move runs after the answer to the tile', JSON.stringify(win.moves.at(-1)) === '[5,6]',

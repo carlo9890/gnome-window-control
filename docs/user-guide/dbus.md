@@ -51,7 +51,7 @@ gdbus call --session \
 | `ActivateNoAnimation` | `(t) -> b` | `Activate`; restores a minimized window without the animation |
 | `Maximize` | `(t) -> b` | Maximize window |
 | `Unmaximize` | `(t) -> b` | Restore maximized window |
-| `Fullscreen` | `(t) -> b` | Make window fullscreen |
+| `Fullscreen` | `(t) -> b` | Make window fullscreen. Like `Maximize`, it waits until the window has answered a new frame asked for just before; `ListDetailed` reports the state at once |
 | `Unfullscreen` | `(t) -> b` | Exit fullscreen |
 | `SetAbove` | `(tb) -> b` | Set or unset always-on-top |
 | `SetSticky` | `(tb) -> b` | Set or unset on all workspaces; `false` when the window is not in the requested state after the call |

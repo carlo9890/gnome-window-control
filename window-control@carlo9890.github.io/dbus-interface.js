@@ -248,6 +248,11 @@ export const DBUS_INTERFACE_XML = `
       <arg type="b" direction="out" name="success"/>
     </method>
 
+    <!--
+      Fullscreen and Maximize wait until the window has answered a new frame
+      asked for just before, so that the window goes back to that frame later.
+      They count as done until then: ListDetailed reports the state.
+    -->
     <method name="Fullscreen">
       <arg type="t" direction="in" name="window_id"/>
       <arg type="b" direction="out" name="success"/>
