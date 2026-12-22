@@ -107,25 +107,6 @@ function _isPlacedHidden(win) {
         (win.minimized || Boolean(win.get_compositor_private()?.get_texture()));
 }
 
-const WINDOW_TYPE_NAMES = {
-    [Meta.WindowType.NORMAL]: 'normal',
-    [Meta.WindowType.DESKTOP]: 'desktop',
-    [Meta.WindowType.DOCK]: 'dock',
-    [Meta.WindowType.DIALOG]: 'dialog',
-    [Meta.WindowType.MODAL_DIALOG]: 'modal_dialog',
-    [Meta.WindowType.TOOLBAR]: 'toolbar',
-    [Meta.WindowType.MENU]: 'menu',
-    [Meta.WindowType.UTILITY]: 'utility',
-    [Meta.WindowType.SPLASHSCREEN]: 'splashscreen',
-    [Meta.WindowType.DROPDOWN_MENU]: 'dropdown_menu',
-    [Meta.WindowType.POPUP_MENU]: 'popup_menu',
-    [Meta.WindowType.TOOLTIP]: 'tooltip',
-    [Meta.WindowType.NOTIFICATION]: 'notification',
-    [Meta.WindowType.COMBO]: 'combo',
-    [Meta.WindowType.DND]: 'dnd',
-    [Meta.WindowType.OVERRIDE_OTHER]: 'override_other',
-};
-
 export class WindowControlService {
     constructor(metadata, placer) {
         this._placer = placer;
@@ -308,7 +289,6 @@ export class WindowControlService {
 
         for (const win of this._getAllWindows()) {
             const frameRect = win.get_frame_rect();
-            const windowType = win.get_window_type();
 
             result.push({
                 id: win.get_id(),
@@ -335,8 +315,9 @@ export class WindowControlService {
                 workspace_index: _workspaceIndex(win),
                 monitor_index: this._placer.monitorOf(win),
                 pid: win.get_pid(),
-                window_type: windowType,
-                window_type_name: WINDOW_TYPE_NAMES[windowType] || 'unknown',
+                // The only type that _getAllWindows() lists.
+                window_type: Meta.WindowType.NORMAL,
+                window_type_name: 'normal',
                 // 'x11' is an XWayland client: the session is always Wayland.
                 client_type: win.get_client_type() === Meta.WindowClientType.X11 ? 'x11' : 'wayland',
                 frame_rect: {

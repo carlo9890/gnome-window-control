@@ -863,6 +863,11 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(types));
         check('ListDetailed reports an XWayland client as x11', types[17] === 'x11',
             JSON.stringify(types));
+        createWindow({ id: 18, wmClass: 'D', type: Meta.WindowType.DIALOG });
+        const listed = JSON.stringify(JSON.parse(service.ListDetailed())
+            .map(doc => [doc.id, doc.window_type, doc.window_type_name]));
+        check('ListDetailed lists normal windows only, with their type',
+            listed === '[[16,0,"normal"],[17,0,"normal"]]', listed);
         service.unexport();
         windows.length = 0;
     }
