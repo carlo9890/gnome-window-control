@@ -959,11 +959,11 @@ export class WindowControlService {
     }
 
     unexport() {
+        this._sources.clear();
         global.display.disconnect(this._windowCreatedId);
         this._windowCreatedId = 0;
         this._cancelWaiters();
         this._cancelGeometryWatchers();
-        this._sources.clear();
         this._dbusImpl.unexport();
         this._dbusImpl = null;
     }

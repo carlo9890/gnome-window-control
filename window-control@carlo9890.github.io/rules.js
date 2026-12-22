@@ -105,7 +105,7 @@ export class WindowRules {
     }
 
     disable() {
-        this._sources.remove(this._reloadId);
+        this._sources.clear();
         this._reloadId = 0;
         this._loadCancellable.cancel();
         this._loadCancellable = null;
@@ -121,7 +121,6 @@ export class WindowRules {
         this._overlays = null;
         this._rules = [];
         this._syncWatch();
-        this._sources.clear();
     }
 
     // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.

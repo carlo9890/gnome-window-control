@@ -634,10 +634,10 @@ export class WindowPlacer {
 
     // Drop every pending request, without running it.
     destroy() {
+        this._sources.clear();
         for (const win of [...this._answers.keys()])
             this._dropAnswer(win);
         for (const win of [...this._lateWorkspaces.keys()])
             this._dropLateWorkspace(win);
-        this._sources.clear();
     }
 }
