@@ -31,14 +31,15 @@ fi
 
 spawn_test_window "wctl-monitor-moves-$$"
 
-# Stop the maximized window on monitor 0 and unmaximize it, so that it owes the
-# answer to its restored size until it runs again.
+# Stop the maximized window on MONITOR (default 0) and unmaximize it, so that it
+# owes the answer to its restored size until it runs again.
 owe_an_answer() {
+    local monitor="${1:-0}"
     kill -CONT "$TEST_WINDOW_PID"
     "$WCTL" unmaximize "$TEST_WINDOW_ID" >/dev/null 2>&1 || true
     wait_for_change
-    run_wctl move-to-monitor "$TEST_WINDOW_ID" 0
-    wait_for_window_field '.monitor_index' 0 0
+    run_wctl move-to-monitor "$TEST_WINDOW_ID" "$monitor"
+    wait_for_window_field '.monitor_index' "$monitor" 0
     run_wctl maximize "$TEST_WINDOW_ID"
     wait_for_change
     kill -STOP "$TEST_WINDOW_PID"
@@ -77,6 +78,29 @@ assert_equals "$WCTL_OUTPUT" "Window moved to monitor 1" "move-to-monitor of a s
 kill -CONT "$TEST_WINDOW_PID"
 wait_for_window_field '.monitor_index' 1 0
 assert_equals "$(get_window_field '.monitor_index')" 1 "move-to-monitor of a stopped window: it arrives once it runs again"
+
+echo ""
+echo "--- MoveToWorkspace right after MoveToMonitor ---"
+
+# The D-Bus methods, because wctl waits between the two.
+call_method() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Extensions/WindowControl \
+        --method "org.gnome.Shell.Extensions.WindowControl.$1" "${@:2}"
+}
+info "Testing: unmaximize on monitor 1, MoveToMonitor 0, MoveToWorkspace 1"
+owe_an_answer 1
+if [[ "$(get_window_field '.is_on_all_workspaces')" == true ]]; then
+    call_method MoveToMonitor "$TEST_WINDOW_ID" 0 >/dev/null
+    assert_equals "$(call_method MoveToWorkspace "$TEST_WINDOW_ID" 1)" "(true,)" \
+        "MoveToWorkspace after MoveToMonitor: returns true"
+    kill -CONT "$TEST_WINDOW_PID"
+    wait_for_change
+    assert_equals "$(get_window_field '"\(.monitor_index) \(.workspace_index)"')" "0 1" \
+        "MoveToWorkspace after MoveToMonitor: the window is on monitor 0 and workspace 1"
+    run_wctl move-to-workspace "$TEST_WINDOW_ID" 0
+else
+    skip "MoveToWorkspace after MoveToMonitor: workspaces-only-on-primary is not in effect"
+fi
 
 echo ""
 echo "--- A monitor that goes away before the window answers ---"

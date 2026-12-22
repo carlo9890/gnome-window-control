@@ -202,6 +202,7 @@ class HeldRequests {
         // The monitor the newest request puts the window on, held here or sent
         // to the window and not answered; null when none names a monitor.
         this.monitor = null;
+        this.workspace = null;            // a held change of workspace: { index, append }
     }
 
     hold(sets, request, monitor) {
@@ -287,10 +288,14 @@ export class WindowPlacer {
         // place() holds a request only for a restored window, so a maximize, a
         // tile or a fullscreen the window has now is newer than the rest. It
         // is no newer place for the window than the monitor above.
-        if (win.is_fullscreen() || maximizeFlags(win) !== 0)
-            return;
-        for (const { sets, request, monitor } of held.inRunOrder())
-            this.place(win, request, monitor, sets);
+        if (!win.is_fullscreen() && maximizeFlags(win) === 0) {
+            for (const { sets, request, monitor } of held.inRunOrder())
+                this.place(win, request, monitor, sets);
+        }
+        // Last: a request above can be the one that takes the window to its
+        // monitor, and the workspace then waits again.
+        if (held.workspace)
+            this.changeWorkspace(win, held.workspace.index, held.workspace.append);
     }
 
     // Move the window to monitor `index`, in the state it is in, now or once it
@@ -310,6 +315,23 @@ export class WindowPlacer {
         // workarea, also when the window is on that monitor already.
         else if (!win.is_hidden())
             win.move_to_monitor(index);
+    }
+
+    // Move the window to workspace `index`, and return whether that waits.
+    // Mutter ignores it for a window it holds on all workspaces, as it does on
+    // a secondary monitor with workspaces-only-on-primary set (the GNOME
+    // default). So the change waits for a window on its way to the primary
+    // monitor, and is lost when the window has not come once the wait ends.
+    changeWorkspace(win, index, append) {
+        const monitor = this.monitorOf(win);
+        const waits = win.is_on_all_workspaces() && monitor !== win.get_monitor() &&
+            monitor === global.display.get_primary_monitor();
+        const held = this._answers.get(win)?.held;
+        if (held)
+            held.workspace = waits ? { index, append } : null;
+        if (!waits)
+            win.change_workspace_by_index(index, append);
+        return waits;
     }
 
     // Request a frame as the program, not as the user. For a user operation,

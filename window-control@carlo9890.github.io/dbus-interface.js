@@ -299,7 +299,9 @@ export const DBUS_INTERFACE_XML = `
 
     <!--
       false also when the index does not exist, or when mutter holds the window
-      on all workspaces (see SetSticky).
+      on all workspaces (see SetSticky). When the window is on its way to the
+      primary monitor, the move waits for it and the reply is true; the move is
+      lost when the window does not come before the extension stops waiting.
     -->
     <method name="MoveToWorkspace">
       <arg type="t" direction="in" name="window_id"/>

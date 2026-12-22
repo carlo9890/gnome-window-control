@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    ANSWER_WAIT_MS, SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
+    SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -47,8 +47,6 @@ export class WindowRules {
         this._rules = [];
         this._windowCreatedId = 0;
         this._tracked = new Map();
-        // Meta.Window -> the wait for its rule's monitor (_changeWorkspace).
-        this._workspaceWaits = new Map();
         this._fileWatch = new DirectoryWatch();
         this._dropInWatch = new DirectoryWatch();
         this._reloadId = 0;
@@ -119,8 +117,6 @@ export class WindowRules {
         this._dropInWatch.stop();
         for (const win of [...this._tracked.keys()])
             this._untrack(win);
-        for (const win of [...this._workspaceWaits.keys()])
-            this._dropWorkspaceWait(win);
         this._overlays.destroy();
         this._overlays = null;
         this._rules = [];
@@ -465,7 +461,7 @@ export class WindowRules {
             if (again && rule.workspace >= global.workspace_manager.get_n_workspaces())
                 logRule(rule, win, 'no such workspace, skipped');
             else
-                this._changeWorkspace(win, rule);
+                this._placer.changeWorkspace(win, rule.workspace, true);
         }
         if (monitorMissing) {
             logRule(rule, win, 'no such monitor, skipped');
@@ -483,36 +479,6 @@ export class WindowRules {
         // resolves once that has landed, against the window as it is then.
         const monitor = rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win);
         this._placer.place(win, () => this._placeFrame(win, rule, monitor), monitor);
-    }
-
-    // Mutter ignores a change of workspace for a window it holds on all of
-    // them, as it does on a secondary monitor with workspaces-only-on-primary
-    // set (the GNOME default). A maximized Wayland window leaves that monitor
-    // only when its client answers, so its workspace waits for that.
-    _changeWorkspace(win, rule) {
-        this._dropWorkspaceWait(win);
-        if (rule.monitor === null || win.get_monitor() === rule.monitor || !win.is_on_all_workspaces()) {
-            win.change_workspace_by_index(rule.workspace, true);
-            return;
-        }
-        this._workspaceWaits.set(win, {
-            enteredId: global.display.connect('window-entered-monitor', (display, monitor, entered) => {
-                if (entered !== win || monitor !== rule.monitor)
-                    return;
-                this._dropWorkspaceWait(win);
-                win.change_workspace_by_index(rule.workspace, true);
-            }),
-            timeoutId: this._sources.addTimeout(ANSWER_WAIT_MS, () => this._dropWorkspaceWait(win)),
-        });
-    }
-
-    _dropWorkspaceWait(win) {
-        const wait = this._workspaceWaits.get(win);
-        if (!wait)
-            return;
-        global.display.disconnect(wait.enteredId);
-        this._sources.remove(wait.timeoutId);
-        this._workspaceWaits.delete(win);
     }
 
     // The placer calls this after the restore of a maximized window, or after

@@ -556,6 +556,7 @@ export class PopupSeparatorMenuItem {
         get_n_monitors: () => monitors.length,
         get_monitor_geometry: index => monitors[index],
         get_monitor_scale: index => monitors[index].scale,
+        get_primary_monitor: () => 0,
         // The monitor the rectangle overlaps most, as mutter picks it, and
         // the primary (0 here) for a rectangle on no monitor.
         get_monitor_index_for_rect(rect) {
@@ -3705,12 +3706,14 @@ export class PopupSeparatorMenuItem {
     //
     // Mutter ignores a change of workspace for a window on a secondary monitor
     // with workspaces-only-on-primary set, and a Wayland window that changes
-    // size leaves that monitor only when its client answers.
+    // size leaves that monitor only when its client answers. So a change made by
+    // a rule or by MoveToWorkspace waits for a window on its way to the primary.
 
     {
         windows.length = 0;
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
-        const rules = new WindowRules(new WindowPlacer());
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
@@ -3724,13 +3727,16 @@ export class PopupSeparatorMenuItem {
                 if (!win.is_on_all_workspaces())
                     (win.workspaceMoves ??= []).push(index);
             };
-            win.arrive = () => {
+            win.arrive = async () => {
                 win.monitor = 0;
-                display.emit('window-entered-monitor', 0, win);
+                win.emit('size-changed');
+                await sleep(50);
             };
             win.move_to_monitor = () => {
-                if (!answersLate)
-                    win.arrive();
+                if (!answersLate) {
+                    win.monitor = 0;
+                    win.frame.x -= 1920;
+                }
             };
             return win;
         };
@@ -3744,29 +3750,70 @@ export class PopupSeparatorMenuItem {
 
         const late = onSecondary(121, true);
         apply(late);
-        display.emit('window-entered-monitor', 0, quick);
         check('the workspace waits for a window that is still on its old monitor', moves(late) === undefined,
             moves(late));
-        late.arrive();
+        await late.arrive();
         check('the workspace changes when the window enters the monitor', moves(late) === '[0]', moves(late));
 
         const never = onSecondary(122, true);
         apply(never);
         apply(never);
-        check('a second apply replaces the wait of the first', rules._workspaceWaits.size === 1,
-            `${rules._workspaceWaits.size} wait(s)`);
+        check('a second apply replaces the wait of the first',
+            placer._answers.get(never).held.workspace.index === 0 && never.handlerCount() === 4,
+            `${never.handlerCount()} handler(s)`);
         await sleep(ANSWER_WAIT_MS + 200);
-        never.arrive();
-        check('the wait for the monitor ends', moves(never) === undefined && rules._workspaceWaits.size === 0,
-            `${moves(never)}, ${rules._workspaceWaits.size} wait(s)`);
+        await never.arrive();
+        check('the wait for the monitor ends', moves(never) === undefined && !placer.awaitsAnswer(never),
+            moves(never));
+
+        // The restore before a frame ends its wait after 1 s; the window can
+        // still answer the frame.
+        rules._compile([{
+            label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0,"tile":"left"}]',
+        }]);
+        const restored = onSecondary(124, true);
+        restored.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        restored.answersLate = true;
+        apply(restored);
+        await sleep(1200);                 // past UNMAXIMIZE_SETTLE_MS
+        await restored.arrive();
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('the workspace waits for a frame that runs before the window has come', moves(restored) === '[0]',
+            moves(restored));
+
+        // No move is on the way, so the change takes a sticky window off all
+        // workspaces at once.
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
+        const sticky = onSecondary(125, true);
+        sticky.monitor = 0;
+        sticky.is_on_all_workspaces = () => sticky.workspaceMoves === undefined;
+        sticky.change_workspace_by_index = index => {
+            sticky.workspaceMoves = [index];
+        };
+        apply(sticky);
+        check('a rule whose monitor does not exist changes the workspace of a sticky window',
+            moves(sticky) === '[0]' && !placer.awaitsAnswer(sticky), moves(sticky));
+
+        const service = startService(placer);
+        const called = onSecondary(126, true);
+        check('MoveToWorkspace refuses a window that stays on a secondary monitor', !service.MoveToWorkspace(126, 0));
+        placer.resize(called, 640, 480);
+        service.MoveToMonitor(126, 0);
+        const accepted = service.MoveToWorkspace(126, 0);
+        const before = moves(called);
+        await called.arrive();
+        check('MoveToWorkspace after a MoveToMonitor that waits runs once the window is there',
+            accepted && before === undefined && moves(called) === '[0]', `${accepted}, ${before}, ${moves(called)}`);
+        service.unexport();
 
         const pending = onSecondary(123, true);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
         apply(pending);
-        const { timeoutId } = rules._workspaceWaits.get(pending);
         rules.disable();
-        check('disable() drops a wait for the monitor',
-            display.handlerCount() === 0 && !sourceAlive(timeoutId) && rules._workspaceWaits.size === 0,
-            `${display.handlerCount()} handler(s) on the display`);
+        placer.destroy();
+        await pending.arrive();
+        check('WindowPlacer.destroy() drops a wait for the monitor',
+            pending.handlerCount() === 0 && moves(pending) === undefined, `${pending.handlerCount()} handler(s)`);
         monitors.pop();
         windows.length = 0;
     }

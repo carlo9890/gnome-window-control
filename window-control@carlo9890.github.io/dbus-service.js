@@ -586,15 +586,16 @@ export class WindowControlService {
     // change_workspace_by_index() declines silently for a window held on all
     // workspaces, which with workspaces-only-on-primary (the default) is every
     // window on a secondary monitor, so the move is read back. The assignment
-    // is synchronous, so the read sees the final state.
+    // is synchronous, so the read sees the final state. A move that waits for
+    // the window to reach the primary monitor counts as done.
     MoveToWorkspace(windowId, workspaceIndex) {
         if (!this._isValidIndex(workspaceIndex, global.workspace_manager.get_n_workspaces())) {
             console.debug(`[Window Control] MoveToWorkspace(${windowId}, ${workspaceIndex}) -> false (invalid index)`);
             return false;
         }
         return this._actOnWindow(windowId, 'MoveToWorkspace', win => {
-            win.change_workspace_by_index(workspaceIndex, false);
-            return _workspaceIndex(win) === workspaceIndex;
+            return this._placer.changeWorkspace(win, workspaceIndex, false) ||
+                _workspaceIndex(win) === workspaceIndex;
         });
     }
 
