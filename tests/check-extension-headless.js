@@ -658,7 +658,7 @@ export class PopupSeparatorMenuItem {
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const {
-        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
+        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer, moveToMonitor,
     } = await import(`file://${EXT}/window-helpers.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
@@ -3689,6 +3689,97 @@ export class PopupSeparatorMenuItem {
             display.handlerCount() === 0 && !sourceAlive(timeoutId) && rules._workspaceWaits.size === 0,
             `${display.handlerCount()} handler(s) on the display`);
         monitors.pop();
+        windows.length = 0;
+    }
+
+    // -- WindowRules: a rule on a maximized window ----------------------------------
+    //
+    // The frame follows once the window is restored. By then its monitor can be
+    // gone, mutter can have restored it to another monitor, or the client can
+    // still owe the answer: a center then has no size to keep.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const workareaFor = workspace.get_work_area_for_monitor;
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
+        rules.enable();
+        await sleep(300);
+        const applyTo = (id, rule) => {
+            rules._compile([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
+            const win = new FakeWindow({ id, wmClass: 'restore', maximizeFlags: Meta.MaximizeFlags.BOTH });
+            windows.push(win);
+            win.hidden = false;
+            win.frame = { x: 0, y: 0, width: 1920, height: 1080 };
+            rules.applyRules(win, () => false);
+            return win;
+        };
+        const restore = win => {
+            win.monitor = 0;
+            win.frame = { x: 10, y: 10, width: 400, height: 300 };
+            win.emit('size-changed');
+        };
+        const moves = win => JSON.stringify(win.moves);
+        const CENTERED = '[[760,390,400,300]]';
+
+        const elsewhere = applyTo(130, '"center":"both","monitor":1');
+        restore(elsewhere);
+        await sleep(50);
+        check('a window that was restored to another monitor goes to the monitor of its rule',
+            JSON.stringify(elsewhere.monitorMoves) === '[1,1]' && moves(elsewhere) === '[[2680,390,400,300]]',
+            `monitor moves ${JSON.stringify(elsewhere.monitorMoves)}, moves ${moves(elsewhere)}`);
+
+        const unplugged = applyTo(131, '"tile":"left","monitor":1');
+        monitors.pop();
+        restore(unplugged);
+        await sleep(50);
+        check('a rule requests no frame on a monitor that is gone', moves(unplugged) === '[]', moves(unplugged));
+
+        const slow = applyTo(132, '"center":"both"');
+        await sleep(1200);                 // past UNMAXIMIZE_SETTLE_MS
+        check('a center waits for a window that is not restored yet', moves(slow) === '[]', moves(slow));
+        restore(slow);
+        await sleep(50);
+        check('a center places the window once it is restored', moves(slow) === CENTERED, moves(slow));
+        check('a restored window keeps no handler', slow.handlerCount() === 0, `${slow.handlerCount()} handler(s)`);
+
+        const again = applyTo(133, '"center":"both"');
+        await sleep(1200);
+        rules.applyRules(again, () => false);
+        restore(again);
+        await sleep(50);
+        check('a second apply waits for the restore too', moves(again) === CENTERED, moves(again));
+
+        const silent = applyTo(134, '"center":"both"');
+        await sleep(1200);
+        rules.applyRules(silent, () => false);
+        await sleep(ANSWER_WAIT_MS);
+        check('no center when the restore never comes', moves(silent) === '[]' && !placer.awaitsAnswer(silent) &&
+            silent.handlerCount() === 0, `${moves(silent)}, ${silent.handlerCount()} handler(s)`);
+
+        const movedLater = applyTo(135, '"center":"both"');
+        await sleep(1200);
+        placer.place(movedLater, () => placer.move(movedLater, 300, 200), 0, 'position');
+        restore(movedLater);
+        await sleep(50);
+        check('a move made while a center waits is the last to run', moves(movedLater).endsWith(',[300,200]]'),
+            moves(movedLater));
+
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const leaves = applyTo(136, '"center":"both"');
+        await sleep(1200);
+        moveToMonitor(leaves, placer, 1);
+        leaves.emit('size-changed');
+        await sleep(50);
+        check('a move to a monitor made while a center waits replaces it',
+            leaves.monitor === 1 && moves(leaves) === '[]', `monitor ${leaves.monitor}, moves ${moves(leaves)}`);
+        monitors.pop();
+
+        rules.disable();
+        placer.destroy();
+        workspace.get_work_area_for_monitor = workareaFor;
         windows.length = 0;
     }
 

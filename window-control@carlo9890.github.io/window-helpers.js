@@ -270,6 +270,9 @@ export class WindowPlacer {
     constructor() {
         this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, changeTimes, held }
         this._unanswered = null;          // the window whose wait just ended without an answer
+        // Meta.Window -> its maximized frame, from the start of its restore to
+        // the end of a wait that finds another frame.
+        this._maximizedFrames = new WeakMap();
         this._sources = new SourceSet();
     }
 
@@ -278,8 +281,13 @@ export class WindowPlacer {
     // for a size. `sets` is what the request sets: 'frame' for the position
     // and the size, else 'position' or 'size' (see HeldRequests).
     place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
-        if (maximizeFlags(win) !== 0)
+        if (maximizeFlags(win) !== 0) {
+            // A window that has not answered its maximize has no maximized
+            // frame yet.
+            if (!this._answers.has(win))
+                this._maximizedFrames.set(win, win.get_frame_rect());
             this._change(win, () => unmaximizeWindow(win), null, UNMAXIMIZE_SETTLE_MS);
+        }
         const waiting = this._answers.get(win);
         if (waiting)
             waiting.held.hold(sets, request, monitor);
@@ -441,6 +449,8 @@ export class WindowPlacer {
     _endAnswerWait(win, unanswered) {
         const { held } = this._answers.get(win);
         this._dropAnswer(win);
+        if (!this.isUnrestored(win))
+            this._maximizedFrames.delete(win);
         // A position or a size held behind a frame still waits for the answer
         // to that frame, which would undo it.
         this._unanswered = unanswered && !held.frameIsFollowed ? win : null;
@@ -471,6 +481,20 @@ export class WindowPlacer {
     // The monitor the window is on once its held requests have run.
     monitorOf(win) {
         return this.pendingMonitor(win) ?? win.get_monitor();
+    }
+
+    // Whether the window still has its maximized frame after the longest wait
+    // for its restore.
+    isUnrestored(win) {
+        const maximizedFrame = this._maximizedFrames.get(win);
+        return maximizedFrame !== undefined && sameRect(win.get_frame_rect(), maximizedFrame);
+    }
+
+    // Hold `request` for an unrestored window until its answer comes, at most
+    // ANSWER_WAIT_MS more. Newer requests join it or replace it, as in place().
+    placeOnceAnswered(win, request, monitor) {
+        this._change(win, () => {}, null);
+        this.place(win, request, monitor);
     }
 
     // The monitor the window's held requests put it on, or null for none.

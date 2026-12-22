@@ -113,4 +113,78 @@ for state in normal maximized; do
     done
 done
 
+echo ""
+echo "--- A center on a maximized window ---"
+# Off the center, so that an unchanged frame is not a centered one.
+new_maximized_window() {
+    new_window
+    "$WCTL" move-to-monitor "$TEST_WINDOW_ID" "$primary" >/dev/null
+    "$WCTL" resize "$TEST_WINDOW_ID" 600 400 >/dev/null
+    wait_for_change
+    "$WCTL" move "$TEST_WINDOW_ID" 20 60 >/dev/null
+    wait_for_change
+    read -r normal_w normal_h <<< "$(get_window_field '"\(.frame_rect.width) \(.frame_rect.height)"')"
+    "$WCTL" maximize "$TEST_WINDOW_ID" >/dev/null
+    wait_for_change
+}
+# Usage: assert_normal_size <LABEL>
+assert_normal_size() {
+    assert_window_field_within .frame_rect.width "$normal_w" "$GEOM_TOLERANCE" "$1: the normal width"
+    assert_window_field_within .frame_rect.height "$normal_h" "$GEOM_TOLERANCE" "$1: the normal height"
+}
+
+new_maximized_window
+apply_rule "\"center\": \"vertical\", \"monitor\": $secondary"
+assert_field .monitor_index "$secondary" "a vertical center with a monitor: the monitor"
+assert_normal_size "a vertical center with a monitor"
+read -r _ wa_y _ wa_h <<< "$(read_workarea "$secondary")"
+assert_window_field_within .frame_rect.y $((wa_y + (wa_h - normal_h) / 2)) "$GEOM_TOLERANCE" \
+    "a vertical center with a monitor: y"
+
+# A stopped client answers no new size. Applies RULE to a maximized window of
+# one, runs the WCTL ARGS after 1.3 s, and lets the client answer.
+# Usage: center_slow_client <RULE> [WCTL ARGS...]
+center_slow_client() {
+    new_maximized_window
+    write_rules "$1"
+    shift
+    kill -STOP "$TEST_WINDOW_PID"
+    "$WCTL" rules apply "$TEST_WINDOW_ID" >/dev/null
+    sleep 1.3
+    [[ $# -eq 0 ]] || "$WCTL" "$@" >/dev/null
+    sleep 0.3
+    kill -CONT "$TEST_WINDOW_PID"
+    wait_for_change
+}
+# Usage: assert_centered <LABEL>
+assert_centered() {
+    local wa_x wa_y wa_w wa_h
+    read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea "$primary")"
+    assert_normal_size "$1"
+    assert_window_field_within .frame_rect.x $((wa_x + (wa_w - normal_w) / 2)) "$GEOM_TOLERANCE" "$1: x"
+    assert_window_field_within .frame_rect.y $((wa_y + (wa_h - normal_h) / 2)) "$GEOM_TOLERANCE" "$1: y"
+}
+
+center_slow_client '"center": "both"'
+assert_centered "a client that answers after 1.6 s"
+center_slow_client '"center": "both"' rules apply
+assert_centered "a client that answers after a second apply"
+center_slow_client '"center": "both"' move -t "$TITLE" 300 200
+assert_field '"\(.frame_rect.x) \(.frame_rect.y)"' "300 200" "a client that answers after a newer move"
+center_slow_client "\"center\": \"both\", \"monitor\": $primary" move-to-monitor -t "$TITLE" "$secondary"
+assert_field .monitor_index "$secondary" "a client that answers after a newer move to a monitor"
+
+echo ""
+echo "--- The rule's monitor goes away before the window is restored ---"
+new_maximized_window
+write_rules "\"tile\": \"left\", \"monitor\": $secondary"
+kill -STOP "$TEST_WINDOW_PID"
+"$WCTL" rules apply "$TEST_WINDOW_ID" >/dev/null
+gjs -m "$(dirname "$0")/set-monitors.js" 1
+wait_for_change
+kill -CONT "$TEST_WINDOW_PID"
+wait_for_change
+assert_normal_size "the monitor went away"
+gjs -m "$(dirname "$0")/set-monitors.js" 2
+
 summary
