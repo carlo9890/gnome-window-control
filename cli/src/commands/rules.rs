@@ -581,6 +581,23 @@ fn pretty(document: &[Value]) -> Result<String> {
     serde_json::to_string_pretty(document).map_err(|e| Fail::error(e.to_string()))
 }
 
+/// Take the lock that `add` and `remove` hold from the read of the file to its
+/// replacement, so that of two at a time the second reads what the first wrote.
+///
+/// The lock is on the folder: the file itself is another one after each write.
+/// It ends when the returned handle is dropped. A file system without locks
+/// gives none, and the command goes on as it would alone.
+fn lock_folder_of(path: &Path) -> Option<std::fs::File> {
+    let folder = std::fs::File::open(path.parent().unwrap_or(Path::new("."))).ok()?;
+    folder.lock().is_ok().then_some(folder)
+}
+
+fn create_folder_of(path: &Path) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder)
+        .map_err(|e| Fail::error(format!("Cannot create {}: {e}", folder.display())))
+}
+
 /// Write the document, atomically.
 ///
 /// Serialise to a temp file in the SAME directory and rename over the target.
@@ -650,9 +667,8 @@ fn replace_file(path: &Path, text: &str, links: Links) -> Result<()> {
             path.display()
         )));
     }
+    create_folder_of(path)?;
     let directory = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(directory)
-        .map_err(|e| Fail::error(format!("Cannot create {}: {e}", directory.display())))?;
 
     let temporary = directory.join(temporary_name(path, ""));
     // Synced before the rename: some file systems commit the rename before
@@ -1194,6 +1210,10 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // `--file` earns neither them nor the bus call they cost.
     let target = Target::of(file.as_deref());
     let path = rules_path(file)?;
+    if !dry_run {
+        create_folder_of(&path)?;
+    }
+    let lock = lock_folder_of(&path);
     let mut raw = load_to_rewrite(&path)?;
 
     let position = match options.at {
@@ -1221,6 +1241,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     }
 
     write_atomically(&path, &raw, target.links())?;
+    drop(lock);
     println!("Added rule {position} to {}", path.display());
     target.warn_after_write(ctx, &raw);
     Ok(())
@@ -1239,6 +1260,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let target = Target::of(file.as_deref());
     let path = rules_path(file)?;
+    let lock = lock_folder_of(&path);
     let mut raw = load_to_rewrite(&path)?;
     // A number too large for usize is past the end like any other.
     let Some(index) = index.parse().ok().filter(|index| *index < raw.len()) else {
@@ -1254,6 +1276,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         return Ok(());
     }
     write_atomically(&path, &raw, target.links())?;
+    drop(lock);
     println!("Removed rule {index} from {}", path.display());
     target.warn_after_write(ctx, &raw);
     Ok(())

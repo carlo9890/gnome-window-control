@@ -1128,6 +1128,35 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
 
 /// add and remove write a new file; it keeps the mode of the one it replaces.
 #[test]
+fn rules_add_keeps_the_rules_of_every_command_that_runs_at_the_same_time() {
+    let dir = scratch_dir("rules-parallel");
+    // The folder does not exist yet: the first writer makes it.
+    let file = dir.join("new/rules.json");
+    let path = file.to_str().unwrap();
+    let children: Vec<_> = (0..20)
+        .map(|index| {
+            Command::new(WCTL)
+                .args(add_args(path, &format!("-c app{index} tile left")))
+                .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("wctl runs")
+        })
+        .collect();
+    for mut child in children {
+        assert!(child.wait().expect("wctl ends").success());
+    }
+    let text = std::fs::read_to_string(&file).unwrap();
+    for index in 0..20 {
+        assert!(
+            text.contains(&format!("\"app{index}\"")),
+            "app{index} in {text}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn rules_add_keeps_the_file_mode() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch_dir("rules-mode");
