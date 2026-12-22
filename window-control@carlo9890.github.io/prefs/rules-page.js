@@ -43,6 +43,8 @@ export class RulesEditor {
         // holds EXAMPLE.
         this._savedText = null;
         this._loadedText = null;
+        // Whether there was no file at the last read.
+        this._missing = false;
         this._result = { ok: false, message: '', line: null };
         // The message of the last failed read of rules.json, or null.
         this._readError = null;
@@ -264,6 +266,7 @@ export class RulesEditor {
             return;
         }
         this._readError = null;
+        this._missing = text === null;
         this._savedText = text ?? '';
         this._loadedText = text ?? EXAMPLE;
         this._buffer.text = this._loadedText;
@@ -285,6 +288,7 @@ export class RulesEditor {
         }
         this._diskToast?.dismiss();
         this._readError = null;
+        this._missing = false;
         this._savedText = text;
         this._loadedText = text;
         this._syncButtons();
@@ -341,15 +345,19 @@ export class RulesEditor {
 
     _onDiskChange() {
         this._loadDropIns();
-        let text;
+        let onDisk;
         try {
-            text = readText(this._file) ?? '';
+            onDisk = readText(this._file);
         } catch (e) {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
+            this._readError = e.message;
+            this._syncButtons();
             return;
         }
         this._readError = null;
-        if (text === this._savedText) {
+        const text = onDisk ?? '';
+        const missing = onDisk === null;
+        if (text === this._savedText && missing === this._missing) {
             this._syncButtons();
             return;
         }
@@ -358,8 +366,12 @@ export class RulesEditor {
             return;
         }
         this._savedText = text;
+        this._missing = missing;
         this._syncButtons();
         this._diskToast?.dismiss();
+        // The file is again what the user started from.
+        if (text === this._loadedText)
+            return;
         this._diskToast = new Adw.Toast({
             title: `${RULES_FILE} changed on disk`,
             button_label: 'Reload',
@@ -440,7 +452,7 @@ export class RulesEditor {
     _statusSubtitle(modified, edited) {
         if (!modified)
             return '';
-        if (this._loadedText === EXAMPLE && this._savedText === '' && !edited)
+        if (this._missing && !edited)
             return `Example only. ${RULES_FILE} does not exist. Save to create it.`;
         return 'Not saved';
     }
