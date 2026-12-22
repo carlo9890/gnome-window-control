@@ -12,8 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    ANSWER_WAIT_MS, SourceSet, looksUnmapped, maximizeFlags, monitorExists, moveToMonitor, watchFirstShow,
-    workareaOf,
+    ANSWER_WAIT_MS, SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -361,7 +360,7 @@ export class WindowRules {
 
     _winningRule(win, headStart = null) {
         return win.get_window_type() === Meta.WindowType.NORMAL
-            ? this._matchingRule(win, win.get_monitor(), headStart) : null;
+            ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
     }
 
     // Put the rule's frame into the window's initial configuration: mutter
@@ -461,7 +460,7 @@ export class WindowRules {
             this._overlays.add(win);
         const monitorMissing = rule.monitor !== null && !monitorExists(rule.monitor);
         if (rule.monitor !== null && !monitorMissing)
-            moveToMonitor(win, this._placer, rule.monitor);
+            this._placer.moveToMonitor(win, rule.monitor);
         if (rule.workspace !== null) {
             if (again && rule.workspace >= global.workspace_manager.get_n_workspaces())
                 logRule(rule, win, 'no such workspace, skipped');
@@ -482,8 +481,8 @@ export class WindowRules {
         }
         // A maximized window is restored first (see WindowPlacer); the frame
         // resolves once that has landed, against the window as it is then.
-        this._placer.place(win, () => this._placeFrame(win, rule, headStartMonitor),
-            rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win));
+        const monitor = rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win);
+        this._placer.place(win, () => this._placeFrame(win, rule, monitor), monitor);
     }
 
     // Mutter ignores a change of workspace for a window it holds on all of
@@ -518,21 +517,20 @@ export class WindowRules {
 
     // The placer calls this after the restore of a maximized window, or after
     // its longest wait for that. `lastTry`: a center has waited again since.
-    _placeFrame(win, rule, headStartMonitor, lastTry = false) {
-        const monitor = rule.monitor ?? headStartMonitor ?? win.get_monitor();
+    _placeFrame(win, rule, monitor, lastTry = false) {
         // A center keeps the size of the window, and an unrestored one has
         // its maximized size.
         if (rule.geometry.kind === 'center' && this._placer.isUnrestored(win)) {
             if (lastTry)
                 logRule(rule, win, 'the window does not answer, center skipped');
             else
-                this._placer.placeOnceAnswered(win, () => this._placeFrame(win, rule, headStartMonitor, true), monitor);
+                this._placer.placeOnceAnswered(win, () => this._placeFrame(win, rule, monitor, true), monitor);
             return;
         }
         // Mutter can restore a window to the monitor it was on before, and a
         // center on one axis keeps the other coordinate.
         if (rule.monitor !== null && win.get_monitor() !== monitor)
-            moveToMonitor(win, this._placer, monitor);
+            this._placer.moveToMonitor(win, monitor);
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
         if (!target) {
             logRule(rule, win, 'resolves to nothing on this workarea, skipped');

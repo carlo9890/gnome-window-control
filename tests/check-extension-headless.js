@@ -658,7 +658,7 @@ export class PopupSeparatorMenuItem {
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const {
-        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer, moveToMonitor,
+        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
     } = await import(`file://${EXT}/window-helpers.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
@@ -1554,11 +1554,14 @@ export class PopupSeparatorMenuItem {
 
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 9, 9], invocation());
-        placer.dropHeldPositions(win);
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        service.MoveToMonitor(61, 1);
         win.answer();
         await sleep(50);
         check('a dropped waiting request does not run after the answer', last() === '[0,32,480,524]',
             JSON.stringify(win.moves));
+        win.monitor = 0;
+        monitors.pop();
 
         // WaitForGeometry: a frame the window has not answered is not settled,
         // so `wctl center` after `wctl resize` reads the size it lands at.
@@ -1650,7 +1653,7 @@ export class PopupSeparatorMenuItem {
         check('a second unanswered change starts the timer again', firstTimer !== 0 && !sourceAlive(firstTimer) &&
             sourceAlive(secondTimer), `${firstTimer} ${secondTimer}`);
         check('a second unanswered change keeps the held request',
-            placer.pendingMonitor(win) === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
+            placer._answers.get(win).held.monitor === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
         check('the held request still waits after the first of two answers', last() !== '[5,5]',
@@ -2041,6 +2044,45 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(win.monitorMoves) === '[1]' && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
         reset();
         win.maximizeFlags = 0;
+
+        // A newer frame or position on another monitor replaces the held move.
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveAsync([130, 100, 100], invocation());
+        await answer();
+        check('a Move to the old monitor replaces a held MoveToMonitor',
+            win.monitorMoves === undefined && JSON.stringify(win.moves.at(-1)) === '[100,100]', show());
+        reset();
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveResizeAsync([130, 100, 100, 700, 500], invocation());
+        service.Maximize(130);
+        await answer();
+        await answer();
+        check('a held MoveToMonitor that a MoveResize replaced does not run for a window maximized since',
+            win.monitorMoves === undefined && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
+        reset();
+
+        // A maximized window changes monitor only with its answer.
+        const moveAtOnce = win.move_to_monitor;
+        win.move_to_monitor = index => {
+            win.monitorMoves = [...win.monitorMoves ?? [], index];
+        };
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        service.MoveToMonitor(130, 1);
+        const sentTo = [service.List()[0][7], JSON.parse(service.ListDetailed())[0].monitor_index];
+        check('List and ListDetailed name the monitor of a move the window has not answered',
+            win.monitor === 0 && JSON.stringify(sentTo) === '[1,1]', `${sentTo}, ${show()}`);
+        keybindings.tileWindow('tile-left', win);
+        win.monitor = 1;
+        await answer();
+        await answer();
+        check('a shortcut before the answer to a MoveToMonitor tiles on the new monitor',
+            JSON.stringify(win.moves) === '[[1920,0,480,1080]]', show());
+        await answer();
+        workspace.get_work_area_for_monitor = workareaFor;
+        win.move_to_monitor = moveAtOnce;
+        reset();
 
         // The monitor goes away while the requests for it wait: mutter aborts
         // the shell for a move to a monitor it does not have.
@@ -3504,7 +3546,8 @@ export class PopupSeparatorMenuItem {
             { match: { class: 'docked', min_width: 3000 }, monitor: 1, tile: 'left' },
             { match: { class: 'docked' }, tile: 'right' },
         ]));
-        const rules = new WindowRules(new WindowPlacer());
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -3524,6 +3567,20 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(wide.moves));
         check("min_width: the rule's own monitor is the one tested",
             JSON.stringify(docked.moves) === LEFT, JSON.stringify(docked.moves));
+
+        const moving = createWindow({ id: 36, wmClass: 'term' });
+        moving.map();
+        await sleep(200);
+        moving.answersLate = true;
+        moving.moves.length = 0;
+        placer.resize(moving, 640, 480);
+        placer.moveToMonitor(moving, 1);
+        rules.applyRules(moving, () => false);
+        moving.answer();
+        await sleep(50);
+        check('min_width: the monitor a held move puts the window on is the one tested',
+            JSON.stringify(moving.moves.at(-1)) === '[1440,0,480,1080]', JSON.stringify(moving.moves));
+        placer.destroy();
 
         monitors.pop();
         const undocked = createWindow({ id: 33, wmClass: 'docked' });
@@ -3792,7 +3849,7 @@ export class PopupSeparatorMenuItem {
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
         const leaves = applyTo(136, '"center":"both"');
         await sleep(1200);
-        moveToMonitor(leaves, placer, 1);
+        placer.moveToMonitor(leaves, 1);
         leaves.emit('size-changed');
         await sleep(50);
         check('a move to a monitor made while a center waits replaces it',

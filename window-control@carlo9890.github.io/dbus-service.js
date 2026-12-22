@@ -9,8 +9,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow, moveToMonitor,
-    skipNextEffect, targetMonitor, watchFirstShow,
+    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
+    skipNextEffect, watchFirstShow,
 } from './window-helpers.js';
 
 // Parsed once per shell, never per enable(). GLib keys the GJS method cache by
@@ -421,7 +421,7 @@ export class WindowControlService {
             const win = this._geometryTarget(windowId, 'Move');
             const { width, height } = win.get_frame_rect();
             this._placer.place(win, () => this._placer.move(win, x, y),
-                targetMonitor(win, { x, y, width, height }), 'position');
+                this._placer.targetMonitor(win, { x, y, width, height }), 'position');
             console.debug(`[Window Control] Move(${windowId}) -> ok`);
         });
     }
@@ -449,7 +449,8 @@ export class WindowControlService {
             _checkSize('MoveResize', width, height);
             const win = this._geometryTarget(windowId, 'MoveResize');
             const rect = { x, y, width, height };
-            this._placer.place(win, () => this._placer.moveResizeFrame(win, rect), targetMonitor(win, rect));
+            this._placer.place(win, () => this._placer.moveResizeFrame(win, rect),
+                this._placer.targetMonitor(win, rect));
             console.debug(`[Window Control] MoveResize(${windowId}) -> ok`);
         });
     }
@@ -603,7 +604,7 @@ export class WindowControlService {
             return false;
         }
         return this._actOnWindow(windowId, 'MoveToMonitor',
-            win => moveToMonitor(win, this._placer, monitorIndex));
+            win => this._placer.moveToMonitor(win, monitorIndex));
     }
 
     // Reply with the ID of a shown window matching (kind, value), now or when

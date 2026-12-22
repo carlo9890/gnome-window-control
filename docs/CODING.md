@@ -44,8 +44,9 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
   directly. Pass the target monitor as the third argument when the request can
   change monitor. One kind stays outside: the rule frame set inside mutter's
   `configure` signal in `rules.js`.
-- Move a shown window to a monitor with `moveToMonitor` in
-  `window-helpers.js`, never with `Meta.Window` directly.
+- Move a shown window to a monitor with the placer's `moveToMonitor`, never with
+  `Meta.Window` directly. Read the monitor it goes to from the placer's
+  `monitorOf`: `get_monitor()` follows only when the window has answered.
 - Change the maximize or fullscreen state of a window with the placer's
   `maximize`, `unmaximize`, `fullscreen` or `unfullscreen`, never
   `Meta.Window` directly: a frame request made before the window has answered

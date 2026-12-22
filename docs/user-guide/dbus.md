@@ -26,7 +26,7 @@ gdbus call --session \
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `List` | `() -> a(tssssbiiii)` | List all windows. The monitor index follows the rule of `monitor_index` in `ListDetailed` |
-| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. When a move to another monitor waits until the window has answered an earlier request, `monitor_index` already names that monitor, and `frame_rect` follows |
+| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. While a move to another monitor waits for an answer of the window, `monitor_index` already names that monitor, and `frame_rect` follows |
 | `ListMonitors` | `() -> s` | List monitors as JSON |
 | `Activate` | `(t) -> b` | Hide the overview, activate window by ID |
 | `ActivateByTitle` | `(s) -> b` | Activate by exact title |

@@ -10,8 +10,8 @@ export const DBUS_INTERFACE_XML = `
       One tuple per window: id, title, wm_class, wm_class_instance,
       sandboxed_app_id, is_focused, workspace index (-1 if on all), monitor
       index, pid, Meta.WindowType value. While a request that puts the window
-      on another monitor waits for the answer to an earlier one, the monitor
-      is that one, so a client computes the next frame on the right workarea.
+      on another monitor waits for an answer of the window, the monitor is
+      that one, so a client computes the next frame on the right workarea.
     -->
     <method name="List">
       <arg type="a(tssssbiiii)" direction="out" name="windows"/>
