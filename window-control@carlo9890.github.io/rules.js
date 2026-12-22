@@ -495,7 +495,7 @@ export class WindowRules {
         }
         // Mutter can restore a window to the monitor it was on before, and a
         // center on one axis keeps the other coordinate.
-        if (rule.monitor !== null && win.get_monitor() !== monitor)
+        if (win.get_monitor() !== monitor)
             this._placer.moveToMonitor(win, monitor);
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
         if (!target) {

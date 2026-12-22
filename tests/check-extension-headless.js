@@ -3965,6 +3965,19 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(elsewhere.monitorMoves) === '[1,1]' && moves(elsewhere) === '[[2680,390,400,300]]',
             `monitor moves ${JSON.stringify(elsewhere.monitorMoves)}, moves ${moves(elsewhere)}`);
 
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
+        const axis = new FakeWindow({ id: 138, wmClass: 'axis', maximizeFlags: Meta.MaximizeFlags.BOTH });
+        axis.hidden = false;
+        axis.monitor = 1;
+        axis.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
+        windows.push(axis);
+        rules.applyRules(axis, () => false);
+        restore(axis);
+        await sleep(50);
+        check('a center on one axis takes both coordinates from one monitor',
+            JSON.stringify(axis.monitorMoves) === '[1]' && axis.moves[0][0] >= 1920,
+            `monitor moves ${JSON.stringify(axis.monitorMoves)}, moves ${moves(axis)}`);
+
         const unplugged = applyTo(131, '"tile":"left","monitor":1');
         monitors.pop();
         restore(unplugged);
