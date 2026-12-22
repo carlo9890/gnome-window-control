@@ -1326,7 +1326,7 @@ export class PopupSeparatorMenuItem {
         keybindings.enable(SETTINGS);
         const win = createWindow({ id: 8, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
         win.map();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         const wait = placer._answers.get(win);
         check('a shortcut on a maximized window waits for its restore', wait !== undefined && win.handlerCount() > 0,
             `${win.handlerCount()} handler(s)`);
@@ -1364,7 +1364,7 @@ export class PopupSeparatorMenuItem {
         win.map();
         await sleep(100);
         win.userOps = [];
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         service.MoveResizeAsync([61, 0, 0, 300, 300], invocation());
         service.ResizeAsync([61, 300, 300], invocation());
@@ -1729,8 +1729,8 @@ export class PopupSeparatorMenuItem {
 
         // Mutter's own maximize shortcut does not pass through the extension.
         const tiled = slowWindow();
-        keybindings._tile('tile-left', tiled, 'left');
-        keybindings._tile('tile-right', tiled, 'right');
+        keybindings.tileWindow('tile-left', tiled);
+        keybindings.tileWindow('tile-right', tiled);
         tiled.maximizeFlags = Meta.MaximizeFlags.BOTH;
         tiled.answer();
         await sleep(50);
@@ -1752,7 +1752,7 @@ export class PopupSeparatorMenuItem {
 
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
-        keybindings._tile('tile-left', restoring, 'left');
+        keybindings.tileWindow('tile-left', restoring);
         const restorePending = placer.awaitsAnswer(restoring);
         service.Fullscreen(restoring.id);
         restoring.emit('size-changed');
@@ -1763,7 +1763,7 @@ export class PopupSeparatorMenuItem {
         const newer = slowWindow();
         service.ResizeAsync([newer.id, 800, 600], invocation());
         newer.maximizeFlags = Meta.MaximizeFlags.BOTH;
-        keybindings._tile('tile-left', newer, 'left');
+        keybindings.tileWindow('tile-left', newer);
         newer.answer();
         await sleep(50);
         newer.emit('size-changed');   // the restore lands
@@ -1931,7 +1931,7 @@ export class PopupSeparatorMenuItem {
         win.answersLate = true;
 
         service.Maximize(140);
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         const accepted = service.Maximize(140);
         for (let answers = 0; answers < 3; answers++) {
             win.emit('size-changed');
@@ -1941,7 +1941,7 @@ export class PopupSeparatorMenuItem {
             accepted && win.maximizeFlags === Meta.MaximizeFlags.BOTH && win.moves.length === 0 &&
             !placer.awaitsAnswer(win), `flags ${win.maximizeFlags}, ${JSON.stringify(win.moves)}`);
 
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         service.MoveAsync([140, 5, 6], invocation());
         check('a Move waits for the answer to a tile that ran after an unanswered restore',
@@ -2020,7 +2020,7 @@ export class PopupSeparatorMenuItem {
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
         service.ResizeAsync([130, 640, 480], invocation());
         service.MoveToMonitor(130, 1);
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         // wctl computes a tile on the monitor that the service reports.
         const reported = [service.List()[0][7], JSON.parse(service.ListDetailed())[0].monitor_index];
         check('List and ListDetailed name the monitor a held request puts the window on',
@@ -2087,12 +2087,12 @@ export class PopupSeparatorMenuItem {
 
         maximize();
         service.applyRulesToAll(() => {});
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         let moves = await settle();
         check('a shortcut after apply-rules replaces the rule\'s pending placement', moves === LEFT, moves);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         moves = await settle();
         check('apply-rules after a shortcut replaces the shortcut\'s pending placement', moves === RIGHT, moves);
@@ -2107,7 +2107,7 @@ export class PopupSeparatorMenuItem {
             moves === '[[100,100,700,500]]' && moved.reply?.value === null, `${moves} ${showReply(moved)}`);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveAsync([60, 5, 6], invocation());
         moves = await settle();
@@ -2127,7 +2127,7 @@ export class PopupSeparatorMenuItem {
         const showMonitorMoves = () => `monitor moves ${JSON.stringify(win.monitorMoves)}`;
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         const movedToMonitor = service.MoveToMonitor(60, 1);
         const waitKept = placer.awaitsAnswer(win);
         moves = await settle();
@@ -2137,7 +2137,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveToMonitor(60, 1);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         const earlyMoves = JSON.stringify(win.moves);
@@ -2147,7 +2147,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveToMonitor(60, 0);
         moves = await settle();
         check('MoveToMonitor to the window\'s own monitor keeps the pending placement for that monitor',
@@ -2155,7 +2155,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.MoveToMonitor(60, 0);
         moves = await settle();
@@ -2166,7 +2166,7 @@ export class PopupSeparatorMenuItem {
         // A Resize puts the window on no monitor, so it outlives the request
         // that the move drops, and runs where the window is then.
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveToMonitor(60, 0);
@@ -2177,7 +2177,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.ResizeAsync([60, 800, 450], invocation());
         service.MoveToMonitor(60, 1);
         moves = await settle();
@@ -2187,7 +2187,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveToMonitor(60, 1);
@@ -2198,7 +2198,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.MoveAsync([60, 5, 6], invocation());
         service.MoveToMonitor(60, 0);
@@ -2238,7 +2238,7 @@ export class PopupSeparatorMenuItem {
 
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         moves = await settle();
         check('a rule\'s monitor drops the shortcut\'s pending placement',
@@ -2247,7 +2247,7 @@ export class PopupSeparatorMenuItem {
 
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         const earlyRuleMoves = JSON.stringify(win.moves);
         moves = await settle();
@@ -2260,15 +2260,15 @@ export class PopupSeparatorMenuItem {
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;   // maximized again before the restore landed
-        keybindings._tile('tile-right', win, 'right');
+        keybindings.tileWindow('tile-right', win);
         moves = await settle();
         check('a window maximized again while its restore is pending is restored again',
             win.maximizeFlags === 0 && moves === RIGHT, `flags ${win.maximizeFlags}, ${moves}`);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;   // maximized again, and nothing newer
         moves = await settle();
         check('a window maximized again while its restore is pending stays maximized',
@@ -2288,7 +2288,7 @@ export class PopupSeparatorMenuItem {
             return ran;
         };
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.Fullscreen(60);
         service.Unfullscreen(60);
         service.MoveResizeAsync([60, 100, 100, 700, 500], invocation());
@@ -2298,15 +2298,15 @@ export class PopupSeparatorMenuItem {
             moves === '[[100,100,700,500],[5,6]]' && !placer.awaitsAnswer(win), moves);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.Maximize(60);
-        keybindings._tile('tile-right', win, 'right');
+        keybindings.tileWindow('tile-right', win);
         service.Unmaximize(60);
         moves = await answerAll();
         check('a shortcut on a window maximized again by Maximize replaces the placement of the spent restore',
             moves === RIGHT && !placer.awaitsAnswer(win), moves);
 
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         check('a request with no restore pending runs at once', JSON.stringify(win.moves) === LEFT,
             JSON.stringify(win.moves));
 
@@ -2352,8 +2352,8 @@ export class PopupSeparatorMenuItem {
             `${calls.map(showReply).join(' ')} moves ${JSON.stringify(win.moves)}`);
 
         win.moves.length = 0;
-        keybindings._tile('tile-left', win, 'left');
-        keybindings._cycleWide(win);
+        keybindings.tileWindow('tile-left', win);
+        keybindings.tileWindow('cycle-wide', win);
         check('a shortcut leaves a fullscreen window alone', win.moves.length === 0 && !placer.awaitsAnswer(win),
             JSON.stringify(win.moves));
 
@@ -2382,7 +2382,7 @@ export class PopupSeparatorMenuItem {
         win.emit('size-changed');   // the restored frame lands
         await sleep(50);
         win.moves.length = 0;
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         check('a shortcut tiles the window again once it has left fullscreen',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
 
@@ -2610,7 +2610,7 @@ export class PopupSeparatorMenuItem {
             // until the unmaximize lands; disable() must cancel it.
             const maximized = createWindow({ id: 90, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
             maximized.map();
-            extension._keybindings._tile('tile-left', maximized, 'left');
+            extension._keybindings.tileWindow('tile-left', maximized);
             const pendingSources = [extension._placer._answers.get(maximized)?.timeoutId].filter(Boolean);
             check('a shortcut on a maximized window leaves a placement pending', pendingSources.length > 0,
                 `${pendingSources.length} source(s)`);

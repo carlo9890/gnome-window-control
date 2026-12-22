@@ -55,6 +55,16 @@ GLib.log_set_writer_func((level, fields) => {
         group.keys.filter(([, title]) => title).map(([key]) => key))).size);
 }
 
+// -- a tile shortcut key names a tile position --------------------------------
+
+{
+    const { tilePosition } = await import(GLib.filename_to_uri(`${PREFS}/../shortcut-list.js`, null));
+    const { TILE_CELLS } = await import(GLib.filename_to_uri(`${PREFS}/../rules-format.js`, null));
+    const unknown = SHORTCUT_GROUPS[0].keys.map(([key]) => key).filter(key => !Object.hasOwn(TILE_CELLS, tilePosition(key)));
+    check('each tile shortcut but the cycle names a tile position', JSON.stringify(unknown) === '["cycle-wide"]' &&
+        tilePosition('cycle-wide') === null, unknown.join(', '));
+}
+
 // -- a row shows a numpad key by its digit -----------------------------------
 
 {

@@ -8,25 +8,9 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { nextWidePosition, tileRect } from './rules-format.js';
+import { SHORTCUT_GROUPS, tilePosition } from './shortcut-list.js';
 import { workareaOf } from './window-helpers.js';
 
-// Settings key -> tile position. The cycle key is handled apart, because its
-// position depends on where the window is. Every key named here must exist in
-// the schema: GSettings aborts the shell on a key it does not know, so _add
-// refuses one that the schema of an older version, installed while this code
-// runs, lacks.
-const TILE_BINDINGS = {
-    'tile-top-left': 'top-left',
-    'tile-top-center': 'top-center',
-    'tile-top-right': 'top-right',
-    'tile-left': 'left',
-    'tile-center': 'center',
-    'tile-right': 'right',
-    'tile-bottom-left': 'bottom-left',
-    'tile-bottom-center': 'bottom-center',
-    'tile-bottom-right': 'bottom-right',
-};
-const CYCLE_WIDE_BINDING = 'cycle-wide';
 const APPLY_RULES_BINDING = 'apply-rules';
 
 // PER_WINDOW: mutter hands the focused window to the handler and does not call
@@ -55,9 +39,8 @@ export class WindowKeybindings {
     // go too, and the extension runs without shortcuts.
     enable(settings) {
         const handlers = [
-            ...Object.entries(TILE_BINDINGS).map(([name, position]) =>
-                [name, WINDOW_FLAGS, (display, win) => this._tile(name, win, position)]),
-            [CYCLE_WIDE_BINDING, WINDOW_FLAGS, (display, win) => this._cycleWide(win)],
+            ...SHORTCUT_GROUPS[0].keys.map(([name]) =>
+                [name, WINDOW_FLAGS, (display, win) => this.tileWindow(name, win)]),
             [APPLY_RULES_BINDING, GLOBAL_FLAGS, () => this._applyRules()],
         ];
         for (const [name, flags, handler] of handlers) {
@@ -81,6 +64,8 @@ export class WindowKeybindings {
         return this._names.length > 0;
     }
 
+    // GSettings aborts the shell on a key it does not know, and the schema of
+    // an older version, installed while this code runs, lacks the newer keys.
     _add(name, settings, flags, handler) {
         if (!settings.settings_schema.has_key(name))
             return false;
@@ -93,40 +78,19 @@ export class WindowKeybindings {
         return true;
     }
 
-    // A tile item of the top-bar menu: the action of the shortcut `name` on
-    // `win`, also while the shortcuts are not registered.
-    tileWindow(name, win) {
-        if (name === CYCLE_WIDE_BINDING)
-            this._cycleWide(win);
-        else
-            this._tile(name, win, TILE_BINDINGS[name]);
-    }
-
-    _tile(name, win, position) {
-        if (!this._actionable(name, win))
-            return;
-        this._place(win, position, workareaOf(win, this._placer.monitorOf(win)));
-    }
-
-    _cycleWide(win) {
-        if (!this._actionable(CYCLE_WIDE_BINDING, win))
-            return;
-        const workarea = workareaOf(win, this._placer.monitorOf(win));
-        this._place(win, nextWidePosition(win.get_frame_rect(), workarea), workarea);
-    }
-
-    _actionable(name, win) {
-        if (tileable(win))
-            return true;
-        console.debug(win ? `[Window Control] ${name} -> ${win.get_id()}: not a normal window, or fullscreen; skipped`
-            : `[Window Control] ${name}: no window focused`);
-        return false;
-    }
-
+    // The action of the tile shortcut `name` on `win`. A tile item of the
+    // top-bar menu runs it too, also while the shortcuts are not registered.
     // The target is taken at the press, on the monitor the window is on then or
     // a held request puts it on: a maximized window is placed only once its
     // restore has landed (see WindowPlacer), and a later press replaces this one.
-    _place(win, position, workarea) {
+    tileWindow(name, win) {
+        if (!tileable(win)) {
+            console.debug(win ? `[Window Control] ${name} -> ${win.get_id()}: not a normal window, or fullscreen; skipped`
+                : `[Window Control] ${name}: no window focused`);
+            return;
+        }
+        const workarea = workareaOf(win, this._placer.monitorOf(win));
+        const position = tilePosition(name) ?? nextWidePosition(win.get_frame_rect(), workarea);
         const target = tileRect(position, workarea);
         this._placer.place(win, () => {
             this._placer.moveResizeFrame(win, target);
