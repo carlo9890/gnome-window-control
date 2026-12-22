@@ -3820,6 +3820,38 @@ export class PopupSeparatorMenuItem {
         service.SetSticky(128, true);
         await sticks.arrive();
         check('a newer SetSticky drops the workspace of a late window', moves(sticks) === undefined, moves(sticks));
+        const dragged = onSecondary(131, true);
+        const replaced = onSecondary(132, true);
+        for (const win of [dragged, replaced])
+            apply(win);
+        await sleep(ANSWER_WAIT_MS + 200);
+        dragged.emit('position-changed');
+        await sleep(50);
+        await dragged.arrive();
+        check('a late window that moves on its old monitor first keeps its workspace', moves(dragged) === undefined,
+            moves(dragged));
+        const replaces = placer.changeWorkspace(replaced, 3, false);
+        await replaced.arrive();
+        check('a newer change of workspace replaces that of a late window', replaces && moves(replaced) === '[3]',
+            `${replaces}, ${moves(replaced)}`);
+
+        const back = onSecondary(133, true);
+        placer.moveToMonitor(back, 0);
+        placer.changeWorkspace(back, 0, false);
+        placer.moveToMonitor(back, 1);
+        await back.arrive();
+        await sleep(ANSWER_WAIT_MS + 200);
+        check('a newer move to another monitor drops a held workspace', moves(back) === undefined &&
+            placer._lateWorkspaces.size === 1, `${moves(back)}, ${placer._lateWorkspaces.size}`);
+        const notSent = onSecondary(134, true);
+        placer.resize(notSent, 640, 480);
+        placer.place(notSent, () => {}, 0);
+        placer.changeWorkspace(notSent, 0, false);
+        notSent.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        notSent.emit('size-changed');
+        await sleep(50);
+        check('a workspace does not wait for a move that never ran', !placer._lateWorkspaces.has(notSent) &&
+            !placer.awaitsAnswer(notSent));
         closes.emit('unmanaged');
         check('a late window that closes leaves no handler', closes.handlerCount() === 0 &&
             placer._lateWorkspaces.size === 0, `${closes.handlerCount()}, ${placer._lateWorkspaces.size}`);

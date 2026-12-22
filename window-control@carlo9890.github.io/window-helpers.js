@@ -219,7 +219,7 @@ class HeldRequests {
             return;
         if (monitor !== this.moveToMonitor)
             this.moveToMonitor = null;
-        this.monitor = monitor;
+        this._setMonitor(monitor);
     }
 
     // A held size stays: it keeps the position the frame has when it runs.
@@ -229,6 +229,14 @@ class HeldRequests {
             delete this._held.position;
         }
         this.moveToMonitor = monitor;
+        this._setMonitor(monitor);
+    }
+
+    // A held workspace waits for the window on one monitor, so a newer request
+    // for another one replaces it too.
+    _setMonitor(monitor) {
+        if (monitor !== this.monitor)
+            this.workspace = null;
         this.monitor = monitor;
     }
 
@@ -268,7 +276,7 @@ export class WindowPlacer {
         // Meta.Window -> its maximized frame, from the start of the first wait
         // of a maximized window to the end of a wait that finds another frame.
         this._maximizedFrames = new WeakMap();
-        this._lateWorkspaces = new Map(); // Meta.Window -> the function that ends its wait for the primary monitor
+        this._lateWorkspaces = new Map(); // Meta.Window -> { index, append, enteredId, signalIds, idleId }
         this._sources = new SourceSet();
     }
 
@@ -300,6 +308,9 @@ export class WindowPlacer {
         if (!win.is_fullscreen() && maximizeFlags(win) === 0) {
             for (const { sets, request, monitor } of held.inRunOrder())
                 this.place(win, request, monitor, sets);
+        } else if (held.moveToMonitor === null && held.inRunOrder().some(({ monitor }) => monitor !== null)) {
+            // The request that names the monitor does not run.
+            held.monitor = null;
         }
         // Last: a request above can be the one that takes the window to its
         // monitor, and the workspace then waits again.
@@ -314,30 +325,54 @@ export class WindowPlacer {
     }
 
     // The window can still answer a move to the primary monitor after the wait
-    // for it, a covered one minutes later. A newer request ends this wait.
+    // for it, a covered one minutes later. Its next change of the frame is that
+    // answer, or the user has moved it: either ends this wait, so the user finds
+    // no window on another workspace long after the request.
     _changeWorkspaceOnArrival(win, index, append) {
-        const enteredId = global.display.connect('window-entered-monitor', (display, monitor, entered) => {
-            if (entered === win && monitor === display.get_primary_monitor())
-                this.changeWorkspace(win, index, append);
+        const late = { index, append, enteredId: 0, signalIds: [], idleId: 0 };
+        late.enteredId = global.display.connect('window-entered-monitor', (display, monitor, entered) => {
+            if (entered !== win || monitor !== display.get_primary_monitor())
+                return;
+            this._dropLateWorkspace(win);
+            this.changeWorkspace(win, late.index, late.append);
         });
-        const unmanagedId = win.connect('unmanaged', () => this._dropLateWorkspace(win));
-        this._lateWorkspaces.set(win, () => {
-            global.display.disconnect(enteredId);
-            win.disconnect(unmanagedId);
-        });
+        // From an idle callback: one change of the frame emits these before or
+        // after it enters the monitor.
+        const changed = () => {
+            late.idleId ||= this._sources.addIdle(() => this._dropLateWorkspace(win));
+        };
+        late.signalIds = [
+            win.connect('size-changed', changed),
+            win.connect('position-changed', changed),
+            win.connect('unmanaged', () => this._dropLateWorkspace(win)),
+        ];
+        this._lateWorkspaces.set(win, late);
     }
 
     _dropLateWorkspace(win) {
-        this._lateWorkspaces.get(win)?.();
+        const late = this._lateWorkspaces.get(win);
+        if (!late)
+            return;
+        this._sources.remove(late.idleId);
+        global.display.disconnect(late.enteredId);
+        for (const id of late.signalIds)
+            win.disconnect(id);
         this._lateWorkspaces.delete(win);
     }
 
-    // Drop a change of workspace that waits, for a newer request to be on all.
-    dropWorkspace(win) {
-        this._dropLateWorkspace(win);
-        const held = this._answers.get(win)?.held;
-        if (held)
-            held.workspace = null;
+    // Put the window on all workspaces or take it off them. The newer request
+    // to be on all replaces a change of workspace that waits.
+    setSticky(win, sticky) {
+        if (sticky) {
+            this._dropLateWorkspace(win);
+            const held = this._answers.get(win)?.held;
+            if (held)
+                held.workspace = null;
+        }
+        if (sticky)
+            win.stick();
+        else
+            win.unstick();
     }
 
     // Move the window to monitor `index`, in the state it is in, now or once it
@@ -368,6 +403,11 @@ export class WindowPlacer {
     // default). So the change waits for a window on its way to the primary
     // monitor.
     changeWorkspace(win, index, append) {
+        const late = this._lateWorkspaces.get(win);
+        if (late && win.is_on_all_workspaces()) {
+            Object.assign(late, { index, append });
+            return true;
+        }
         this._dropLateWorkspace(win);
         const monitor = this.monitorOf(win);
         const waits = win.is_on_all_workspaces() && monitor !== win.get_monitor() &&

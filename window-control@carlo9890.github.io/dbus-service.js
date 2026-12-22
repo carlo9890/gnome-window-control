@@ -959,12 +959,7 @@ export class WindowControlService {
     // back the way MoveToWorkspace reads back its move.
     SetSticky(windowId, sticky) {
         return this._actOnWindow(windowId, 'SetSticky', win => {
-            if (sticky) {
-                this._placer.dropWorkspace(win);
-                win.stick();
-            } else {
-                win.unstick();
-            }
+            this._placer.setSticky(win, sticky);
             return win.is_on_all_workspaces() === sticky;
         });
     }
