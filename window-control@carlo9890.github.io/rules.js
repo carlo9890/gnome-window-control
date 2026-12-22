@@ -112,15 +112,15 @@ export class WindowRules {
         this._loading = false;
         for (const callback of this._afterLoad.splice(0))
             callback(false);
-        this._mutterSettings = null;
         this._fileWatch.stop();
         this._dropInWatch.stop();
         for (const win of [...this._tracked.keys()])
             this._untrack(win);
         this._overlays.destroy();
-        this._overlays = null;
         this._rules = [];
         this._syncWatch();
+        this._overlays = null;
+        this._mutterSettings = null;
     }
 
     // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.

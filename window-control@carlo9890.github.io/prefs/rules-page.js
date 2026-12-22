@@ -112,11 +112,6 @@ export class RulesEditor {
     }
 
     _destroy() {
-        if (this._pendingRuleId) {
-            this._settings.disconnect(this._pendingRuleId);
-            this._pendingRuleId = 0;
-        }
-        this._cancellable.cancel();
         if (this._checkId) {
             GLib.source_remove(this._checkId);
             this._checkId = 0;
@@ -125,6 +120,11 @@ export class RulesEditor {
             GLib.source_remove(this._diskId);
             this._diskId = 0;
         }
+        if (this._pendingRuleId) {
+            this._settings.disconnect(this._pendingRuleId);
+            this._pendingRuleId = 0;
+        }
+        this._cancellable.cancel();
         this._fileWatch.stop();
         this._dropInWatch.stop();
     }
