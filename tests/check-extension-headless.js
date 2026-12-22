@@ -678,8 +678,8 @@ export class PopupSeparatorMenuItem {
     }
 
     // An exported service, on a fake export: nothing here may reach a bus.
-    function startService(placer = new WindowPlacer()) {
-        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer);
+    function startService(placer = new WindowPlacer(), rules = { isOverlay: () => false }) {
+        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, rules);
         service._dbusImpl = { export() {}, unexport() {} };
         service.export();
         return service;
@@ -1358,9 +1358,7 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 61, wmClass: 'flag' });
         win.map();
@@ -2069,9 +2067,7 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
@@ -2333,9 +2329,7 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 110, wmClass: 'full' });
         win.map();
@@ -2838,7 +2832,7 @@ export class PopupSeparatorMenuItem {
             // windows.
             let applied = 0;
             let matched = 3;
-            extension._service.applyRules = () => {
+            extension._rules.applyRules = () => {
                 applied++;
                 return matched;
             };
@@ -3423,8 +3417,7 @@ export class PopupSeparatorMenuItem {
         check('a load with the overlay rule takes the open windows again',
             isOverlay(open) && isOverlay(pinned));
 
-        const service = startService();
-        service.isOverlay = win => rules.isOverlay(win);
+        const service = startService(new WindowPlacer(), rules);
         const documents = JSON.parse(service.ListDetailed());
         const overlayFlag = id => documents.find(document => document.id === id)?.is_overlay;
         check('ListDetailed reports is_overlay', overlayFlag(open.id) === true &&
@@ -3807,9 +3800,7 @@ export class PopupSeparatorMenuItem {
         const rules = new WindowRules(placer);
         rules.enable();
         await sleep(300);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
 
@@ -3924,11 +3915,7 @@ export class PopupSeparatorMenuItem {
         const pending = invocation();
         service.ApplyRulesAsync([0], pending);
         let applies = 0;
-        const realApply = service.applyRules;
-        service.applyRules = (win, isUnshown) => {
-            applies++;
-            return realApply(win, isUnshown);
-        };
+        rules.applyRules = () => applies++;
         service.applyRulesToAll(() => {});
 
         rules.disable();

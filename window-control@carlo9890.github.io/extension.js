@@ -53,12 +53,9 @@ export default class WindowControlExtension extends Extension {
         // the newest position and the newest size asked of a window win
         // whichever of them asked.
         this._placer = new WindowPlacer();
-        this._service = new WindowControlService(this.metadata, this._placer);
         this._rules = new WindowRules(this._placer);
-        this._service.isOverlay = win => this._rules.isOverlay(win);
-        this._service.applyRules = (win, isUnshown) => this._rules.applyRules(win, isUnshown);
-        this._service.whenRulesLoaded = callback => this._rules.whenLoaded(callback);
         this._rules.onLoad = () => this._indicator?.setFailedFiles(this._rules.failedFiles);
+        this._service = new WindowControlService(this.metadata, this._placer, this._rules);
         this._service.export();
         console.log(`[${this.metadata.name}] D-Bus service registered at ${DBUS_OBJECT_PATH}`);
         this._syncPlaceNewWindows();

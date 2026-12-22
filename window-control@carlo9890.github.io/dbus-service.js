@@ -108,8 +108,9 @@ function _isPlacedHidden(win) {
 }
 
 export class WindowControlService {
-    constructor(metadata, placer) {
+    constructor(metadata, placer, rules) {
         this._placer = placer;
+        this._rules = rules;
         this._sources = new SourceSet();
         this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(
             DBUS_INTERFACE_INFO,
@@ -122,11 +123,6 @@ export class WindowControlService {
         // Set by the extension: false once WindowKeybindings failed to
         // register the shortcuts.
         this.keybindingsServed = false;
-        // Set by the extension to ask WindowRules whether a window is an
-        // overlay, and to have it apply the rules again (ApplyRules).
-        this.isOverlay = () => false;
-        this.applyRules = null;
-        this.whenRulesLoaded = null;
         // WaitForWindow state. A window is tracked only while at least one
         // waiter is pending.
         this._waiters = [];
@@ -311,7 +307,7 @@ export class WindowControlService {
                 // Mutter's own state: an overlay is out of Alt+Tab and the
                 // overview with this still false (see overlay.js).
                 is_skip_taskbar: win.is_skip_taskbar(),
-                is_overlay: this.isOverlay(win),
+                is_overlay: this._rules.isOverlay(win),
                 workspace_index: _workspaceIndex(win),
                 monitor_index: this._placer.monitorOf(win),
                 pid: win.get_pid(),
@@ -462,7 +458,7 @@ export class WindowControlService {
     // which must exist.
     ApplyRulesAsync([windowId], invocation) {
         console.debug(`[Window Control] ApplyRules(${windowId}) called`);
-        this.whenRulesLoaded(loaded => {
+        this._rules.whenLoaded(loaded => {
             if (!loaded) {
                 invocation.return_dbus_error(DBUS_ERROR_DISABLED, 'The extension was disabled');
                 return;
@@ -474,7 +470,7 @@ export class WindowControlService {
                     if (!only)
                         throw new NamedError(DBUS_ERROR_NOT_FOUND, `Window not found: ${windowId}`);
                 }
-                const applied = this.applyRules(only, win => this._isUnshown(win));
+                const applied = this._rules.applyRules(only, win => this._isUnshown(win));
                 return new GLib.Variant('(u)', [applied]);
             });
         });
@@ -484,12 +480,12 @@ export class WindowControlService {
     // have no caller to answer: `done` gets the count ApplyRules returns.
     applyRulesToAll(done) {
         console.debug('[Window Control] apply rules again (shortcut or top-bar menu)');
-        this.whenRulesLoaded(loaded => {
+        this._rules.whenLoaded(loaded => {
             if (!loaded) {
                 console.debug('[Window Control] apply rules again: disabled before the rules were read');
                 return;
             }
-            done(this.applyRules(null, win => this._isUnshown(win)));
+            done(this._rules.applyRules(null, win => this._isUnshown(win)));
         });
     }
 
