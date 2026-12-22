@@ -59,7 +59,11 @@ function shortcutRow(window, settings, key, title, titles) {
         const [accelerator] = settings.get_default_value(key).deep_unpack();
         const holder = accelerator && holderOf(window, settings, accelerator, key, titles);
         if (holder)
-            window.add_toast(new Adw.Toast({ title: GLib.markup_escape_text(usedBy(accelerator, holder), -1) }));
+            // The high priority shows it over the toast of the Rules page that has no timeout.
+            window.add_toast(new Adw.Toast({
+                title: GLib.markup_escape_text(usedBy(accelerator, holder), -1),
+                priority: Adw.ToastPriority.HIGH,
+            }));
         else
             settings.reset(key);
     });

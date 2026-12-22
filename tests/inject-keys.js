@@ -55,6 +55,7 @@ const KEYCODES = {
     KEY_RIGHTALT: 100,
     KEY_ENTER: 28,
     KEY_TAB: 15,
+    KEY_SPACE: 57,
     KEY_4: 5,
     KEY_9: 10,
     KEY_E: 18,

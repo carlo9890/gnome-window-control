@@ -2,10 +2,10 @@
 #
 # test-prefs.sh - The preferences window, driven by keys and over AT-SPI
 #
-# Opens the real window in a headless shell, records shortcuts and presses them
-# on a kitty window. It changes the settings and the schema of the headless
-# shell, so it runs only where HEADLESS_SCRATCH is set, as
-# scripts/start-headless.sh prints it.
+# Opens the real window in a headless shell, reads the messages of the Rules
+# page, records shortcuts and presses them on a kitty window. It changes the
+# settings, the rules files and the schema of the headless shell, so it runs
+# only where HEADLESS_SCRATCH is set, as scripts/start-headless.sh prints it.
 #
 # The keys are pressed by their place on the keyboard and the assertions name
 # no symbol, so the suite holds for each keyboard layout. On GNOME 46 with
@@ -40,6 +40,7 @@ export XDG_CONFIG_HOME="$HEADLESS_SCRATCH/config" XDG_DATA_HOME="$HEADLESS_SCRAT
 # XDG_RUNTIME_DIR, where a second shell of the same user replaces it.
 export AT_SPI_BUS_ADDRESS="unix:path=$HEADLESS_SCRATCH/a11y"
 SCHEMAS="$XDG_DATA_HOME/gnome-shell/extensions/$UUID/schemas"
+RULES="$XDG_CONFIG_HOME/gnome-window-control/rules.json"
 OVERRIDE="$SCHEMAS/recorded.gschema.override"
 SETTINGS="$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
 PIDS=()
@@ -56,7 +57,8 @@ cleanup() {
         rm "$OVERRIDE"
         reload_extension
     fi
-    rm -f "$SETTINGS"
+    chmod u+w "$(dirname "$RULES")"
+    rm -f "$SETTINGS" "$RULES"
     # The bus starts the registry, which outlives it.
     kill "$(a11y_registry_pid)" "${PIDS[@]}" 2>/dev/null || true
 }
@@ -118,6 +120,9 @@ reload_extension() {
     done
 }
 
+mkdir -p "$(dirname "$RULES")"
+echo '[]' >"$RULES"
+
 dbus-daemon --config-file="$A11Y_CONFIG" --nofork --address="$AT_SPI_BUS_ADDRESS" >/dev/null 2>&1 &
 PIDS+=($!)
 # One keyboard for the whole suite: the window misses the keys of a new one.
@@ -170,6 +175,40 @@ else
     press KEY_LEFTMETA KEY_LEFTSHIFT KEY_E
     RECORDED+=("bottom-left:KEY_LEFTMETA KEY_LEFTSHIFT KEY_E")
 fi
+
+echo ""
+echo "--- The Rules page shows its messages while rules.json changed on disk ---"
+DISK_MESSAGE="rules.json changed on disk"
+drive click Rules
+require_label "Valid, 0 rules"
+focus rules.json
+press KEY_SPACE  # an edit that leaves the text valid
+require_label "Not saved"
+"$WCTL" rules add -c other tile right >/dev/null
+assert_label "$DISK_MESSAGE" "a change on disk under an edit is reported"
+
+drive click Shortcuts
+require_label "Tile the Focused Window"
+drive click "Reset “Top Left” to the default"
+assert_label "is already used by “Center”" "a reset to the shortcut of another row is reported"
+drive click Rules
+chmod a-w "$RULES" "$(dirname "$RULES")"
+drive click Save
+assert_label "Cannot save rules.json" "a failed save is reported"
+assert_label "$DISK_MESSAGE" "the change on disk is reported again after the failed save"
+chmod u+w "$RULES" "$(dirname "$RULES")"
+
+drive click Save
+assert_label "Saved rules.json" "a save is reported"
+assert_not_contains "$(cat "$RULES")" "other" "the save wrote the text of the editor"
+# 'Saved' covers a notice that is still up, and times out after 5 s.
+if wait_for_label "$DISK_MESSAGE"; then
+    fail "no change on disk is reported after the save"
+else
+    pass "no change on disk is reported after the save"
+fi
+drive click Apply
+assert_label "No open window matches a rule" "the result of Apply is reported"
 
 drive click Close
 

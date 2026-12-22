@@ -283,6 +283,7 @@ export class RulesEditor {
                 this._toast(`Cannot save ${RULES_FILE}: ${e.message}`);
             return;
         }
+        this._diskToast?.dismiss();
         this._readError = null;
         this._savedText = text;
         this._loadedText = text;
@@ -461,6 +462,9 @@ export class RulesEditor {
     }
 
     _toast(title) {
-        this._window.add_toast(new Adw.Toast({ title: GLib.markup_escape_text(title, -1) }));
+        // The disk toast has no timeout: a toast of normal priority would wait
+        // until the user closes it.
+        const priority = this._diskToast ? Adw.ToastPriority.HIGH : Adw.ToastPriority.NORMAL;
+        this._window.add_toast(new Adw.Toast({ title: GLib.markup_escape_text(title, -1), priority }));
     }
 }
