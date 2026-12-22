@@ -904,6 +904,20 @@ export class PopupSeparatorMenuItem {
         check('a shown X11 window keeps no handler', waited.handlerCount() === 0 && waited.actor.handlerCount() === 0,
             `${waited.handlerCount()} on the window, ${waited.actor.handlerCount()} on the actor`);
 
+        // GNOME Shell hides the group of the window actors while the screen is
+        // locked or the overview is open, and no window then draws a frame.
+        const waitUndrawn = invocation();
+        service.WaitForWindowAsync(['class', 'xlock', 5000], waitUndrawn);
+        const undrawn = x11Window(95, 'xlock');
+        undrawn.actor.mapped = true;
+        undrawn.actor.emit('show');
+        check('a wait does not reply for an X11 window that is about to draw its first frame',
+            waitUndrawn.reply === null, showReply(waitUndrawn));
+        undrawn.actor.mapped = false;
+        undrawn.actor.emit('show');
+        check('a wait replies for an X11 window that mutter has placed and GNOME Shell does not draw',
+            showReply(waitUndrawn) === '{"value":[95]}' && undrawn.actor.handlerCount() === 0, showReply(waitUndrawn));
+
         const minimized = x11Window(91, 'xmin');
         minimized.actor.emit('first-frame');
         minimized.minimize();

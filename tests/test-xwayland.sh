@@ -73,6 +73,18 @@ fi
 assert_tiles_stick "a window with its own title bar" wctl-test-gtk env GDK_BACKEND=x11 gjs -m "$GTK_CLIENT"
 
 echo ""
+echo "--- A window that opens while GNOME Shell draws no window ---"
+# The overview hides the windows as the lock screen does.
+show_overview() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+        --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null
+    wait_for_change
+}
+show_overview true
+assert_tiles_stick "a window behind the overview" wctl-test-overview env GDK_BACKEND=x11 gjs -m "$GTK_CLIENT"
+show_overview false
+
+echo ""
 echo "--- A window minimized before any wctl call saw it ---"
 exec {client}< <(GDK_BACKEND=x11 exec gjs -m "$GTK_CLIENT" wctl-test-minimized minimize 2>/dev/null)
 client_pid=$!

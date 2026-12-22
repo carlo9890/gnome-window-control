@@ -122,8 +122,10 @@ export function minimizeWindow(win, skipEffect) {
 //
 // An X11 window is not hidden before mutter places it, and one that draws its
 // own title bar emits no 'shown' at its first map. Its actor draws the first
-// frame only after the placement. Mutter can destroy the actor before
-// 'unmanaged'.
+// frame only after the placement. While the screen is locked or the overview
+// is open, GNOME Shell hides the group of the window actors and no frame comes:
+// the actor is then shown, also after the placement, but not mapped. Mutter can
+// destroy the actor before 'unmanaged'.
 export function watchFirstShow(win, shown) {
     const shownId = win.connect('shown', shown);
     if (win.get_client_type() !== Meta.WindowClientType.X11)
@@ -131,6 +133,10 @@ export function watchFirstShow(win, shown) {
     let actor = win.get_compositor_private();
     const actorIds = [
         actor.connect('first-frame', shown),
+        actor.connect('show', () => {
+            if (!actor.mapped)
+                shown();
+        }),
         actor.connect('destroy', () => {
             actor = null;
         }),
