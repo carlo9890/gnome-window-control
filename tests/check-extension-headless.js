@@ -851,6 +851,78 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
+    // -- WaitForWindow and has_been_shown: an X11 window ---------------------------
+    //
+    // An X11 window is not hidden when it is created. Mutter places it later,
+    // and its actor then draws the first frame; with its own title bar it emits
+    // no 'shown'. One that opens minimized or on another workspace is hidden
+    // instead and draws nothing. Mutter places it once it has its surface, which
+    // a minimized one can lack.
+
+    {
+        const service = startService();
+        const x11Window = (id, wmClass) => {
+            const win = new FakeWindow({ id, wmClass });
+            Object.assign(win, { clientType: Meta.WindowClientType.X11, hidden: false, actor: new Emitter() });
+            win.actor.get_texture = () => win.surface;
+            windows.push(win);
+            display.emit('window-created', win);
+            return win;
+        };
+        const shown = win => JSON.parse(service.ListDetailed()).find(doc => doc.id === win.id).has_been_shown;
+        const wait = invocation();
+        service.WaitForWindowAsync(['class', 'xwait', 5000], wait);
+        const waited = x11Window(90, 'xwait');
+        waited.emit('position-changed');
+        check('a wait does not reply for an X11 window before its first frame', wait.reply === null, showReply(wait));
+        check('an X11 window has not been shown before its first frame', shown(waited) === false);
+        waited.actor.emit('first-frame');
+        check('a wait replies for an X11 window at its first frame', showReply(wait) === '{"value":[90]}',
+            showReply(wait));
+        check('a shown X11 window keeps no handler', waited.handlerCount() === 0 && waited.actor.handlerCount() === 0,
+            `${waited.handlerCount()} on the window, ${waited.actor.handlerCount()} on the actor`);
+
+        const minimized = x11Window(91, 'xmin');
+        minimized.actor.emit('first-frame');
+        minimized.minimize();
+        const waitMinimized = invocation();
+        service.WaitForWindowAsync(['class', 'xmin', 5000], waitMinimized);
+        check('a wait finds an X11 window that was minimized before any call saw it',
+            showReply(waitMinimized) === '{"value":[91]}', showReply(waitMinimized));
+
+        const waitElsewhere = invocation();
+        service.WaitForWindowAsync(['class', 'xelse', 5000], waitElsewhere);
+        const elsewhere = x11Window(92, 'xelse');
+        elsewhere.onActiveWorkspace = false;
+        display.emit('window-visibility-updated');
+        check('a wait does not reply for an X11 window on another workspace before mutter hides it',
+            waitElsewhere.reply === null, showReply(waitElsewhere));
+        elsewhere.hidden = true;
+        display.emit('window-visibility-updated');
+        check('a wait does not reply for a hidden X11 window without a surface',
+            waitElsewhere.reply === null, showReply(waitElsewhere));
+        elsewhere.surface = {};
+        display.emit('window-visibility-updated');
+        check('a wait replies for an X11 window that mutter placed on another workspace',
+            showReply(waitElsewhere) === '{"value":[92]}', showReply(waitElsewhere));
+
+        const waitIconic = invocation();
+        service.WaitForWindowAsync(['class', 'xicon', 5000], waitIconic);
+        const iconic = x11Window(93, 'xicon');
+        iconic.minimize();
+        display.emit('window-visibility-updated');
+        check('a wait replies for an X11 window that opens minimized', showReply(waitIconic) === '{"value":[93]}',
+            showReply(waitIconic));
+
+        const pending = x11Window(94, 'xpending');
+        service.unexport();
+        check('unexport() leaves no handler on an X11 window',
+            pending.handlerCount() === 0 && pending.actor.handlerCount() === 0 && display.handlerCount() === 0,
+            `${pending.handlerCount()} on the window, ${pending.actor.handlerCount()} on the actor, ` +
+            `${display.handlerCount()} on the display`);
+        windows.length = 0;
+    }
+
     // -- Activate and Focus: the Activities overview ----------------------------
     //
     // Meta.Window.activate() and focus() leave the overview open over the

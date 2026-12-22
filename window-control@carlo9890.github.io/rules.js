@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    SourceSet, looksUnmapped, maximizeFlags, moveToMonitor, workareaOf,
+    SourceSet, looksUnmapped, maximizeFlags, moveToMonitor, watchFirstShow, workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -289,38 +289,22 @@ export class WindowRules {
     // initial configuration (see _preplace).
     _track(win) {
         const entry = {
-            ids: [], actor: null, actorIds: [], waitsForFirstFrame: false,
-            graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
+            ids: [], endFirstShowWatch: null, graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
         };
         const evaluate = () => this._evaluate(win);
-        const shown = () => {
-            entry.shown = true;
-            evaluate();
-        };
         entry.ids = [
             win.connect('notify::wm-class', evaluate),
             win.connect('notify::title', evaluate),
             win.connect('notify::window-type', evaluate),
-            win.connect('shown', shown),
             win.connect('unmanaged', () => this._untrack(win)),
         ];
-        // An X11 window is not hidden before mutter places it, and its first
-        // map emits no 'shown'. Its actor draws the first frame only after
-        // the placement. Mutter can destroy the actor before 'unmanaged'.
-        if (win.get_client_type() === Meta.WindowClientType.X11) {
-            entry.waitsForFirstFrame = true;
-            entry.actor = win.get_compositor_private();
-            entry.actorIds = [
-                entry.actor.connect('first-frame', shown),
-                entry.actor.connect('destroy', () => {
-                    entry.actor = null;
-                }),
-            ];
-        }
+        entry.endFirstShowWatch = watchFirstShow(win, () => {
+            entry.shown = true;
+            evaluate();
+        });
         if (PLACES_BEFORE_FIRST_FRAME)
             entry.ids.push(win.connect('configure', (w, config) => this._preplace(win, config)));
         this._tracked.set(win, entry);
-        this._evaluate(win);
     }
 
     _untrack(win) {
@@ -329,10 +313,7 @@ export class WindowRules {
             return;
         for (const id of entry.ids)
             win.disconnect(id);
-        if (entry.actor) {
-            for (const id of entry.actorIds)
-                entry.actor.disconnect(id);
-        }
+        entry.endFirstShowWatch();
         this._sources.remove(entry.graceId);
         this._sources.remove(entry.applyId);
         this._tracked.delete(win);
@@ -418,13 +399,8 @@ export class WindowRules {
 
     _evaluate(win) {
         const entry = this._tracked.get(win);
-        if (!entry || entry.applyId)
+        if (!entry || !entry.shown || entry.applyId)
             return;
-        // Tracked since creation, so "never seen unhidden and 'shown' not yet
-        // fired" is exactly "mutter has not placed it yet".
-        if (!entry.shown && (entry.waitsForFirstFrame || win.is_hidden()))
-            return;
-        entry.shown = true;
         // A shown window that is not NORMAL matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it
         // still gets the rule, and one after it cannot move the window.

@@ -111,6 +111,32 @@ export function minimizeWindow(win, skipEffect) {
     return true;
 }
 
+// Run `shown` when mutter has mapped and placed `win`, a window it has just
+// created: until then its initial placement overrides a frame request. `shown`
+// can run more than once. Returns the function that ends the watch.
+//
+// An X11 window is not hidden before mutter places it, and one that draws its
+// own title bar emits no 'shown' at its first map. Its actor draws the first
+// frame only after the placement. Mutter can destroy the actor before
+// 'unmanaged'.
+export function watchFirstShow(win, shown) {
+    const shownId = win.connect('shown', shown);
+    if (win.get_client_type() !== Meta.WindowClientType.X11)
+        return () => win.disconnect(shownId);
+    let actor = win.get_compositor_private();
+    const actorIds = [
+        actor.connect('first-frame', shown),
+        actor.connect('destroy', () => {
+            actor = null;
+        }),
+    ];
+    return () => {
+        win.disconnect(shownId);
+        for (const id of actorIds)
+            actor?.disconnect(id);
+    };
+}
+
 // For a window whose map was not watched: is it in the one state a window
 // mutter has not mapped yet can be in? That is hidden while unminimized and on
 // the active workspace. Mutter also hides a transient window while a window it
