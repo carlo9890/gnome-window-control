@@ -268,6 +268,7 @@ export class WindowPlacer {
         // Meta.Window -> its maximized frame, from the start of the first wait
         // of a maximized window to the end of a wait that finds another frame.
         this._maximizedFrames = new WeakMap();
+        this._lateWorkspaces = new Map(); // Meta.Window -> the function that ends its wait for the primary monitor
         this._sources = new SourceSet();
     }
 
@@ -279,6 +280,8 @@ export class WindowPlacer {
     place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
         if (monitor !== null && !monitorExists(monitor))
             return;
+        if (monitor !== null && monitor !== global.display.get_primary_monitor())
+            this._dropLateWorkspace(win);
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), { waitMs: UNMAXIMIZE_SETTLE_MS });
         const waiting = this._answers.get(win);
@@ -300,8 +303,41 @@ export class WindowPlacer {
         }
         // Last: a request above can be the one that takes the window to its
         // monitor, and the workspace then waits again.
-        if (held.workspace)
-            this.changeWorkspace(win, held.workspace.index, held.workspace.append);
+        if (!held.workspace)
+            return;
+        const { index, append } = held.workspace;
+        const primary = global.display.get_primary_monitor();
+        if (!this._answers.has(win) && held.monitor === primary && win.get_monitor() !== primary)
+            this._changeWorkspaceOnArrival(win, index, append);
+        else
+            this.changeWorkspace(win, index, append);
+    }
+
+    // The window can still answer a move to the primary monitor after the wait
+    // for it, a covered one minutes later. A newer request ends this wait.
+    _changeWorkspaceOnArrival(win, index, append) {
+        const enteredId = global.display.connect('window-entered-monitor', (display, monitor, entered) => {
+            if (entered === win && monitor === display.get_primary_monitor())
+                this.changeWorkspace(win, index, append);
+        });
+        const unmanagedId = win.connect('unmanaged', () => this._dropLateWorkspace(win));
+        this._lateWorkspaces.set(win, () => {
+            global.display.disconnect(enteredId);
+            win.disconnect(unmanagedId);
+        });
+    }
+
+    _dropLateWorkspace(win) {
+        this._lateWorkspaces.get(win)?.();
+        this._lateWorkspaces.delete(win);
+    }
+
+    // Drop a change of workspace that waits, for a newer request to be on all.
+    dropWorkspace(win) {
+        this._dropLateWorkspace(win);
+        const held = this._answers.get(win)?.held;
+        if (held)
+            held.workspace = null;
     }
 
     // Move the window to monitor `index`, in the state it is in, now or once it
@@ -312,6 +348,8 @@ export class WindowPlacer {
     moveToMonitor(win, index) {
         if (!monitorExists(index))
             return;
+        if (index !== global.display.get_primary_monitor())
+            this._dropLateWorkspace(win);
         const waiting = this._answers.get(win);
         if (waiting)
             waiting.held.holdMoveToMonitor(index);
@@ -328,8 +366,9 @@ export class WindowPlacer {
     // Mutter ignores it for a window it holds on all workspaces, as it does on
     // a secondary monitor with workspaces-only-on-primary set (the GNOME
     // default). So the change waits for a window on its way to the primary
-    // monitor, and is lost when the window has not come once the wait ends.
+    // monitor.
     changeWorkspace(win, index, append) {
+        this._dropLateWorkspace(win);
         const monitor = this.monitorOf(win);
         const waits = win.is_on_all_workspaces() && monitor !== win.get_monitor() &&
             monitor === global.display.get_primary_monitor();
@@ -552,6 +591,8 @@ export class WindowPlacer {
     destroy() {
         for (const win of [...this._answers.keys()])
             this._dropAnswer(win);
+        for (const win of [...this._lateWorkspaces.keys()])
+            this._dropLateWorkspace(win);
         this._sources.clear();
     }
 }

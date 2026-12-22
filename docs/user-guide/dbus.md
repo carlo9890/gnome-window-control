@@ -57,7 +57,7 @@ gdbus call --session \
 | `SetSticky` | `(tb) -> b` | Set or unset on all workspaces; `false` when the window is not in the requested state after the call |
 | `ListWorkspaces` | `() -> s` | List workspaces as JSON (`index`, `name`, `is_active`, `window_count`) |
 | `ActivateWorkspace` | `(i) -> b` | Hide the overview, switch to a workspace; `false` when that workspace is not active after the call |
-| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace; `false` when the window is on all workspaces and stays there. Right after a `MoveToMonitor` to the primary monitor it can wait for the window: it then returns `true`, and has no effect when the window has not come within about 2 s |
+| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace; `false` when the window is on all workspaces and stays there. Right after a `MoveToMonitor` to the primary monitor it can wait for the window: it then returns `true`, and the workspace changes when the window arrives, unless a newer request moves it elsewhere |
 | `MoveToMonitor` | `(ti) -> b` | Move window to a monitor |
 | `WaitForWindow` | `(ssi) -> t` | Wait up to `timeout_ms` until a window that matches `kind` (`class`, `title`, `substring`, `pid`) and `value` is shown. Returns its ID, or 0 on timeout. The shell does not block |
 | `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, `MoveToMonitor`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts, and 3 s for the one before a `center` rule), then return it. The shell does not block |

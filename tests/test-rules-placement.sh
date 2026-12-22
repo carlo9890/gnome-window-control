@@ -113,6 +113,31 @@ for state in normal maximized; do
     done
 done
 
+# A stopped client answers after the longest wait of the extension.
+# Usage: workspace_of_late_client [WCTL ARGS...], run while it is stopped
+workspace_of_late_client() {
+    new_window
+    "$WCTL" move-to-monitor "$TEST_WINDOW_ID" "$secondary" >/dev/null
+    "$WCTL" maximize "$TEST_WINDOW_ID" >/dev/null
+    wait_for_change
+    write_rules "\"workspace\": 1, \"monitor\": $primary"
+    kill -STOP "$TEST_WINDOW_PID"
+    "$WCTL" rules apply "$TEST_WINDOW_ID" >/dev/null
+    sleep 3
+    [[ $# -eq 0 ]] || "$WCTL" "$@" >/dev/null
+    kill -CONT "$TEST_WINDOW_PID"
+    wait_for_change
+}
+workspace_of_late_client
+assert_field .monitor_index "$primary" "a client that answers after 3 s: the monitor"
+if [[ "$(get_window_field .is_on_all_workspaces)" == true ]]; then
+    fail "a client that answers after 3 s: on all workspaces"
+else
+    assert_field .workspace_index 1 "a client that answers after 3 s: the workspace"
+fi
+workspace_of_late_client sticky -t "$TITLE" on
+assert_field .is_on_all_workspaces true "a newer sticky while the client is stopped"
+
 echo ""
 echo "--- A center on a maximized window ---"
 # Off the center, so that an unchanged frame is not a centered one.

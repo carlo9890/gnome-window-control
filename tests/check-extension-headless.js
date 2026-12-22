@@ -3766,6 +3766,7 @@ export class PopupSeparatorMenuItem {
             };
             win.arrive = async () => {
                 win.monitor = 0;
+                display.emit('window-entered-monitor', 0, win);
                 win.emit('size-changed');
                 await sleep(50);
             };
@@ -3798,10 +3799,31 @@ export class PopupSeparatorMenuItem {
         check('a second apply replaces the wait of the first',
             placer._answers.get(never).held.workspace.index === 0 && placer._answers.size === 1,
             `${placer._answers.size} wait(s)`);
+        // Newer requests, made after the wait for the answer ended.
+        const service = startService(placer);
+        const stays = onSecondary(127, true);
+        const sticks = onSecondary(128, true);
+        sticks.stick = () => {};
+        const closes = onSecondary(129, true);
+        for (const win of [stays, sticks, closes])
+            apply(win);
         await sleep(ANSWER_WAIT_MS + 200);
+        check('no wait for an answer is left, and no workspace changed', moves(never) === undefined &&
+            ![never, stays, sticks, closes].some(win => placer.awaitsAnswer(win)), moves(never));
+        display.emit('window-entered-monitor', 0, quick);
         await never.arrive();
-        check('the wait for the monitor ends', moves(never) === undefined && !placer.awaitsAnswer(never),
-            moves(never));
+        await never.arrive();
+        check('a window that arrives after the wait gets its workspace, once', moves(never) === '[0]', moves(never));
+        service.MoveToMonitor(127, 1);
+        await stays.arrive();
+        check('a newer MoveToMonitor drops the workspace of a late window', moves(stays) === undefined, moves(stays));
+        service.SetSticky(128, true);
+        await sticks.arrive();
+        check('a newer SetSticky drops the workspace of a late window', moves(sticks) === undefined, moves(sticks));
+        closes.emit('unmanaged');
+        check('a late window that closes leaves no handler', closes.handlerCount() === 0 &&
+            placer._lateWorkspaces.size === 0, `${closes.handlerCount()}, ${placer._lateWorkspaces.size}`);
+        service.unexport();
 
         // The restore before a frame ends its wait after 1 s; the window can
         // still answer the frame.
@@ -3831,26 +3853,31 @@ export class PopupSeparatorMenuItem {
         check('a rule whose monitor does not exist changes the workspace of a sticky window',
             moves(sticky) === '[0]' && !placer.awaitsAnswer(sticky), moves(sticky));
 
-        const service = startService(placer);
+        const caller = startService(placer);
         const called = onSecondary(126, true);
-        check('MoveToWorkspace refuses a window that stays on a secondary monitor', !service.MoveToWorkspace(126, 0));
+        check('MoveToWorkspace refuses a window that stays on a secondary monitor', !caller.MoveToWorkspace(126, 0));
         placer.resize(called, 640, 480);
-        service.MoveToMonitor(126, 0);
-        const accepted = service.MoveToWorkspace(126, 0);
+        caller.MoveToMonitor(126, 0);
+        const accepted = caller.MoveToWorkspace(126, 0);
         const before = moves(called);
         await called.arrive();
         check('MoveToWorkspace after a MoveToMonitor that waits runs once the window is there',
             accepted && before === undefined && moves(called) === '[0]', `${accepted}, ${before}, ${moves(called)}`);
-        service.unexport();
+        caller.unexport();
 
         const pending = onSecondary(123, true);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        const lateAtDisable = onSecondary(130, true);
+        apply(lateAtDisable);
+        await sleep(ANSWER_WAIT_MS + 200);
         apply(pending);
         rules.disable();
         placer.destroy();
-        await pending.arrive();
-        check('WindowPlacer.destroy() drops a wait for the monitor',
-            pending.handlerCount() === 0 && moves(pending) === undefined, `${pending.handlerCount()} handler(s)`);
+        for (const win of [pending, lateAtDisable]) {
+            await win.arrive();
+            check(`WindowPlacer.destroy() drops a wait for the monitor, window ${win.get_id()}`,
+                win.handlerCount() === 0 && moves(win) === undefined, `${win.handlerCount()} handler(s)`);
+        }
         monitors.pop();
         windows.length = 0;
     }
