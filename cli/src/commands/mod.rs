@@ -14,9 +14,9 @@ use std::io::IsTerminal;
 
 use serde_json::Value;
 
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::geometry::Rect;
-use crate::model::{self, Ctx};
+use crate::model::{self, Ctx, Window};
 use crate::table;
 
 const BOLD: &str = "\x1b[1m";
@@ -162,6 +162,16 @@ pub fn workarea_of(ctx: &mut Ctx, index: i32) -> Result<Rect> {
 
 pub fn not_found(id: u64) -> Fail {
     Fail::plain(format!("Window not found: {id}")).with_code(EXIT_NOT_FOUND)
+}
+
+/// Why an action on a window came back `false`: the window is gone, or the
+/// shell refused, for the reason `refusal` gives for the window as it is now.
+pub fn refused(ctx: &mut Ctx, id: u64, refusal: impl FnOnce(&Window) -> String) -> Fail {
+    ctx.invalidate_windows();
+    match ctx.window_by_id(id) {
+        Ok(window) => Fail::plain(refusal(&window)).with_code(EXIT_REFUSED),
+        Err(failure) => failure,
+    }
 }
 
 /// Parse the lone optional `--json` flag shared by several commands.

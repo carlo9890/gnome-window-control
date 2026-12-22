@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 //! Activation, focus and the window-state commands.
 
-use crate::commands::{not_found, report, take_flag};
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
-use crate::model::{self, Ctx};
+use crate::commands::{not_found, refused, report, take_flag};
+use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::model::{self, Ctx, Window};
 use crate::selector::{self, Kind};
 
 const ACTIVATE_USAGE: &str =
@@ -76,20 +76,15 @@ pub fn focus(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let selector = selector::parse_exact(0, "Usage: wctl focus <WINDOW>", args)?;
     let id = selector::lookup(ctx, &selector)?;
     let ok = ctx.bus.call_bool("Focus", &(id,))?;
-    report(ok, "Window focused", || focus_failure(ctx, id))
-}
-
-/// Why a focus came back `false`: no such window, or one mutter does not
-/// focus because it is hidden.
-fn focus_failure(ctx: &mut Ctx, id: u64) -> Fail {
-    ctx.invalidate_windows();
-    match ctx.window_by_id(id) {
-        Ok(_) => Fail::plain(format!(
-            "Window {id} is hidden (minimized or on another workspace); activate it instead"
-        ))
-        .with_code(EXIT_REFUSED),
-        Err(failure) => failure,
-    }
+    // The extension also answers false for a window mutter does not focus
+    // because it is hidden.
+    report(ok, "Window focused", || {
+        refused(ctx, id, |_| {
+            format!(
+                "Window {id} is hidden (minimized or on another workspace); activate it instead"
+            )
+        })
+    })
 }
 
 /// The state commands that take nothing but a window.
@@ -115,21 +110,14 @@ pub fn minimizing(ctx: &mut Ctx, method: &str, success: &str, args: &[String]) -
     } else {
         ctx.bus.call_bool(method, &(id,))?
     };
-    report(ok, success, || minimizing_failure(ctx, id, method))
-}
-
-/// Why a minimize or an unminimize came back `false`. The extension answers
-/// that for a missing window, and a minimize also for a window mutter does not
-/// let minimize, so the window is looked up to tell the two apart.
-fn minimizing_failure(ctx: &mut Ctx, id: u64, method: &str) -> Fail {
-    if method != "Minimize" {
-        return not_found(id);
-    }
-    ctx.invalidate_windows();
-    match ctx.window_by_id(id) {
-        Ok(_) => Fail::plain(format!("Window {id} cannot be minimized")).with_code(EXIT_REFUSED),
-        Err(failure) => failure,
-    }
+    // The extension answers false for a missing window, and to a minimize also
+    // for a window mutter does not let minimize.
+    report(ok, success, || {
+        if method != "Minimize" {
+            return not_found(id);
+        }
+        refused(ctx, id, |_| format!("Window {id} cannot be minimized"))
+    })
 }
 
 /// `above` and `sticky`: a window plus an on/off state.
@@ -154,11 +142,10 @@ pub fn boolean(
     let ok = ctx.bus.call_bool(method, &(id, state))?;
     let message = if state { on_message } else { off_message };
     report(ok, message, || {
-        if method == "SetSticky" {
-            sticky_failure(ctx, id, state)
-        } else {
-            not_found(id)
+        if method != "SetSticky" {
+            return not_found(id);
         }
+        refused(ctx, id, |window| sticky_refusal(window, id, state))
     })
 }
 
@@ -169,20 +156,14 @@ pub fn boolean(
 /// default workspaces-only-on-primary, every window on a secondary monitor.
 /// "Window not found" for that would send the reader after a window that is
 /// right there, so the state is read to tell the two apart.
-fn sticky_failure(ctx: &mut Ctx, id: u64, state: bool) -> Fail {
-    ctx.invalidate_windows();
-    let window = match ctx.window_by_id(id) {
-        Ok(window) => window,
-        Err(failure) => return failure,
-    };
-    if !state && model::flag(&window, "is_on_all_workspaces") {
-        return Fail::plain(format!(
+fn sticky_refusal(window: &Window, id: u64, state: bool) -> String {
+    if !state && model::flag(window, "is_on_all_workspaces") {
+        return format!(
             "Window {id} is held on all workspaces by mutter, so sticky cannot be turned off. \
              That is every window on a secondary monitor while \
              workspaces-only-on-primary is set, which is the GNOME default."
-        ))
-        .with_code(EXIT_REFUSED);
+        );
     }
     let wanted = if state { "on" } else { "off" };
-    Fail::plain(format!("Window {id} could not be set sticky {wanted}")).with_code(EXIT_REFUSED)
+    format!("Window {id} could not be set sticky {wanted}")
 }
