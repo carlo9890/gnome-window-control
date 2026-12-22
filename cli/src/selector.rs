@@ -12,13 +12,13 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::geometry::is_integer;
 use crate::model::{self, Ctx, Window};
 use crate::table;
 
+/// What a match option compares a window by.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    Id,
-    Focused,
     Class,
     Title,
     Substring,
@@ -29,8 +29,6 @@ impl Kind {
     /// The name the extension and the error messages use.
     pub fn name(self) -> &'static str {
         match self {
-            Kind::Id => "id",
-            Kind::Focused => "focused",
             Kind::Class => "class",
             Kind::Title => "title",
             Kind::Substring => "substring",
@@ -45,10 +43,16 @@ impl fmt::Display for Kind {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Target {
+    Id(u64),
+    Focused,
+    Match(Kind, String),
+}
+
 #[derive(Debug)]
 pub struct Selector {
-    pub kind: Kind,
-    pub value: String,
+    pub target: Target,
     /// How many arguments the selector occupied.
     pub shift: usize,
 }
@@ -93,58 +97,40 @@ pub fn validate_value(kind: Kind, value: &str) -> Result<()> {
     }
 }
 
-/// Map a selector option to its kind. Shared by the resolver and `wait`.
-pub fn kind_for_option(option: &str) -> Result<Kind> {
+/// The kind a match option names, or None for any other token.
+pub fn kind_for_option(option: &str) -> Option<Kind> {
     match option {
-        "-c" => Ok(Kind::Class),
-        "-t" => Ok(Kind::Title),
-        "-s" => Ok(Kind::Substring),
-        "-p" => Ok(Kind::Pid),
-        _ => Err(Fail::error(format!("Unknown selector option: {option}"))),
+        "-c" => Some(Kind::Class),
+        "-t" => Some(Kind::Title),
+        "-s" => Some(Kind::Substring),
+        "-p" => Some(Kind::Pid),
+        _ => None,
     }
 }
 
 /// Parse the selector at the front of the argument list. Pure: no D-Bus.
 pub fn parse(args: &[String]) -> Result<Selector> {
     let first = args.first().map(String::as_str).unwrap_or("");
-
-    match first {
-        "focused" => Ok(Selector {
-            kind: Kind::Focused,
-            value: String::new(),
-            shift: 1,
-        }),
-        "-c" | "-t" | "-s" | "-p" => {
-            if args.len() < 2 {
-                return Err(Fail::error(format!("Option {first} requires an argument")));
-            }
-            let kind = kind_for_option(first)?;
-            let value = args[1].clone();
-            validate_value(kind, &value)?;
-            Ok(Selector {
-                kind,
-                value,
-                shift: 2,
-            })
-        }
-        // A negative number is a bad window ID, not an unknown option: the
-        // suites pin that message.
-        _ if first.starts_with('-')
-            && first.len() > 1
-            && first[1..].chars().all(|c| c.is_ascii_digit()) =>
-        {
-            Err(validate_id(first).expect_err("a negative token is never a valid window ID"))
-        }
-        _ if first.starts_with('-') => Err(Fail::error(format!("Unknown option: {first}"))),
-        _ => {
-            validate_id(first)?;
-            Ok(Selector {
-                kind: Kind::Id,
-                value: first.to_string(),
-                shift: 1,
-            })
-        }
+    if let Some(kind) = kind_for_option(first) {
+        let Some(value) = args.get(1) else {
+            return Err(Fail::error(format!("Option {first} requires an argument")));
+        };
+        validate_value(kind, value)?;
+        return Ok(Selector {
+            target: Target::Match(kind, value.clone()),
+            shift: 2,
+        });
     }
+    // A negative number is a bad window ID, not an unknown option: the suites
+    // pin that message.
+    if first.starts_with('-') && !is_integer(first) {
+        return Err(Fail::error(format!("Unknown option: {first}")));
+    }
+    let target = match first {
+        "focused" => Target::Focused,
+        id => Target::Id(validate_id(id)?),
+    };
+    Ok(Selector { target, shift: 1 })
 }
 
 fn matches(window: &Window, kind: Kind, value: &str) -> bool {
@@ -155,7 +141,6 @@ fn matches(window: &Window, kind: Kind, value: &str) -> bool {
         Kind::Pid => value
             .parse::<i64>()
             .is_ok_and(|pid| model::number(window, "pid") == pid),
-        Kind::Id | Kind::Focused => false,
     }
 }
 
@@ -222,19 +207,16 @@ pub fn parse_exact(after: usize, usage: &str, args: &[String]) -> Result<Selecto
 /// the bus: `focused` costs one `GetFocused`, a match option one
 /// `ListDetailed` cached in `ctx` for the command that follows.
 pub fn lookup(ctx: &mut Ctx, selector: &Selector) -> Result<u64> {
-    match selector.kind {
-        Kind::Id => validate_id(&selector.value),
-        Kind::Focused => {
+    match &selector.target {
+        Target::Id(id) => Ok(*id),
+        Target::Focused => {
             let (id, _, _) = ctx.bus.get_focused()?;
             if id == 0 {
                 return Err(Fail::error("No window focused").with_code(EXIT_NOT_FOUND));
             }
             Ok(id)
         }
-        kind => {
-            let windows = ctx.windows()?;
-            select_id(&windows, kind, &selector.value)
-        }
+        Target::Match(kind, value) => select_id(&ctx.windows()?, *kind, value),
     }
 }
 
@@ -287,50 +269,37 @@ mod tests {
 
     #[test]
     fn option_to_kind() {
-        assert_eq!(kind_for_option("-c").unwrap(), Kind::Class);
-        assert_eq!(kind_for_option("-t").unwrap(), Kind::Title);
-        assert_eq!(kind_for_option("-s").unwrap(), Kind::Substring);
-        assert_eq!(kind_for_option("-p").unwrap(), Kind::Pid);
-        assert!(kind_for_option("-x").is_err());
+        assert_eq!(kind_for_option("-c"), Some(Kind::Class));
+        assert_eq!(kind_for_option("-t"), Some(Kind::Title));
+        assert_eq!(kind_for_option("-s"), Some(Kind::Substring));
+        assert_eq!(kind_for_option("-p"), Some(Kind::Pid));
+        assert_eq!(kind_for_option("-x"), None);
+    }
+
+    fn parsed(items: &[&str]) -> (Target, usize) {
+        let selector = parse(&args(items)).unwrap();
+        (selector.target, selector.shift)
     }
 
     #[test]
     fn parse_id_and_focused_occupy_one_argument() {
-        let selector = parse(&args(&["12345", "left"])).unwrap();
-        assert_eq!(selector.kind, Kind::Id);
-        assert_eq!(selector.value, "12345");
-        assert_eq!(selector.shift, 1);
-
-        let selector = parse(&args(&["focused"])).unwrap();
-        assert_eq!(selector.kind, Kind::Focused);
-        assert_eq!(selector.shift, 1);
+        assert_eq!(parsed(&["12345", "left"]), (Target::Id(12345), 1));
+        assert_eq!(parsed(&["focused"]), (Target::Focused, 1));
     }
 
     #[test]
     fn parse_match_options_occupy_two_arguments() {
-        let selector = parse(&args(&["-c", "kitty", "left"])).unwrap();
+        let matched = |kind, value: &str| (Target::Match(kind, value.to_string()), 2);
         assert_eq!(
-            (selector.kind, selector.value.as_str(), selector.shift),
-            (Kind::Class, "kitty", 2)
+            parsed(&["-c", "kitty", "left"]),
+            matched(Kind::Class, "kitty")
         );
-
-        let selector = parse(&args(&["-t", "My Doc - Editor", "1", "2"])).unwrap();
         assert_eq!(
-            (selector.kind, selector.value.as_str(), selector.shift),
-            (Kind::Title, "My Doc - Editor", 2)
+            parsed(&["-t", "My Doc - Editor", "1", "2"]),
+            matched(Kind::Title, "My Doc - Editor")
         );
-
-        let selector = parse(&args(&["-s", "Doc"])).unwrap();
-        assert_eq!(
-            (selector.kind, selector.value.as_str(), selector.shift),
-            (Kind::Substring, "Doc", 2)
-        );
-
-        let selector = parse(&args(&["-p", "4242"])).unwrap();
-        assert_eq!(
-            (selector.kind, selector.value.as_str(), selector.shift),
-            (Kind::Pid, "4242", 2)
-        );
+        assert_eq!(parsed(&["-s", "Doc"]), matched(Kind::Substring, "Doc"));
+        assert_eq!(parsed(&["-p", "4242"]), matched(Kind::Pid, "4242"));
     }
 
     #[test]

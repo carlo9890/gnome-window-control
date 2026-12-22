@@ -120,34 +120,29 @@ fn main() {
 ///
 /// `wait` has its own parser: its value feeds a millisecond D-Bus argument, so
 /// it carries an overflow bound this one does not need.
-fn timeout_seconds(token: &str, source: &str) -> Result<u64> {
+fn timeout_seconds(token: &str, source: &str) -> Result<Duration> {
     let seconds = if geometry::is_positive_integer(token) {
-        token.parse::<u64>().ok()
+        token.parse().ok()
     } else {
         None
     };
-    seconds.ok_or_else(|| Fail::error(format!("{source} must be a positive number of seconds")))
+    seconds
+        .map(Duration::from_secs)
+        .ok_or_else(|| Fail::error(format!("{source} must be a positive number of seconds")))
 }
 
 /// The reply timeout from the environment, or the default.
 ///
 /// An unset or empty `WCTL_TIMEOUT` means "use the default"; anything else is
-/// parsed and a bad value is an error. Falling back to the default for a typo
-/// would leave a script silently waiting 25 s on the path where the whole point
-/// of setting it was not to.
+/// parsed and a bad value is an error, one that is not UTF-8 included. Falling
+/// back to the default for a typo would leave a script silently waiting 25 s on
+/// the path where the whole point of setting it was not to.
 fn timeout_from_env() -> Result<Duration> {
-    let default = Duration::from_secs(DEFAULT_TIMEOUT_SECONDS);
-    match std::env::var("WCTL_TIMEOUT") {
-        Err(std::env::VarError::NotPresent) => Ok(default),
-        Err(std::env::VarError::NotUnicode(_)) => Err(Fail::error(
-            "WCTL_TIMEOUT must be a positive number of seconds",
-        )),
-        Ok(value) if value.is_empty() => Ok(default),
-        Ok(value) => Ok(Duration::from_secs(timeout_seconds(
-            &value,
-            "WCTL_TIMEOUT",
-        )?)),
+    let value = std::env::var_os("WCTL_TIMEOUT").unwrap_or_default();
+    if value.is_empty() {
+        return Ok(Duration::from_secs(DEFAULT_TIMEOUT_SECONDS));
     }
+    timeout_seconds(&value.to_string_lossy(), "WCTL_TIMEOUT")
 }
 
 /// Take the options that must be settled before a bus connection exists, and
@@ -164,8 +159,7 @@ fn global_options(args: &[String]) -> Result<(Option<Duration>, &[String])> {
         let Some(value) = args.get(1) else {
             return Err(Fail::error("Option --timeout requires a value"));
         };
-        let timeout = Duration::from_secs(timeout_seconds(value, "--timeout")?);
-        return Ok((Some(timeout), &args[2..]));
+        return Ok((Some(timeout_seconds(value, "--timeout")?), &args[2..]));
     }
     Ok((None, args))
 }
@@ -180,48 +174,40 @@ fn global_options(args: &[String]) -> Result<(Option<Duration>, &[String])> {
 /// usually as `eval "$(wctl completion bash)"`, where an error would reach
 /// every new shell and install no completion at all.
 fn reply_timeout(flag: Option<Duration>) -> Result<Duration> {
-    match flag {
-        Some(timeout) => Ok(timeout),
-        None => timeout_from_env(),
-    }
+    flag.map_or_else(timeout_from_env, Ok)
 }
 
 fn run(args: &[String]) -> Result<()> {
     let (timeout_flag, args) = global_options(args)?;
 
-    let Some(command) = args.first().map(String::as_str) else {
-        print!("{}", help::text());
-        return Ok(());
+    let (command, rest) = match args.split_first() {
+        Some((command, rest)) => (command.as_str(), rest),
+        None => ("help", args),
     };
-    let rest = &args[1..];
 
-    // Help, version and completion need no bus.
+    // The connection in Ctx is lazy: a command that makes no call opens none.
+    let mut ctx = Ctx::new(timeout_flag);
     match command {
         "help" | "--help" | "-h" => {
             print!("{}", help::text());
-            return Ok(());
+            Ok(())
         }
-        // The bare form must stay headless -- the guard tests pin that it
-        // needs no bus. `version --json` asks the SHELL what it loaded, which
-        // is the whole point of it, so that form falls through to the dispatch
-        // below where a connection exists.
+        // Only `version --json` asks the SHELL what it loaded, which is the
+        // whole point of it. The guard tests pin that the bare form needs no
+        // bus.
         "version" | "--version" | "-v" if rest.is_empty() => {
             println!("wctl {VERSION}");
-            return Ok(());
+            Ok(())
         }
-        "completion" => return completion::completion(rest),
-        _ => {}
-    }
+        "version" | "--version" | "-v" => query::version(&mut ctx, rest),
+        "completion" => completion::completion(rest),
 
-    let mut ctx = Ctx::new(timeout_flag);
-    match command {
         "list" => query::list(&mut ctx, rest),
         "focused" => query::focused(&mut ctx, rest),
         "info" => query::info(&mut ctx, rest),
         "workspaces" => query::workspaces(&mut ctx, rest),
         "monitors" => query::monitors(&mut ctx, rest),
         "workarea" => query::workarea(&mut ctx, rest),
-        "version" | "--version" | "-v" => query::version(&mut ctx, rest),
 
         "activate" => state::activate(&mut ctx, rest),
         "focus" => state::focus(&mut ctx, rest),
@@ -235,10 +221,8 @@ fn run(args: &[String]) -> Result<()> {
         "center" => geom::center(&mut ctx, rest),
         "resolve-place" => geom::resolve_place(&mut ctx, rest),
 
-        // The bus connection in Ctx is lazy, so every rules subcommand but
-        // `test` still reaches its verdict without one -- asserted by the
-        // guard tests against an unreachable address. `add` and `remove` try
-        // it after writing, for a warning that an unreachable bus silences.
+        // Only `test` and `apply` need the bus. `add` and `remove` try it
+        // after writing, for a warning that an unreachable bus silences.
         "rules" => rules_cmd::rules(&mut ctx, rest),
 
         "workspace" => wsmon::workspace(&mut ctx, rest),

@@ -25,15 +25,15 @@ gdbus call --session \
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `List` | `() -> a(tssssbiiii)` | List all windows |
-| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland` |
+| `List` | `() -> a(tssssbiiii)` | List all windows. The monitor index follows the rule of `monitor_index` in `ListDetailed` |
+| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. While a move to another monitor waits for an answer of the window, `monitor_index` already names that monitor, and `frame_rect` follows |
 | `ListMonitors` | `() -> s` | List monitors as JSON |
 | `Activate` | `(t) -> b` | Hide the overview, activate window by ID |
 | `ActivateByTitle` | `(s) -> b` | Activate by exact title |
 | `ActivateByTitleSubstring` | `(s) -> b` | Activate by title substring |
 | `ActivateByWmClass` | `(s) -> b` | Activate by WM class |
 | `ActivateByPid` | `(i) -> b` | Activate by process ID |
-| `Focus` | `(t) -> b` | Hide the overview, focus window without raising it |
+| `Focus` | `(t) -> b` | Hide the overview, focus window without raising it. `false` also for a hidden window: one that is minimized, transient for a minimized window, on another workspace, or hidden while the desktop is shown |
 | `Close` | `(t) -> b` | Ask the window to close |
 | `GetFocused` | `() -> (tss)` | The focused window: ID, title, class |
 | `Move` | `(tii) -> ()` | Move window to (x, y). Raises on failure; see [Errors](#errors) |
@@ -57,10 +57,10 @@ gdbus call --session \
 | `SetSticky` | `(tb) -> b` | Set or unset on all workspaces; `false` when the window is not in the requested state after the call |
 | `ListWorkspaces` | `() -> s` | List workspaces as JSON (`index`, `name`, `is_active`, `window_count`) |
 | `ActivateWorkspace` | `(i) -> b` | Hide the overview, switch to a workspace; `false` when that workspace is not active after the call |
-| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace |
+| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace; `false` when the window is on all workspaces and stays there. Right after a `MoveToMonitor` to the primary monitor it can wait for the window: it then returns `true`, and the workspace changes when the window arrives, unless a newer request moves it elsewhere |
 | `MoveToMonitor` | `(ti) -> b` | Move window to a monitor |
 | `WaitForWindow` | `(ssi) -> t` | Wait up to `timeout_ms` until a window that matches `kind` (`class`, `title`, `substring`, `pid`) and `value` is shown. Returns its ID, or 0 on timeout. The shell does not block |
-| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts), then return it. The shell does not block |
+| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, `MoveToMonitor`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts, and 3 s for the one before a `center` rule), then return it. The shell does not block |
 
 ## Errors
 

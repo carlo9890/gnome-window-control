@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    SourceSet, looksUnmapped, maximizeFlags, moveToMonitor, workareaOf,
+    SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -63,7 +63,7 @@ export class WindowRules {
         // The labels of the files whose rules are off: unreadable or invalid.
         this.failedFiles = [];
         // Set by the extension; called after each load.
-        this.onLoad = null;
+        this.onLoad = () => {};
     }
 
     enable() {
@@ -86,8 +86,11 @@ export class WindowRules {
         try {
             this._fileWatch.start(dir, file => {
                 // A rules.d created, deleted or replaced after enable() is
-                // another folder, so its monitor is made again.
-                if (file.equal(dropInDir)) {
+                // another folder, so its monitor is made again. GLib keeps
+                // this monitor on the path of the watched folder: it reports
+                // a deleted folder and a new one there as events of the
+                // folder, and none for the files the new one holds.
+                if (file.equal(dropInDir) || file.equal(dir)) {
                     this._watchDropIns();
                     this._scheduleReload();
                 } else if (file.equal(rulesFile)) {
@@ -207,7 +210,7 @@ export class WindowRules {
         console.debug(`[Window Control] ${this._rules.length} rule(s) loaded`);
         this._syncWatch();
         this._syncOverlays();
-        this.onLoad?.();
+        this.onLoad();
     }
 
     // An overlay rule holds for the windows already open too, not only for
@@ -289,38 +292,22 @@ export class WindowRules {
     // initial configuration (see _preplace).
     _track(win) {
         const entry = {
-            ids: [], actor: null, actorIds: [], waitsForFirstFrame: false,
-            graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
+            ids: [], endFirstShowWatch: null, graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
         };
         const evaluate = () => this._evaluate(win);
-        const shown = () => {
-            entry.shown = true;
-            evaluate();
-        };
         entry.ids = [
             win.connect('notify::wm-class', evaluate),
             win.connect('notify::title', evaluate),
             win.connect('notify::window-type', evaluate),
-            win.connect('shown', shown),
             win.connect('unmanaged', () => this._untrack(win)),
         ];
-        // An X11 window is not hidden before mutter places it, and its first
-        // map emits no 'shown'. Its actor draws the first frame only after
-        // the placement. Mutter can destroy the actor before 'unmanaged'.
-        if (win.get_client_type() === Meta.WindowClientType.X11) {
-            entry.waitsForFirstFrame = true;
-            entry.actor = win.get_compositor_private();
-            entry.actorIds = [
-                entry.actor.connect('first-frame', shown),
-                entry.actor.connect('destroy', () => {
-                    entry.actor = null;
-                }),
-            ];
-        }
+        entry.endFirstShowWatch = watchFirstShow(win, () => {
+            entry.shown = true;
+            evaluate();
+        });
         if (PLACES_BEFORE_FIRST_FRAME)
             entry.ids.push(win.connect('configure', (w, config) => this._preplace(win, config)));
         this._tracked.set(win, entry);
-        this._evaluate(win);
     }
 
     _untrack(win) {
@@ -329,10 +316,7 @@ export class WindowRules {
             return;
         for (const id of entry.ids)
             win.disconnect(id);
-        if (entry.actor) {
-            for (const id of entry.actorIds)
-                entry.actor.disconnect(id);
-        }
+        entry.endFirstShowWatch();
         this._sources.remove(entry.graceId);
         this._sources.remove(entry.applyId);
         this._tracked.delete(win);
@@ -352,13 +336,9 @@ export class WindowRules {
         return this._rules.find(rule => rule.predicates.every(p => p(win)) && fits(rule)) ?? null;
     }
 
-    _monitorExists(monitor) {
-        return monitor >= 0 && monitor < global.display.get_n_monitors();
-    }
-
     // The logical width of a monitor, or null when there is no such monitor.
     _monitorWidth(monitor) {
-        if (!this._monitorExists(monitor))
+        if (!monitorExists(monitor))
             return null;
         const { width } = global.display.get_monitor_geometry(monitor);
         const scale = global.display.get_monitor_scale(monitor);
@@ -376,7 +356,7 @@ export class WindowRules {
 
     _winningRule(win, headStart = null) {
         return win.get_window_type() === Meta.WindowType.NORMAL
-            ? this._matchingRule(win, win.get_monitor(), headStart) : null;
+            ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
     }
 
     // Put the rule's frame into the window's initial configuration: mutter
@@ -405,7 +385,7 @@ export class WindowRules {
         if (!rule?.geometry || rule.geometry.kind === 'center')
             return;
         const monitor = rule.monitor ?? predicted;
-        if (!this._monitorExists(monitor))
+        if (!monitorExists(monitor))
             return;
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
         if (!target)
@@ -418,13 +398,8 @@ export class WindowRules {
 
     _evaluate(win) {
         const entry = this._tracked.get(win);
-        if (!entry || entry.applyId)
+        if (!entry || !entry.shown || entry.applyId)
             return;
-        // Tracked since creation, so "never seen unhidden and 'shown' not yet
-        // fired" is exactly "mutter has not placed it yet".
-        if (!entry.shown && (entry.waitsForFirstFrame || win.is_hidden()))
-            return;
-        entry.shown = true;
         // A shown window that is not NORMAL matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it
         // still gets the rule, and one after it cannot move the window.
@@ -479,18 +454,18 @@ export class WindowRules {
         // windows already; a rule it dropped makes no overlay.
         if (rule.overlay && this._rules.includes(rule))
             this._overlays.add(win);
+        const monitorMissing = rule.monitor !== null && !monitorExists(rule.monitor);
+        if (rule.monitor !== null && !monitorMissing)
+            this._placer.moveToMonitor(win, rule.monitor);
         if (rule.workspace !== null) {
             if (again && rule.workspace >= global.workspace_manager.get_n_workspaces())
                 logRule(rule, win, 'no such workspace, skipped');
             else
-                win.change_workspace_by_index(rule.workspace, true);
+                this._placer.changeWorkspace(win, rule.workspace, true);
         }
-        if (rule.monitor !== null) {
-            if (rule.monitor >= global.display.get_n_monitors()) {
-                logRule(rule, win, 'no such monitor, skipped');
-                return;
-            }
-            moveToMonitor(win, this._placer, rule.monitor);
+        if (monitorMissing) {
+            logRule(rule, win, 'no such monitor, skipped');
+            return;
         }
         if (!rule.geometry) {
             logRule(rule, win, 'applied');
@@ -502,13 +477,27 @@ export class WindowRules {
         }
         // A maximized window is restored first (see WindowPlacer); the frame
         // resolves once that has landed, against the window as it is then.
-        this._placer.place(win, () => this._placeFrame(win, rule, headStartMonitor),
-            rule.monitor ?? headStartMonitor ?? win.get_monitor());
+        const monitor = rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win);
+        this._placer.place(win, () => this._placeFrame(win, rule, monitor), monitor);
     }
 
-    _placeFrame(win, rule, headStartMonitor) {
-        const workarea = workareaOf(win, rule.monitor ?? headStartMonitor ?? win.get_monitor());
-        const target = this._resolve(rule.geometry, win, workarea);
+    // The placer calls this after the restore of a maximized window, or after
+    // its longest wait for that. `lastTry`: a center has waited again since.
+    _placeFrame(win, rule, monitor, lastTry = false) {
+        // A center keeps the size of the window, and an unrestored one has
+        // its maximized size.
+        if (rule.geometry.kind === 'center' && this._placer.isUnrestored(win)) {
+            if (lastTry)
+                logRule(rule, win, 'the window does not answer, center skipped');
+            else
+                this._placer.placeOnceAnswered(win, () => this._placeFrame(win, rule, monitor, true), monitor);
+            return;
+        }
+        // Mutter can restore a window to the monitor it was on before, and a
+        // center on one axis keeps the other coordinate.
+        if (win.get_monitor() !== monitor)
+            this._placer.moveToMonitor(win, monitor);
+        const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
         if (!target) {
             logRule(rule, win, 'resolves to nothing on this workarea, skipped');
             return;

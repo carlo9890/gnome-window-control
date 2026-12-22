@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Value};
 
 use crate::fail::{Fail, Result};
 use crate::model::{self, Ctx};
@@ -178,31 +178,24 @@ pub fn default_path() -> Result<PathBuf> {
     Ok(base.join("gnome-window-control").join("rules.json"))
 }
 
-/// Take `--file PATH` out of the argument list, leaving the rest. The value of
-/// another option is skipped, so `-t --file` matches the title `--file`.
+/// Take `--file PATH` out of the argument list, leaving the rest.
 fn take_file_option(args: &[String]) -> Result<(Option<PathBuf>, Vec<String>)> {
     let mut path = None;
     let mut rest = Vec::with_capacity(args.len());
-    let mut index = 0;
-    while index < args.len() {
-        if args[index] == "--file" {
-            // A following option is not a path: `--file --json` would
-            // otherwise report "no rules file" for a file named --json.
-            let Some(value) = args
-                .get(index + 1)
-                .filter(|value| !value.is_empty() && !value.starts_with("--"))
-            else {
-                return Err(Fail::error("Option --file requires a value"));
-            };
-            path = Some(PathBuf::from(value));
-            index += 2;
-        } else if super::VALUE_OPTIONS.contains(&args[index].as_str()) {
-            rest.extend(args[index..].iter().take(2).cloned());
-            index += 2;
-        } else {
-            rest.push(args[index].clone());
-            index += 1;
+    for word in super::words(args) {
+        if word[0] != "--file" {
+            rest.extend_from_slice(word);
+            continue;
         }
+        // A following option is not a path: `--file --json` would otherwise
+        // report "no rules file" for a file named --json.
+        let Some(value) = word
+            .get(1)
+            .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        else {
+            return Err(Fail::error("Option --file requires a value"));
+        };
+        path = Some(PathBuf::from(value));
     }
     Ok((path, rest))
 }
@@ -274,6 +267,15 @@ struct RuleFile {
     compiled: Vec<rules::Rule>,
 }
 
+/// Every rule of the files, in load order: (label, index in the file, rule).
+fn numbered(files: &[RuleFile]) -> impl Iterator<Item = (&str, usize, &rules::Rule)> {
+    files.iter().flat_map(|file| {
+        let label = file.label.as_str();
+        let rules = file.compiled.iter().enumerate();
+        rules.map(move |(index, rule)| (label, index, rule))
+    })
+}
+
 /// The rules of one file, or None when it does not exist.
 fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
     Ok(
@@ -286,6 +288,9 @@ fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
     )
 }
 
+/// Each file with what loading it gave: None when it does not exist.
+type LoadOrder = Vec<(Source, Result<Option<RuleFile>>)>;
+
 /// rules.json, then each drop-in file beside it, each loaded on its own as
 /// the extension loads it. What a file that does not load means is the
 /// subcommand's to decide. With a drop-in file, a validation message of
@@ -294,7 +299,7 @@ fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
 ///
 /// A rules.d that cannot be listed is a warning: the extension still loads
 /// rules.json then.
-fn load_order(user_file: &Path) -> Vec<(Source, Result<Option<RuleFile>>)> {
+fn load_order(user_file: &Path) -> LoadOrder {
     let drop_ins = drop_ins(&drop_in_folder(user_file)).unwrap_or_else(|failure| {
         eprintln!("Warning: {failure}");
         Vec::new()
@@ -312,6 +317,16 @@ fn load_order(user_file: &Path) -> Vec<(Source, Result<Option<RuleFile>>)> {
         .collect()
 }
 
+/// The files a subcommand reads: the `--file` one alone, else the load order.
+fn order_of(file: Option<PathBuf>) -> Result<LoadOrder> {
+    let Some(path) = file else {
+        return Ok(load_order(&default_path()?));
+    };
+    let source = Source { name: None, path };
+    let rules = load_file(&source, false);
+    Ok(vec![(source, rules)])
+}
+
 /// The files of the load order that load, and the failure of rules.json when
 /// it does not.
 struct LoadedFiles {
@@ -321,12 +336,10 @@ struct LoadedFiles {
     user_failure: Option<Fail>,
 }
 
-/// The files of the load order that load, for `list`, `test` and `apply`. One
-/// that does not is named in a warning and left out, as the extension leaves
-/// it out. rules.json without a drop-in file fails instead. An absent file has
-/// no rules.
-fn loaded_files(user_file: &Path) -> Result<LoadedFiles> {
-    let order = load_order(user_file);
+/// The files of `order` that load, for `list`, `test` and `apply`. One that
+/// does not is named in a warning and left out, as the extension leaves it
+/// out. A file that is alone fails instead. An absent file has no rules.
+fn loaded_files(order: LoadOrder) -> Result<LoadedFiles> {
     let alone = order.len() == 1;
     let mut loaded = LoadedFiles {
         files: Vec::new(),
@@ -351,28 +364,6 @@ fn loaded_files(user_file: &Path) -> Result<LoadedFiles> {
         }
     }
     Ok(loaded)
-}
-
-/// The files `list` and `test` read: the `--file` one alone, refused whole
-/// when it does not load, else the load order.
-fn files_of(file: Option<PathBuf>) -> Result<(PathBuf, LoadedFiles)> {
-    let Some(path) = file else {
-        let path = default_path()?;
-        let loaded = loaded_files(&path)?;
-        return Ok((path, loaded));
-    };
-    let (raw, compiled) = load(&path)?;
-    let files = vec![RuleFile {
-        label: USER_LABEL.to_string(),
-        path: path.clone(),
-        raw,
-        compiled,
-    }];
-    let loaded = LoadedFiles {
-        files,
-        user_failure: None,
-    };
-    Ok((path, loaded))
 }
 
 /// The bytes of the rules file, or None when it does not exist. Not an error:
@@ -422,25 +413,12 @@ fn parse(text: &str, path: &Path) -> Result<Value> {
 fn check(args: &[String]) -> Result<()> {
     let (file, rest) = take_file_option(args)?;
     let json = super::parse_json_flag(&rest)?;
-    if let Some(path) = file {
-        let source = Source { name: None, path };
-        return check_file(&source.path, load_file(&source, false), json);
-    }
-    let mut order = load_order(&default_path()?);
-    if order.len() == 1 {
-        let (source, rules) = order.remove(0);
-        return check_file(&source.path, rules, json);
-    }
-    check_all(order, json)
+    report_files(order_of(file)?, json)
 }
 
 fn valid_line(path: &Path, count: usize) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{}: {count} rule{plural}, valid", path.display())
-}
-
-fn no_file_line(path: &Path) -> String {
-    format!("No rules file at {}; no rules are loaded", path.display())
 }
 
 /// The `check --json` document of one file, from what loading it produced.
@@ -468,29 +446,13 @@ fn check_report(path: &Path, rules: &Result<Option<RuleFile>>) -> Value {
     }
 }
 
-/// `check` of one file, from what loading it produced.
-fn check_file(path: &Path, rules: Result<Option<RuleFile>>, json: bool) -> Result<()> {
-    if json {
-        let report = check_report(path, &rules).to_string();
-        if rules.is_err() {
-            return Err(Fail::plain(report));
-        }
-        println!("{report}");
-        return Ok(());
-    }
-    match rules? {
-        None => println!("{}", no_file_line(path)),
-        Some(file) => println!("{}", valid_line(path, file.compiled.len())),
-    }
-    Ok(())
-}
-
-/// `check` of rules.json and the drop-in files, in load order. Every file is
-/// reported before the verdict, so one broken file does not hide another.
+/// `check` of the files, in load order. Every file is reported before the
+/// verdict, so one broken file does not hide another.
 ///
-/// With `--json`, the top-level fields describe rules.json alone, and each
-/// drop-in reports its own in `dropins`.
-fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Result<()> {
+/// With `--json`, the top-level fields describe the first file, rules.json or
+/// the `--file` one, and each drop-in reports its own in `dropins`.
+fn report_files(order: LoadOrder, json: bool) -> Result<()> {
+    let alone = order.len() == 1;
     let mut errors = Vec::new();
     let mut loaded = Vec::new();
     let mut report = Value::Null;
@@ -509,7 +471,8 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
         match rules {
             Ok(None) => {
                 if !json {
-                    println!("No rules file at {}", source.path.display());
+                    let no_rules = if alone { "; no rules are loaded" } else { "" };
+                    println!("No rules file at {}{no_rules}", source.path.display());
                 }
             }
             Ok(Some(file)) => {
@@ -531,7 +494,9 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
     }
 
     if json {
-        report["dropins"] = Value::Array(drop_in_reports);
+        if !alone {
+            report["dropins"] = Value::Array(drop_in_reports);
+        }
         if errors.is_empty() {
             println!("{report}");
             return Ok(());
@@ -554,16 +519,7 @@ fn cross_file_shadows(files: &[RuleFile]) -> Vec<(&str, usize, &str, usize)> {
     let mut found = Vec::new();
     for (position, file) in files.iter().enumerate() {
         for (later_index, later) in file.compiled.iter().enumerate() {
-            let shadowing = files[..position]
-                .iter()
-                .flat_map(|earlier| {
-                    earlier
-                        .compiled
-                        .iter()
-                        .enumerate()
-                        .map(move |(index, rule)| (earlier.label.as_str(), index, rule))
-                })
-                .find(|(_, _, rule)| shadows(rule, later));
+            let shadowing = numbered(&files[..position]).find(|(_, _, rule)| shadows(rule, later));
             if let Some((label, index, _)) = shadowing {
                 found.push((label, index, file.label.as_str(), later_index));
             }
@@ -572,18 +528,9 @@ fn cross_file_shadows(files: &[RuleFile]) -> Vec<(&str, usize, &str, usize)> {
     found
 }
 
-/// Read the file and validate it, for the subcommands that need the rules
-/// themselves rather than a verdict.
-///
-/// An absent file is `(Vec::new(), Vec::new())`, not an error. A file that does
-/// not parse or does not validate IS an error.
-fn load(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
-    Ok(read_rules(path, false)?.unwrap_or_default())
-}
-
-/// `load` for `add` and `remove`, which rewrite the whole document: acting on
-/// a file we could not read correctly would discard whatever the user
-/// actually wrote. So a file that is not UTF-8 is refused here, though the
+/// The document for `add` and `remove`, which rewrite it whole: acting on a
+/// file we could not read correctly would discard whatever the user actually
+/// wrote. So a file that is not UTF-8 is refused here, though the
 /// extension loads it: the rewrite would put U+FFFD over those bytes.
 fn load_to_rewrite(path: &Path) -> Result<Vec<Value>> {
     let Some(bytes) = read_file(path)? else {
@@ -792,12 +739,12 @@ fn list(args: &[String]) -> Result<()> {
     if json {
         // The file unchanged, the way `list --json` and `info --json` emit the
         // extension's document unchanged.
-        let (raw, _) = load(&rules_path(file)?)?;
+        let (raw, _) = read_rules(&rules_path(file)?, false)?.unwrap_or_default();
         println!("{}", pretty(&raw)?);
         return Ok(());
     }
 
-    let (_, LoadedFiles { files, .. }) = files_of(file)?;
+    let files = loaded_files(order_of(file)?)?.files;
 
     // No file and no rules print nothing at all: a `wctl rules list | wc -l`
     // should say 0, not 1 for a header over an empty table.
@@ -861,7 +808,7 @@ fn path_command(args: &[String]) -> Result<()> {
 /// Only the selectors a STATIC file can carry. A numeric ID, `focused`
 /// and `-p` all name a window that exists right now, which is exactly what a
 /// rule cannot do: it is evaluated against windows that do not exist yet.
-fn parse_rule_match(args: &[String]) -> Result<(Map<String, Value>, usize)> {
+fn parse_rule_match(args: &[String]) -> Result<Value> {
     let refused = |named: &str| {
         Fail::error(format!(
             "{named} names a window that already exists; a rule matches windows \
@@ -901,14 +848,12 @@ fn parse_rule_match(args: &[String]) -> Result<(Map<String, Value>, usize)> {
         )));
     }
 
-    let mut block = Map::new();
-    block.insert(key.to_string(), Value::String(value.clone()));
-    Ok((block, 2))
+    Ok(json!({ key: value }))
 }
 
-/// Parse the action of `rules add`, validating through the same grammar the
-/// rule will be validated by.
-fn parse_rule_action(kind: &str, rest: &[String]) -> Result<(String, Value)> {
+/// Parse the value of the action `kind` of `rules add`, validating through the
+/// same grammar the rule will be validated by.
+fn parse_rule_action(kind: &str, rest: &[String]) -> Result<Value> {
     match kind {
         "tile" => {
             let [position] = rest else {
@@ -917,42 +862,27 @@ fn parse_rule_action(kind: &str, rest: &[String]) -> Result<(String, Value)> {
             // The command's own grammar, so a rule cannot accept a position
             // `wctl tile` would refuse.
             crate::geometry::tile_cells(position)?;
-            Ok(("tile".to_string(), Value::String(position.clone())))
+            Ok(json!(position))
         }
-        "center" => {
-            let axis = match rest {
-                [] => "both",
-                [axis] => crate::geometry::parse_center_axis(axis)?,
-                _ => {
-                    return Err(Fail::error(
-                        "Usage: wctl rules add <MATCH> center [horizontal|vertical|both]",
-                    ))
-                }
-            };
-            Ok(("center".to_string(), Value::String(axis.to_string())))
-        }
+        "center" => match rest {
+            [] => Ok(json!("both")),
+            [axis] => Ok(json!(crate::geometry::parse_center_axis(axis)?)),
+            _ => Err(Fail::error(
+                "Usage: wctl rules add <MATCH> center [horizontal|vertical|both]",
+            )),
+        },
         "place" => {
             let [x, y, width, height] = rest else {
                 return Err(Fail::error(
                     "Usage: wctl rules add <MATCH> place <X> <Y> <WIDTH> <HEIGHT>",
                 ));
             };
+            let tokens = [x, y, width, height].map(String::as_str);
             // Resolved against the probe workarea, the same check the rule
             // itself gets at load time, so a percentage that cannot produce a
             // pixel is refused here rather than written and then rejected.
-            crate::geometry::resolve_place_rect(
-                [x.as_str(), y.as_str(), width.as_str(), height.as_str()],
-                rules::PROBE_WORKAREA,
-            )?;
-            Ok((
-                "place".to_string(),
-                Value::Array(
-                    [x, y, width, height]
-                        .into_iter()
-                        .map(|token| Value::String(token.clone()))
-                        .collect(),
-                ),
-            ))
+            crate::geometry::resolve_place_rect(tokens, rules::PROBE_WORKAREA)?;
+            Ok(json!(tokens))
         }
         other => Err(Fail::error(format!(
             "Unknown action: {other}. Use tile, place or center."
@@ -978,15 +908,17 @@ fn shadows(earlier: &rules::Rule, later: &rules::Rule) -> bool {
     width_implied
         && earlier.matches.iter().all(|general| {
             later.matches.iter().any(|specific| {
-                match (general.kind.as_str(), specific.kind.as_str()) {
+                match (general.key.as_str(), specific.key.as_str()) {
                     ("class", "class") | ("title", "title") => general.value == specific.value,
-                    ("substring", "title" | "substring" | "prefix" | "suffix") => {
+                    ("substr", "title" | "substr" | "title_prefix" | "title_suffix") => {
                         specific.value.contains(&general.value)
                     }
-                    ("prefix", "title" | "prefix") => specific.value.starts_with(&general.value),
-                    ("suffix", "title" | "suffix") => specific.value.ends_with(&general.value),
-                    ("class_prefix", "class" | "class_prefix") => {
+                    ("title_prefix", "title" | "title_prefix")
+                    | ("class_prefix", "class" | "class_prefix") => {
                         specific.value.starts_with(&general.value)
+                    }
+                    ("title_suffix", "title" | "title_suffix") => {
+                        specific.value.ends_with(&general.value)
                     }
                     _ => false,
                 }
@@ -1151,44 +1083,32 @@ struct AddOptions {
 fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
     let mut options = AddOptions::default();
     let mut rest = Vec::with_capacity(args.len());
-    let mut index = 0;
-    while index < args.len() {
-        let option = args[index].as_str();
+    for word in super::words(args) {
+        let option = word[0].as_str();
+        if !matches!(option, "--workspace" | "--monitor" | "--min-width" | "--at") {
+            rest.extend_from_slice(word);
+            continue;
+        }
+        let Some(value) = word.get(1) else {
+            return Err(Fail::error(format!("Option {option} requires a value")));
+        };
+        let not_a_number = || Fail::error(format!("{option} must be a non-negative number"));
+        // i32 is the bound the rule itself is validated against.
+        let number = super::index(value, option).ok().map(i64::from);
         match option {
-            "--workspace" | "--monitor" | "--min-width" | "--at" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Err(Fail::error(format!("Option {option} requires a value")));
-                };
-                let not_a_number =
-                    || Fail::error(format!("{option} must be a non-negative number"));
-                // i32 is the bound the rule itself is validated against.
-                let number = super::index(value, option).ok().map(i64::from);
-                match option {
-                    "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
-                    "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
-                    "--min-width" => {
-                        let width = number
-                            .filter(|width| *width > 0)
-                            .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
-                        options.min_width = Some(width);
-                    }
-                    // --at is a position in the file, not a rule field: any run
-                    // of digits is a number here, and one past the end is
-                    // reported as that.
-                    _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
-                    _ => options.at = Some(value.clone()),
-                }
-                index += 2;
+            "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
+            "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
+            "--min-width" => {
+                let width = number
+                    .filter(|width| *width > 0)
+                    .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
+                options.min_width = Some(width);
             }
-            // A selector option's VALUE is never an option name.
-            _ if super::VALUE_OPTIONS.contains(&option) => {
-                rest.extend(args[index..].iter().take(2).cloned());
-                index += 2;
-            }
-            _ => {
-                rest.push(args[index].clone());
-                index += 1;
-            }
+            // --at is a position in the file, not a rule field: any run of
+            // digits is a number here, and one past the end is reported as
+            // that.
+            _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
+            _ => options.at = Some(value.clone()),
         }
     }
     Ok((options, rest))
@@ -1202,12 +1122,8 @@ fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
     // a file loaded before this one, or one before it in this file.
     let added = &rules[position];
     let (before, after) = files_around(target);
-    let earlier_files = before.iter().flat_map(|file| {
-        file.compiled
-            .iter()
-            .enumerate()
-            .map(|(index, rule)| (format!("rule {index} of {}", file.label), rule))
-    });
+    let earlier_files =
+        numbered(&before).map(|(label, index, rule)| (format!("rule {index} of {label}"), rule));
     let earlier_here = rules[..position]
         .iter()
         .enumerate()
@@ -1228,15 +1144,12 @@ fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
              and the first match wins, so rule {index} will never fire."
         );
     }
-    for file in &after {
-        for (index, later) in file.compiled.iter().enumerate() {
-            if shadows(added, later) {
-                eprintln!(
-                    "Warning: this rule matches every window rule {index} of {} would, \
-                     and the first match wins, so rule {index} of {} will never fire.",
-                    file.label, file.label
-                );
-            }
+    for (label, index, later) in numbered(&after) {
+        if shadows(added, later) {
+            eprintln!(
+                "Warning: this rule matches every window rule {index} of {label} would, \
+                 and the first match wins, so rule {index} of {label} will never fire."
+            );
         }
     }
 }
@@ -1253,36 +1166,29 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let (options, rest) = take_add_options(&args)?;
 
-    let (mut match_block, shift) = parse_rule_match(&rest)?;
+    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
+    let mut rule = json!({ "match": parse_rule_match(&rest)? });
     if let Some(min_width) = options.min_width {
-        match_block.insert(rules::MIN_WIDTH_KEY.to_string(), Value::from(min_width));
+        rule["match"][rules::MIN_WIDTH_KEY] = json!(min_width);
     }
-    let action = match rest[shift..].split_first() {
-        Some((kind, action_args)) => Some(parse_rule_action(kind, action_args)?),
-        None if options.workspace.is_some() || options.monitor.is_some() || overlay => None,
+    match rest[2..].split_first() {
+        Some((kind, action_args)) => rule[kind] = parse_rule_action(kind, action_args)?,
+        None if options.workspace.is_some() || options.monitor.is_some() || overlay => {}
         None => {
             return Err(Fail::error(format!(
                 "A rule needs an action, --workspace, --monitor or --overlay. {ADD_USAGE}"
             )))
         }
-    };
-
-    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
-    let mut rule = Map::new();
-    rule.insert("match".to_string(), Value::Object(match_block));
-    if let Some((key, value)) = action {
-        rule.insert(key, value);
     }
     if let Some(workspace) = options.workspace {
-        rule.insert("workspace".to_string(), Value::from(workspace));
+        rule["workspace"] = json!(workspace);
     }
     if let Some(monitor) = options.monitor {
-        rule.insert("monitor".to_string(), Value::from(monitor));
+        rule["monitor"] = json!(monitor);
     }
     if overlay {
-        rule.insert("overlay".to_string(), Value::Bool(true));
+        rule["overlay"] = json!(true);
     }
-    let rule = Value::Object(rule);
 
     // The warnings are about the files the extension READS, so any other
     // `--file` earns neither them nor the bus call they cost.
@@ -1371,7 +1277,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     // The files are read BEFORE the bus call: a broken rules file is the
     // user's problem to fix either way, and reporting it costs nothing.
-    let (path, loaded) = files_of(file)?;
+    let path = rules_path(file.clone())?;
+    let loaded = loaded_files(order_of(file)?)?;
 
     // A match reported against an extension that ignores the file would
     // explain a placement that never happens. This command needs the shell
@@ -1382,15 +1289,7 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         return Err(Fail::error(NO_RULES_SUPPORT).with_code(crate::fail::EXIT_NO_EXTENSION));
     }
     let files = files_the_extension_loads(&capabilities, loaded)?;
-    let rules: Vec<(&str, usize, &rules::Rule)> = files
-        .iter()
-        .flat_map(|file| {
-            file.compiled
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (file.label.as_str(), index, rule))
-        })
-        .collect();
+    let rules: Vec<_> = numbered(&files).collect();
 
     let id = crate::selector::lookup(ctx, &selector)?;
     let window = ctx.window_by_id(id)?;
@@ -1698,7 +1597,7 @@ fn apply(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         )?)
     };
 
-    let loaded = loaded_files(&default_path()?)?;
+    let loaded = loaded_files(order_of(None)?)?;
 
     let capabilities = ctx.bus.get_capabilities()?;
     if !capabilities.iter().any(|name| name == APPLY_CAPABILITY) {
@@ -1795,7 +1694,6 @@ pub fn rules(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn window_line_cannot_be_forged_by_a_title_or_a_class() {
@@ -2403,7 +2301,9 @@ mod tests {
         )
         .unwrap();
 
-        let (raw, compiled) = load(&file).expect("the extension loads it");
+        let (raw, compiled) = read_rules(&file, false)
+            .expect("the extension loads it")
+            .expect("the file exists");
         assert_eq!(
             raw,
             vec![json!({"match": {"title": "Caf\u{fffd}"}, "tile": "left"})]

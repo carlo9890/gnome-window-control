@@ -14,9 +14,9 @@ use std::io::IsTerminal;
 
 use serde_json::Value;
 
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::geometry::Rect;
-use crate::model::{self, Ctx};
+use crate::model::{self, Ctx, Window};
 use crate::table;
 
 const BOLD: &str = "\x1b[1m";
@@ -80,10 +80,8 @@ pub fn index(token: &str, label: &str) -> Result<i32> {
 /// against a shell that never replies at all.
 pub const CLIENT_GRACE_SECONDS: u64 = 5;
 
-/// Every option of any command that takes a value. A helper that takes one
-/// option out of an argument list skips the value of each of these, so a value
-/// is never read as an option name.
-pub const VALUE_OPTIONS: [&str; 14] = [
+/// Every option of any command that takes a value.
+const VALUE_OPTIONS: [&str; 14] = [
     "-c",
     "-t",
     "-s",
@@ -100,34 +98,26 @@ pub const VALUE_OPTIONS: [&str; 14] = [
     "--file",
 ];
 
+/// The arguments one word at a time: an option of `VALUE_OPTIONS` with its
+/// value, or a single argument. A value is so never read as an option name: a
+/// window whose title is literally `--json` is addressable with `-t --json`.
+pub fn words(mut args: &[String]) -> impl Iterator<Item = &[String]> {
+    std::iter::from_fn(move || {
+        let takes_value = VALUE_OPTIONS.contains(&args.first()?.as_str());
+        let (word, rest) = args.split_at(args.len().min(1 + usize::from(takes_value)));
+        args = rest;
+        Some(word)
+    })
+}
+
 /// Split one flag that may appear anywhere out of an argument list.
 ///
 /// The `<WINDOW>` slot shifts every positional after it, so a flag has to be
-/// removed before the selector is parsed, and `info` set the precedent that
-/// it is accepted on either side of the selector. The VALUE of an option in
-/// `VALUE_OPTIONS` is skipped: a window whose title is literally `--json` is
-/// still addressable with `-t --json`.
+/// removed before the selector is parsed; it is accepted on either side of the
+/// selector.
 pub fn take_flag(args: &[String], flag: &str) -> (bool, Vec<String>) {
-    let mut found = false;
-    let mut rest = Vec::with_capacity(args.len());
-    let mut index = 0;
-    while index < args.len() {
-        let arg = &args[index];
-        if VALUE_OPTIONS.contains(&arg.as_str()) {
-            rest.push(arg.clone());
-            if let Some(value) = args.get(index + 1) {
-                rest.push(value.clone());
-            }
-            index += 2;
-        } else if arg == flag {
-            found = true;
-            index += 1;
-        } else {
-            rest.push(arg.clone());
-            index += 1;
-        }
-    }
-    (found, rest)
+    let (flags, rest): (Vec<_>, Vec<_>) = words(args).partition(|word| word[0] == flag);
+    (!flags.is_empty(), rest.concat())
 }
 
 /// The monitor documents `ListMonitors` reports.
@@ -172,6 +162,16 @@ pub fn workarea_of(ctx: &mut Ctx, index: i32) -> Result<Rect> {
 
 pub fn not_found(id: u64) -> Fail {
     Fail::plain(format!("Window not found: {id}")).with_code(EXIT_NOT_FOUND)
+}
+
+/// Why an action on a window came back `false`: the window is gone, or the
+/// shell refused, for the reason `refusal` gives for the window as it is now.
+pub fn refused(ctx: &mut Ctx, id: u64, refusal: impl FnOnce(&Window) -> String) -> Fail {
+    ctx.invalidate_windows();
+    match ctx.window_by_id(id) {
+        Ok(window) => Fail::plain(refusal(&window)).with_code(EXIT_REFUSED),
+        Err(failure) => failure,
+    }
 }
 
 /// Parse the lone optional `--json` flag shared by several commands.

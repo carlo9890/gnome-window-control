@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //! Switching workspaces and moving a window between workspaces or monitors.
 
-use crate::commands::{index, report};
+use crate::commands::geometry::wait_until_still;
+use crate::commands::{index, refused, report};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::model::{self, Ctx};
 use crate::selector;
@@ -66,26 +67,17 @@ fn workspace_move_failure(ctx: &mut Ctx, id: u64, index: i32) -> Fail {
         ))
         .with_code(EXIT_NOT_FOUND);
     }
-    ctx.invalidate_windows();
-    // A missing window is already the not-found Fail; anything else (a
-    // timeout, a disabled extension) is reported as what it is rather than
-    // being folded into "not found".
-    let window = match ctx.window_by_id(id) {
-        Ok(window) => window,
-        Err(failure) => return failure,
-    };
-    if model::flag(&window, "is_on_all_workspaces") {
-        return Fail::plain(format!(
-            "Window {id} is on all workspaces, so it cannot be moved to workspace {index}. \
-             Mutter holds a window there when it is on a secondary monitor and \
-             workspaces-only-on-primary is set, which is the GNOME default."
-        ))
-        .with_code(EXIT_REFUSED);
-    }
-    Fail::plain(format!(
-        "Window {id} could not be moved to workspace {index}"
-    ))
-    .with_code(EXIT_REFUSED)
+    refused(ctx, id, |window| {
+        if model::flag(window, "is_on_all_workspaces") {
+            format!(
+                "Window {id} is on all workspaces, so it cannot be moved to workspace {index}. \
+                 Mutter holds a window there when it is on a secondary monitor and \
+                 workspaces-only-on-primary is set, which is the GNOME default."
+            )
+        } else {
+            format!("Window {id} could not be moved to workspace {index}")
+        }
+    })
 }
 
 /// Is `index` a workspace that exists? Unreadable state counts as "exists", so
@@ -107,6 +99,12 @@ pub fn move_to_monitor(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let id = selector::lookup(ctx, &selector)?;
 
     let ok = ctx.bus.call_bool("MoveToMonitor", &(id, index))?;
+    // A window that still has a new size to answer can arrive after the reply.
+    // `tile` and `place` resolve against the monitor the window is on, so one
+    // that follows this command must find it there.
+    if ok {
+        wait_until_still(ctx, id)?;
+    }
     report(ok, &format!("Window moved to monitor {index}"), || {
         Fail::plain(format!(
             "Window {id} not found or monitor {index} does not exist"

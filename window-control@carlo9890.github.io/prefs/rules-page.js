@@ -283,6 +283,7 @@ export class RulesEditor {
                 this._toast(`Cannot save ${RULES_FILE}: ${e.message}`);
             return;
         }
+        this._diskToast?.dismiss();
         this._readError = null;
         this._savedText = text;
         this._loadedText = text;
@@ -303,8 +304,11 @@ export class RulesEditor {
         // Compared as files, not by name: get_basename() throws for a name
         // that is not UTF-8.
         try {
-            this._fileWatch.start(this._file.get_parent(), file => {
-                if (file.equal(this._dropInDir))
+            const dir = this._file.get_parent();
+            this._fileWatch.start(dir, file => {
+                // The event of the watched folder itself reports that it was
+                // deleted, or made again with other files in it.
+                if (file.equal(this._dropInDir) || file.equal(dir))
                     this._watchDropIns();
                 else if (!file.equal(this._file))
                     return;
@@ -458,6 +462,9 @@ export class RulesEditor {
     }
 
     _toast(title) {
-        this._window.add_toast(new Adw.Toast({ title: GLib.markup_escape_text(title, -1) }));
+        // The disk toast has no timeout: a toast of normal priority would wait
+        // until the user closes it.
+        const priority = this._diskToast ? Adw.ToastPriority.HIGH : Adw.ToastPriority.NORMAL;
+        this._window.add_toast(new Adw.Toast({ title: GLib.markup_escape_text(title, -1), priority }));
     }
 }

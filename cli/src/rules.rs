@@ -50,30 +50,20 @@ pub const RULE_KEYS: [&str; 7] = [
     "overlay",
 ];
 
-/// Every `match` key, mapped to the selector kind it means.
-pub const MATCH_KEYS: [(&str, &str); 6] = [
-    ("class", "class"),
-    ("title", "title"),
-    ("substr", "substring"),
-    ("title_prefix", "prefix"),
-    ("title_suffix", "suffix"),
-    ("class_prefix", "class_prefix"),
+/// Every `match` key that is a window predicate, in the order the messages
+/// list them.
+const MATCH_KEYS: [&str; 6] = [
+    "class",
+    "title",
+    "substr",
+    "title_prefix",
+    "title_suffix",
+    "class_prefix",
 ];
 
 /// The `match` key that is a condition on the monitor rather than a window
 /// predicate.
 pub const MIN_WIDTH_KEY: &str = "min_width";
-
-/// The window predicate keys, as the "must name at least one of" message
-/// lists them.
-fn match_key_names() -> String {
-    MATCH_KEYS.map(|(key, _)| key).join(", ")
-}
-
-/// Every `match` key, as the "unknown key" message lists them.
-fn all_match_key_names() -> String {
-    format!("{}, {MIN_WIDTH_KEY}", match_key_names())
-}
 
 /// The logical width of a monitor from its width in mutter's stage
 /// coordinates: the stage is logical already in mutter's logical layout mode,
@@ -121,13 +111,11 @@ pub fn is_drop_in_name(name: &str) -> bool {
 
 pub const CENTER_AXES: [&str; 3] = ["horizontal", "vertical", "both"];
 
-/// One `match` predicate: a selector kind and the value it compares against.
+/// One `match` predicate: a key of `MATCH_KEYS` and the value it compares
+/// against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Match {
-    /// The rules.json key, one of `MATCH_KEYS`.
     pub key: String,
-    /// The predicate kind that key maps to.
-    pub kind: String,
     pub value: String,
 }
 
@@ -155,14 +143,14 @@ impl Rule {
     /// Does every predicate hold for this window? An empty match list is
     /// impossible -- validation refuses it -- so this is never vacuously true.
     pub fn matches_window(&self, wm_class: &str, title: &str) -> bool {
-        self.matches.iter().all(|m| match m.kind.as_str() {
+        self.matches.iter().all(|m| match m.key.as_str() {
             "class" => wm_class == m.value,
             "title" => title == m.value,
-            "substring" => title.contains(&m.value),
-            "prefix" => title.starts_with(&m.value),
-            "suffix" => title.ends_with(&m.value),
+            "substr" => title.contains(&m.value),
+            "title_prefix" => title.starts_with(&m.value),
+            "title_suffix" => title.ends_with(&m.value),
             "class_prefix" => wm_class.starts_with(&m.value),
-            _ => false,
+            key => unreachable!("compile_rule refuses the match key {key}"),
         })
     }
 
@@ -192,29 +180,16 @@ impl Rule {
 ///
 /// Only integer-valued numbers can produce a valid token: every other shape
 /// fails the `^[1-9][0-9]*$` and `^-?[0-9]+$` grammars in both languages, so
-/// the fallbacks need only be unambiguously invalid, not byte-identical to V8.
+/// the fallback need only be unambiguously invalid, not byte-identical to V8.
 fn js_string(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => {
-            if let Some(int) = number.as_i64() {
-                return int.to_string();
-            }
-            match number.as_f64() {
-                // JSON's 800.0 parses to the same JS number as 800, and
-                // String() renders it "800". serde_json would say "800.0".
-                Some(float) if float.fract() == 0.0 && float.abs() < 1e21 => {
-                    format!("{}", float as i64)
-                }
-                _ => number.to_string(),
-            }
-        }
-        Value::Bool(true) => "true".to_string(),
-        Value::Bool(false) => "false".to_string(),
-        Value::Null => "null".to_string(),
-        Value::Array(_) => "[array]".to_string(),
-        Value::Object(_) => "[object Object]".to_string(),
+    // JSON's 800.0 parses to the same JS number as 800, and String() renders
+    // it "800". serde_json would say "800.0".
+    if let Some(number) = value.as_f64().filter(|number| number.fract() == 0.0) {
+        return (number as i64).to_string();
     }
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), String::from)
 }
 
 fn place_usage(label: &str) -> String {
@@ -301,13 +276,13 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
             );
             continue;
         }
-        let Some((_, kind)) = MATCH_KEYS.iter().find(|(name, _)| name == key) else {
+        if !MATCH_KEYS.contains(&key.as_str()) {
             return Err(format!(
-                "{label}.match.{}: unknown key (use {})",
+                "{label}.match.{}: unknown key (use {}, {MIN_WIDTH_KEY})",
                 sanitize(key),
-                all_match_key_names()
+                MATCH_KEYS.join(", ")
             ));
-        };
+        }
         let Some(text) = value.as_str() else {
             return Err(format!("{label}.match.{key}: must be a string"));
         };
@@ -316,38 +291,30 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
         }
         matches.push(Match {
             key: key.clone(),
-            kind: (*kind).to_string(),
             value: text.to_string(),
         });
     }
     if matches.is_empty() {
         return Err(format!(
             "{label}.match: must name at least one of {}",
-            match_key_names()
+            MATCH_KEYS.join(", ")
         ));
     }
 
-    let present: Vec<&str> = ["place", "tile", "center"]
+    let actions = ["place", "tile", "center"]
         .into_iter()
-        .filter(|key| rule.contains_key(*key))
-        .collect();
-    if present.len() > 1 {
+        .filter(|key| rule.contains_key(*key));
+    if actions.count() > 1 {
         return Err(format!(
             "{label}: place, tile and center are mutually exclusive"
         ));
     }
 
     let action = if let Some(place) = rule.get("place") {
-        let tokens = place
-            .as_array()
-            .filter(|items| items.len() == 4)
-            .ok_or_else(|| format!("{label}.place: must be [X, Y, WIDTH, HEIGHT]"))?;
-        let tokens: [String; 4] = [
-            js_string(&tokens[0]),
-            js_string(&tokens[1]),
-            js_string(&tokens[2]),
-            js_string(&tokens[3]),
-        ];
+        let Some([x, y, width, height]) = place.as_array().map(Vec::as_slice) else {
+            return Err(format!("{label}.place: must be [X, Y, WIDTH, HEIGHT]"));
+        };
+        let tokens = [x, y, width, height].map(js_string);
         let refs = tokens.each_ref().map(String::as_str);
         // Resolved against the probe workarea, not merely pattern-matched, so
         // a percentage that cannot produce a pixel is caught here too.
@@ -360,7 +327,7 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
             .ok_or_else(|| {
                 format!(
                     "{label}.tile: must be one of {}",
-                    geometry::TILE_POSITIONS.join(", ")
+                    geometry::TILES.map(|(name, _)| name).join(", ")
                 )
             })?;
         Some(Action::Tile(position.to_string()))
@@ -440,16 +407,13 @@ mod tests {
     }
 
     fn place_rule(tokens: &Value) -> Rule {
-        let tokens: Vec<String> = tokens.as_array().unwrap().iter().map(js_string).collect();
+        let [x, y, width, height] = tokens.as_array().unwrap().as_slice() else {
+            panic!("four tokens: {tokens}");
+        };
         Rule {
             matches: vec![],
             min_width: None,
-            action: Some(Action::Place([
-                tokens[0].clone(),
-                tokens[1].clone(),
-                tokens[2].clone(),
-                tokens[3].clone(),
-            ])),
+            action: Some(Action::Place([x, y, width, height].map(js_string))),
             workspace: None,
             monitor: None,
             overlay: false,
@@ -538,14 +502,17 @@ mod tests {
         let vectors = vectors();
         for case in vectors["match"]["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
-            let kind = case["kind"].as_str().unwrap();
-            if kind == "pid" {
-                continue;
-            }
+            // The vectors name the kinds of matchPredicate in rules-format.js.
+            let key = match case["kind"].as_str().unwrap() {
+                "pid" => continue,
+                "substring" => "substr",
+                "prefix" => "title_prefix",
+                "suffix" => "title_suffix",
+                kind => kind,
+            };
             let rule = Rule {
                 matches: vec![Match {
-                    key: kind.to_string(),
-                    kind: kind.to_string(),
+                    key: key.to_string(),
                     value: case["value"].as_str().unwrap().to_string(),
                 }],
                 min_width: None,

@@ -13,56 +13,49 @@ use crate::commands::CLIENT_GRACE_SECONDS;
 use crate::fail::{Fail, Result, EXIT_TIMEOUT};
 use crate::geometry::is_positive_integer;
 use crate::model::Ctx;
-use crate::selector;
+use crate::selector::{self, Kind};
 
 const USAGE: &str =
     "Usage: wctl wait -c <CLASS> | -t <TITLE> | -s <SUBSTR> | -p <PID> [--timeout <SECONDS>]";
 
 pub fn wait(ctx: &mut Ctx, args: &[String]) -> Result<()> {
-    let mut kind: Option<selector::Kind> = None;
-    let mut value = String::new();
-    let mut timeout = "10".to_string();
+    let mut wanted: Option<(Kind, &str)> = None;
+    let mut timeout = "10";
 
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        match arg {
-            "-c" | "-t" | "-s" | "-p" => {
-                if args.len() - index < 2 {
-                    return Err(Fail::error(format!("Option {arg} requires an argument")));
-                }
-                if kind.is_some() {
-                    return Err(Fail::error(USAGE));
-                }
-                kind = Some(selector::kind_for_option(arg)?);
-                value = args[index + 1].clone();
-                index += 2;
-            }
-            "--timeout" => {
-                if args.len() - index < 2 {
-                    return Err(Fail::error("Option --timeout requires a value"));
-                }
-                timeout = args[index + 1].clone();
-                index += 2;
-            }
-            _ => return Err(Fail::error(USAGE)),
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--timeout" {
+            let Some(value) = args.next() else {
+                return Err(Fail::error("Option --timeout requires a value"));
+            };
+            timeout = value;
+            continue;
+        }
+        let Some(kind) = selector::kind_for_option(arg) else {
+            return Err(Fail::error(USAGE));
+        };
+        let Some(value) = args.next() else {
+            return Err(Fail::error(format!("Option {arg} requires an argument")));
+        };
+        if wanted.replace((kind, value)).is_some() {
+            return Err(Fail::error(USAGE));
         }
     }
 
-    let Some(kind) = kind else {
+    let Some((kind, value)) = wanted else {
         return Err(Fail::error(USAGE));
     };
     // The extension validates these too, but a bad value reported from here
     // costs no bus call, and an impossible PID would otherwise block for the
     // whole timeout before being reported as "timed out".
-    selector::validate_value(kind, &value)?;
+    selector::validate_value(kind, value)?;
 
-    let seconds = parse_timeout(&timeout)?;
+    let seconds = parse_timeout(timeout)?;
     let client_bound = Duration::from_secs(seconds as u64 + CLIENT_GRACE_SECONDS);
 
     let id = ctx
         .bus
-        .wait_for_window(kind.name(), &value, seconds * 1000, client_bound)?;
+        .wait_for_window(kind.name(), value, seconds * 1000, client_bound)?;
 
     if id == 0 {
         return Err(Fail::error(format!(

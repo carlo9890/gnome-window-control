@@ -9,15 +9,18 @@ export const DBUS_INTERFACE_XML = `
     <!--
       One tuple per window: id, title, wm_class, wm_class_instance,
       sandboxed_app_id, is_focused, workspace index (-1 if on all), monitor
-      index, pid, Meta.WindowType value.
+      index, pid, Meta.WindowType value. While a request that puts the window
+      on another monitor waits for an answer of the window, the monitor is
+      that one, so a client computes the next frame on the right workarea.
     -->
     <method name="List">
       <arg type="a(tssssbiiii)" direction="out" name="windows"/>
     </method>
 
     <!--
-      A JSON array of one object per window. client_type is x11 for an
-      XWayland client, else wayland.
+      A JSON array of one object per window. monitor_index is the monitor
+      index of List, also when frame_rect is still on another one. client_type
+      is x11 for an XWayland client, else wayland.
     -->
     <method name="ListDetailed">
       <arg type="s" direction="out" name="windows_json"/>
@@ -63,8 +66,9 @@ export const DBUS_INTERFACE_XML = `
 
     <!--
       Hides the Activities overview, then focuses the window without raising
-      it. false also for a hidden window
-      (minimized, or on another workspace), which mutter does not focus.
+      it. false also for a hidden window, which mutter does not focus: one that
+      is minimized, transient for a minimized window, on another workspace, or
+      hidden while the desktop is shown.
     -->
     <method name="Focus">
       <arg type="t" direction="in" name="window_id"/>
@@ -295,7 +299,9 @@ export const DBUS_INTERFACE_XML = `
 
     <!--
       false also when the index does not exist, or when mutter holds the window
-      on all workspaces (see SetSticky).
+      on all workspaces (see SetSticky). When the window is on its way to the
+      primary monitor, the move waits for it and the reply is true. A newer
+      request that moves the window elsewhere drops the move.
     -->
     <method name="MoveToWorkspace">
       <arg type="t" direction="in" name="window_id"/>
@@ -329,9 +335,10 @@ export const DBUS_INTERFACE_XML = `
       Replies with the frame once size-changed and position-changed have been
       silent for quiet_ms (> 0) and the window has answered the new size or
       the restore that a geometry method, Maximize, Unmaximize, Fullscreen,
-      Unfullscreen, a rule or a shortcut asked of it (the extension waits at
-      most 2 s, or 1 s for the restore that a rule or a shortcut starts);
-      timeout_ms (>= quiet_ms) is when to give up.
+      Unfullscreen, MoveToMonitor, a rule or a shortcut asked of it (the
+      extension waits at most 2 s, or 1 s for the restore that a rule or a
+      shortcut starts, and 3 s for the one before a center rule); timeout_ms
+      (>= quiet_ms) is when to give up.
       A client outside the shell cannot do this: move_resize_frame() is
       asynchronous and get_frame_rect() read straight after it still returns
       the old rect. The quiet period is not a promise: a client can resize

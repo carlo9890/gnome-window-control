@@ -423,6 +423,8 @@ export class PopupSeparatorMenuItem {
         index: () => 0,
     };
 
+    let desktopShown = false;
+
     class FakeWindow extends Emitter {
         constructor({ id, wmClass, type = Meta.WindowType.NORMAL, maximizeFlags = 0 }) {
             super();
@@ -471,6 +473,16 @@ export class PopupSeparatorMenuItem {
         get_window_type() { return this.type; }
         is_hidden() { return this.hidden; }
         located_on_workspace() { return this.onActiveWorkspace; }
+
+        // As mutter: also false for a transient window of a minimized one, and
+        // while the desktop is shown.
+        showing_on_its_workspace() {
+            for (let win = this; win; win = win.transientFor) {
+                if (win.minimized)
+                    return false;
+            }
+            return !desktopShown;
+        }
         get_client_type() { return this.clientType; }
         is_fullscreen() { return this.fullscreen; }
         maximize() { this.maximizeFlags = Meta.MaximizeFlags.BOTH; }
@@ -512,6 +524,7 @@ export class PopupSeparatorMenuItem {
         change_workspace_by_index(index) { this.workspaceMoves = [...this.workspaceMoves ?? [], index]; }
         move_to_monitor(index) {
             this.monitorMoves = [...this.monitorMoves ?? [], index];
+            this.frame.x += monitors[index].x - monitors[this.monitor].x;
             this.monitor = index;
         }
 
@@ -543,6 +556,7 @@ export class PopupSeparatorMenuItem {
         get_n_monitors: () => monitors.length,
         get_monitor_geometry: index => monitors[index],
         get_monitor_scale: index => monitors[index].scale,
+        get_primary_monitor: () => 0,
         // The monitor the rectangle overlaps most, as mutter picks it, and
         // the primary (0 here) for a rectangle on no monitor.
         get_monitor_index_for_rect(rect) {
@@ -645,7 +659,7 @@ export class PopupSeparatorMenuItem {
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const {
-        ANSWER_WAIT_MS, SourceSet, WindowPlacer,
+        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
     } = await import(`file://${EXT}/window-helpers.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
@@ -665,8 +679,8 @@ export class PopupSeparatorMenuItem {
     }
 
     // An exported service, on a fake export: nothing here may reach a bus.
-    function startService(placer = new WindowPlacer()) {
-        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer);
+    function startService(placer = new WindowPlacer(), rules = { isOverlay: () => false }) {
+        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, rules);
         service._dbusImpl = { export() {}, unexport() {} };
         service.export();
         return service;
@@ -795,7 +809,7 @@ export class PopupSeparatorMenuItem {
         const parent = createWindow({ id: 14, wmClass: 'P' });
         parent.minimized = true;
         const transient = createWindow({ id: 15, wmClass: 'T' });
-        transient.get_transient_for = () => parent;
+        transient.transientFor = parent;
         const service = startService();
         const shown = () => Object.fromEntries(JSON.parse(service.ListDetailed())
             .map(doc => [doc.id, doc.has_been_shown]));
@@ -807,6 +821,10 @@ export class PopupSeparatorMenuItem {
             shown()[12] === false, JSON.stringify(shown()));
         check('a window hidden because its parent is minimized has been shown',
             shown()[15] === true, JSON.stringify(shown()));
+        desktopShown = true;
+        check('a window hidden because the desktop is shown has been shown',
+            shown()[12] === true, JSON.stringify(shown()));
+        desktopShown = false;
         check('a window created while no wait runs keeps only a first-show watch',
             created.handlerCount() === 2, `${created.handlerCount()} handler(s)`);
         const wait = invocation();
@@ -846,7 +864,98 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(types));
         check('ListDetailed reports an XWayland client as x11', types[17] === 'x11',
             JSON.stringify(types));
+        createWindow({ id: 18, wmClass: 'D', type: Meta.WindowType.DIALOG });
+        const listed = JSON.stringify(JSON.parse(service.ListDetailed())
+            .map(doc => [doc.id, doc.window_type, doc.window_type_name]));
+        check('ListDetailed lists normal windows only, with their type',
+            listed === '[[16,0,"normal"],[17,0,"normal"]]', listed);
         service.unexport();
+        windows.length = 0;
+    }
+
+    // -- WaitForWindow and has_been_shown: an X11 window ---------------------------
+    //
+    // An X11 window is not hidden when it is created. Mutter places it later,
+    // and its actor then draws the first frame; with its own title bar it emits
+    // no 'shown'. One that opens minimized or on another workspace is hidden
+    // instead and draws nothing. Mutter places it once it has its surface, which
+    // a minimized one can lack.
+
+    {
+        const service = startService();
+        const x11Window = (id, wmClass) => {
+            const win = new FakeWindow({ id, wmClass });
+            Object.assign(win, { clientType: Meta.WindowClientType.X11, hidden: false, actor: new Emitter() });
+            win.actor.get_texture = () => win.surface;
+            windows.push(win);
+            display.emit('window-created', win);
+            return win;
+        };
+        const shown = win => JSON.parse(service.ListDetailed()).find(doc => doc.id === win.id).has_been_shown;
+        const wait = invocation();
+        service.WaitForWindowAsync(['class', 'xwait', 5000], wait);
+        const waited = x11Window(90, 'xwait');
+        waited.emit('position-changed');
+        check('a wait does not reply for an X11 window before its first frame', wait.reply === null, showReply(wait));
+        check('an X11 window has not been shown before its first frame', shown(waited) === false);
+        waited.actor.emit('first-frame');
+        check('a wait replies for an X11 window at its first frame', showReply(wait) === '{"value":[90]}',
+            showReply(wait));
+        check('a shown X11 window keeps no handler', waited.handlerCount() === 0 && waited.actor.handlerCount() === 0,
+            `${waited.handlerCount()} on the window, ${waited.actor.handlerCount()} on the actor`);
+
+        // GNOME Shell hides the group of the window actors while the screen is
+        // locked or the overview is open, and no window then draws a frame.
+        const waitUndrawn = invocation();
+        service.WaitForWindowAsync(['class', 'xlock', 5000], waitUndrawn);
+        const undrawn = x11Window(95, 'xlock');
+        undrawn.actor.mapped = true;
+        undrawn.actor.emit('show');
+        check('a wait does not reply for an X11 window that is about to draw its first frame',
+            waitUndrawn.reply === null, showReply(waitUndrawn));
+        undrawn.actor.mapped = false;
+        undrawn.actor.emit('show');
+        check('a wait replies for an X11 window that mutter has placed and GNOME Shell does not draw',
+            showReply(waitUndrawn) === '{"value":[95]}' && undrawn.actor.handlerCount() === 0, showReply(waitUndrawn));
+
+        const minimized = x11Window(91, 'xmin');
+        minimized.actor.emit('first-frame');
+        minimized.minimize();
+        const waitMinimized = invocation();
+        service.WaitForWindowAsync(['class', 'xmin', 5000], waitMinimized);
+        check('a wait finds an X11 window that was minimized before any call saw it',
+            showReply(waitMinimized) === '{"value":[91]}', showReply(waitMinimized));
+
+        const waitElsewhere = invocation();
+        service.WaitForWindowAsync(['class', 'xelse', 5000], waitElsewhere);
+        const elsewhere = x11Window(92, 'xelse');
+        elsewhere.onActiveWorkspace = false;
+        display.emit('window-visibility-updated');
+        check('a wait does not reply for an X11 window on another workspace before mutter hides it',
+            waitElsewhere.reply === null, showReply(waitElsewhere));
+        elsewhere.hidden = true;
+        display.emit('window-visibility-updated');
+        check('a wait does not reply for a hidden X11 window without a surface',
+            waitElsewhere.reply === null, showReply(waitElsewhere));
+        elsewhere.surface = {};
+        display.emit('window-visibility-updated');
+        check('a wait replies for an X11 window that mutter placed on another workspace',
+            showReply(waitElsewhere) === '{"value":[92]}', showReply(waitElsewhere));
+
+        const waitIconic = invocation();
+        service.WaitForWindowAsync(['class', 'xicon', 5000], waitIconic);
+        const iconic = x11Window(93, 'xicon');
+        iconic.minimize();
+        display.emit('window-visibility-updated');
+        check('a wait replies for an X11 window that opens minimized', showReply(waitIconic) === '{"value":[93]}',
+            showReply(waitIconic));
+
+        const pending = x11Window(94, 'xpending');
+        service.unexport();
+        check('unexport() leaves no handler on an X11 window',
+            pending.handlerCount() === 0 && pending.actor.handlerCount() === 0 && display.handlerCount() === 0,
+            `${pending.handlerCount()} on the window, ${pending.actor.handlerCount()} on the actor, ` +
+            `${display.handlerCount()} on the display`);
         windows.length = 0;
     }
 
@@ -883,6 +992,18 @@ export class PopupSeparatorMenuItem {
         check('Focus hides the overview before it focuses the window',
             focused === true && overviewAtFocus === false && !Main.overview.visible,
             `ok ${focused}, overview at focus ${overviewAtFocus}, after ${Main.overview.visible}`);
+
+        // Mutter focuses no window that it does not show.
+        let focusCalls = 0;
+        win.focus = () => focusCalls++;
+        win.transientFor = createWindow({ id: 19, wmClass: 'P' });
+        win.transientFor.minimized = true;
+        check('Focus reports false for a window whose parent is minimized', service.Focus(18) === false);
+        win.transientFor = null;
+        desktopShown = true;
+        check('Focus reports false while the desktop is shown', service.Focus(18) === false);
+        desktopShown = false;
+        check('Focus focuses no window that it refuses', focusCalls === 0, `${focusCalls} call(s)`);
         service.unexport();
         windows.length = 0;
     }
@@ -1192,7 +1313,7 @@ export class PopupSeparatorMenuItem {
         win.map();
         await sleep(100);
         check('a maximized window under a rule waits for its unmaximize',
-            placer._pending.has(win) && win.moves.length === 0, JSON.stringify(win.moves));
+            placer.awaitsAnswer(win) && win.moves.length === 0, JSON.stringify(win.moves));
         rules._compile([{ label: 'rules.json', text: '[]' }]);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('a load to no rules lets the pending unmaximize wait place the window',
@@ -1212,7 +1333,7 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
-    // -- WindowPlacer.destroy() while an UnmaximizeWait is pending ---------------
+    // -- WindowPlacer.destroy() while a restore is pending ---------------
 
     {
         const placer = new WindowPlacer();
@@ -1220,20 +1341,20 @@ export class PopupSeparatorMenuItem {
         keybindings.enable(SETTINGS);
         const win = createWindow({ id: 8, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
         win.map();
-        keybindings._tile('tile-left', win, 'left');
-        const wait = placer._pending.get(win)?.wait;
-        check('a maximized window gets an UnmaximizeWait', wait !== undefined && win.handlerCount() > 0,
+        keybindings.tileWindow('tile-left', win);
+        const wait = placer._answers.get(win);
+        check('a shortcut on a maximized window waits for its restore', wait !== undefined && win.handlerCount() > 0,
             `${win.handlerCount()} handler(s)`);
-        const waitSources = [...(wait?._sources._ids ?? [])];
-        check('an UnmaximizeWait starts its timer', waitSources.length > 0, `${waitSources.length} source(s)`);
+        const waitSources = [wait?.timeoutId].filter(Boolean);
+        check('the wait for a restore starts its timer', waitSources.length > 0, `${waitSources.length} source(s)`);
         keybindings.disable();
         placer.destroy();
         check('destroy() leaves no handler on the window', win.handlerCount() === 0,
             `${win.handlerCount()} handler(s)`);
-        check('destroy() leaves no UnmaximizeWait source', !waitSources.some(sourceAlive),
+        check('destroy() leaves no source of a wait for a restore', !waitSources.some(sourceAlive),
             `${waitSources.filter(sourceAlive)}`);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
-        check('a cancelled UnmaximizeWait never places the window', win.moves.length === 0,
+        check('a cancelled wait for a restore never places the window', win.moves.length === 0,
             JSON.stringify(win.moves));
         windows.length = 0;
     }
@@ -1252,15 +1373,13 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 61, wmClass: 'flag' });
         win.map();
         await sleep(100);
         win.userOps = [];
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         service.MoveResizeAsync([61, 0, 0, 300, 300], invocation());
         service.ResizeAsync([61, 300, 300], invocation());
@@ -1450,11 +1569,14 @@ export class PopupSeparatorMenuItem {
 
         service.MoveResizeAsync([61, 0, 32, 480, 524], invocation());
         service.MoveAsync([61, 9, 9], invocation());
-        placer.dropHeldPositions(win);
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        service.MoveToMonitor(61, 1);
         win.answer();
         await sleep(50);
         check('a dropped waiting request does not run after the answer', last() === '[0,32,480,524]',
             JSON.stringify(win.moves));
+        win.monitor = 0;
+        monitors.pop();
 
         // WaitForGeometry: a frame the window has not answered is not settled,
         // so `wctl center` after `wctl resize` reads the size it lands at.
@@ -1546,7 +1668,7 @@ export class PopupSeparatorMenuItem {
         check('a second unanswered change starts the timer again', firstTimer !== 0 && !sourceAlive(firstTimer) &&
             sourceAlive(secondTimer), `${firstTimer} ${secondTimer}`);
         check('a second unanswered change keeps the held request',
-            placer.pendingMonitor(win) === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
+            placer._answers.get(win).held.monitor === 0 && last() !== '[5,5]', JSON.stringify(win.moves));
         win.answer();
         await sleep(50);
         check('the held request still waits after the first of two answers', last() !== '[5,5]',
@@ -1625,8 +1747,8 @@ export class PopupSeparatorMenuItem {
 
         // Mutter's own maximize shortcut does not pass through the extension.
         const tiled = slowWindow();
-        keybindings._tile('tile-left', tiled, 'left');
-        keybindings._tile('tile-right', tiled, 'right');
+        keybindings.tileWindow('tile-left', tiled);
+        keybindings.tileWindow('tile-right', tiled);
         tiled.maximizeFlags = Meta.MaximizeFlags.BOTH;
         tiled.answer();
         await sleep(50);
@@ -1648,8 +1770,8 @@ export class PopupSeparatorMenuItem {
 
         const restoring = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
         restoring.map();
-        keybindings._tile('tile-left', restoring, 'left');
-        const restorePending = placer._pending.has(restoring);
+        keybindings.tileWindow('tile-left', restoring);
+        const restorePending = placer.awaitsAnswer(restoring);
         service.Fullscreen(restoring.id);
         restoring.emit('size-changed');
         await sleep(50);
@@ -1659,7 +1781,7 @@ export class PopupSeparatorMenuItem {
         const newer = slowWindow();
         service.ResizeAsync([newer.id, 800, 600], invocation());
         newer.maximizeFlags = Meta.MaximizeFlags.BOTH;
-        keybindings._tile('tile-left', newer, 'left');
+        keybindings.tileWindow('tile-left', newer);
         newer.answer();
         await sleep(50);
         newer.emit('size-changed');   // the restore lands
@@ -1690,8 +1812,16 @@ export class PopupSeparatorMenuItem {
     // Seen in GNOME Shell 46: a Move after a Maximize and an Unmaximize with
     // no pause ran on the answer to the Maximize, and the answer to the
     // Unmaximize then undid it. An answer that changes the position and the
-    // size emits both signals and counts once. When an answer does not come,
-    // the request runs ANSWER_WAIT_MS after the newest change.
+    // size emits both signals and counts once. An answer that leaves the frame
+    // as it is emits none, and one commit can answer several changes, so after
+    // an answer the request waits only NEXT_ANSWER_WAIT_MS longer than the time
+    // between the two changes.
+    // A change of the focus while the window owes an answer adds one: mutter
+    // sends the window its last frame again, and in GNOME Shell 46 and 50 the
+    // answer to that undid a Move made after an Unmaximize and an Activate.
+    // A change of the workspace adds one when more than one answer is to come:
+    // seen in both, for a maximized window that reached another monitor with
+    // the first answer, before the answer to its restore.
 
     {
         windows.length = 0;
@@ -1742,10 +1872,82 @@ export class PopupSeparatorMenuItem {
         service.Unmaximize(120);
         service.MoveAsync([120, 10, 20], invocation());
         await answer();
-        await sleep(ANSWER_WAIT_MS + 300);
-        check('a request runs after ANSWER_WAIT_MS when one of two answers does not come',
+        check('a request waits for the second of two answers', JSON.stringify(win.moves.at(-1)) !== '[10,20]',
+            JSON.stringify(win.moves));
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('a request runs NEXT_ANSWER_WAIT_MS after the first of two answers when the second does not come',
             JSON.stringify(win.moves.at(-1)) === '[10,20]' && win.handlerCount() === 0,
             `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // A client that needs 500 ms for each answer.
+        service.Fullscreen(120);
+        await sleep(400);
+        service.Unfullscreen(120);
+        service.MoveAsync([120, 50, 60], invocation());
+        await sleep(100);
+        await answer();
+        await sleep(NEXT_ANSWER_WAIT_MS + 50);
+        check('a request waits for an answer that comes as late after its change as the one before it',
+            JSON.stringify(win.moves.at(-1)) === '[10,20]', JSON.stringify(win.moves));
+        await answer();
+        check('the request runs after that answer', JSON.stringify(win.moves.at(-1)) === '[50,60]' &&
+            win.handlerCount() === 0, `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // The window did answer, so what runs then waits for its own answer.
+        service.Fullscreen(120);
+        service.Unfullscreen(120);
+        service.MoveResizeAsync([120, 0, 0, 480, 1080], invocation());
+        await answer();
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('a frame that runs after a missing second answer waits for its own answer',
+            JSON.stringify(win.moves.at(-1)) === '[0,0,480,1080]' && placer.awaitsAnswer(win),
+            JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        service.Unmaximize(120);
+        win.emit('notify::appears-focused');
+        service.MoveAsync([120, 300, 200], invocation());
+        await answer();
+        check('a Move after an Unmaximize and a focus change waits past the answer to the Unmaximize',
+            JSON.stringify(win.moves.at(-1)) === '[0,0,480,1080]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the focus change',
+            JSON.stringify(win.moves.at(-1)) === '[300,200]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        service.Maximize(120);
+        service.Unmaximize(120);
+        win.emit('workspace-changed');
+        service.MoveAsync([120, 310, 210], invocation());
+        await answer();
+        await answer();
+        check('a Move waits past the answers to two changes when the window changed its workspace between them',
+            JSON.stringify(win.moves.at(-1)) === '[300,200]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the change of the workspace',
+            JSON.stringify(win.moves.at(-1)) === '[310,210]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        win.stick = () => win.emit('workspace-changed');
+        service.Unmaximize(120);
+        service.SetSticky(120, true);
+        service.MoveAsync([120, 320, 220], invocation());
+        await answer();
+        check('a Move after an Unmaximize and a SetSticky waits past the answer to the Unmaximize',
+            JSON.stringify(win.moves.at(-1)) === '[310,210]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the SetSticky',
+            JSON.stringify(win.moves.at(-1)) === '[320,220]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+        service.Unfullscreen(120);
+        service.Fullscreen(120);
+        win.emit('workspace-changed');
+        service.Unfullscreen(120);
+        await answer();
+        await answer();
+        check('a change of the workspace with one answer to come adds none', !placer.awaitsAnswer(win));
 
         // destroy() with two answers outstanding, one of them just counted
         // for the next idle.
@@ -1759,9 +1961,205 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
             win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
-            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[10,20]',
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[320,220]',
             `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
         service.unexport();
+        windows.length = 0;
+    }
+
+    // -- WindowPlacer: a shortcut's restore among other changes -----------------
+    //
+    // The restore a shortcut starts counts in the same order as the changes the
+    // D-Bus methods make, so the newest request wins. A restore can get no
+    // answer, when the restored size is the maximized one; the window still
+    // answers the placement that runs then, and what follows waits for it.
+
+    {
+        windows.length = 0;
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const keybindings = new WindowKeybindings(placer, () => {});
+        const win = createWindow({ id: 140, wmClass: 'newest' });
+        win.map();
+        win.answersLate = true;
+
+        service.Maximize(140);
+        keybindings.tileWindow('tile-left', win);
+        const accepted = service.Maximize(140);
+        for (let answers = 0; answers < 3; answers++) {
+            win.emit('size-changed');
+            await sleep(50);
+        }
+        check('a Maximize after a shortcut on a window that has not answered an earlier Maximize wins',
+            accepted && win.maximizeFlags === Meta.MaximizeFlags.BOTH && win.moves.length === 0 &&
+            !placer.awaitsAnswer(win), `flags ${win.maximizeFlags}, ${JSON.stringify(win.moves)}`);
+
+        keybindings.tileWindow('tile-left', win);
+        await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
+        service.MoveAsync([140, 5, 6], invocation());
+        check('a Move waits for the answer to a tile that ran after an unanswered restore',
+            JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+        check('the Move runs after the answer to the tile', JSON.stringify(win.moves.at(-1)) === '[5,6]',
+            JSON.stringify(win.moves));
+
+        service.unexport();
+        placer.destroy();
+        windows.length = 0;
+    }
+
+    // -- WindowPlacer: a move to a monitor while an answer is outstanding -------
+    //
+    // The late answer to an older request sets that request's position. Seen in
+    // GNOME Shell 46 and 50: a MoveToMonitor after an Unmaximize and a Resize,
+    // or after a Maximize and an Unmaximize, was undone by it. So the move
+    // waits, and runs before the other held requests. The maximize and the
+    // fullscreen state are no newer place for the window, so it runs then too.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const keybindings = new WindowKeybindings(placer, () => {});
+        const win = createWindow({ id: 130, wmClass: 'monitor', maximizeFlags: Meta.MaximizeFlags.BOTH });
+        win.map();
+        win.answersLate = true;
+        const answer = async () => {
+            win.emit('size-changed');
+            await sleep(50);
+        };
+        const show = () => `monitor moves ${JSON.stringify(win.monitorMoves)}, moves ${JSON.stringify(win.moves)}, ` +
+            `flags ${win.maximizeFlags}`;
+        const reset = () => {
+            win.monitor = 0;
+            win.monitorMoves = undefined;
+            win.moves.length = 0;
+            win.frame = { x: 10, y: 10, width: 400, height: 300 };
+        };
+
+        service.Unmaximize(130);
+        service.ResizeAsync([130, 640, 480], invocation());
+        const accepted = service.MoveToMonitor(130, 1);
+        check('MoveToMonitor before the answer to an Unmaximize waits for it',
+            accepted && win.monitorMoves === undefined, show());
+        await answer();
+        check('the move to the monitor runs after the answer, before the held Resize',
+            JSON.stringify(win.monitorMoves) === '[1]' && JSON.stringify(win.moves) === '[[1930,10,640,480]]', show());
+        await answer();
+        reset();
+
+        service.Maximize(130);
+        service.Unmaximize(130);
+        service.MoveToMonitor(130, 1);
+        await answer();
+        check('MoveToMonitor behind an Unmaximize does not run on the answer to an earlier Maximize',
+            win.monitorMoves === undefined, show());
+        await answer();
+        check('the move to the monitor runs after the answer to the Unmaximize',
+            JSON.stringify(win.monitorMoves) === '[1]' && !placer.awaitsAnswer(win), show());
+        reset();
+
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveToMonitor(130, 0);
+        await answer();
+        check('a second MoveToMonitor replaces the one that waits', JSON.stringify(win.monitorMoves) === '[0]', show());
+        reset();
+
+        // A shortcut made before the move has run tiles on the new monitor.
+        const workareaFor = workspace.get_work_area_for_monitor;
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        keybindings.tileWindow('tile-left', win);
+        // wctl computes a tile on the monitor that the service reports.
+        const reported = [service.List()[0][7], JSON.parse(service.ListDetailed())[0].monitor_index];
+        check('List and ListDetailed name the monitor a held request puts the window on',
+            win.monitor === 0 && JSON.stringify(reported) === '[1,1]', `${reported}, ${show()}`);
+        await answer();
+        check('a shortcut after a MoveToMonitor that waits tiles on the new monitor',
+            win.monitor === 1 && JSON.stringify(win.moves.at(-1)) === '[1920,0,480,1080]', show());
+        await answer();
+        workspace.get_work_area_for_monitor = workareaFor;
+        reset();
+
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.Maximize(130);
+        await answer();
+        await answer();
+        check('a held MoveToMonitor moves a window maximized since, and leaves it maximized',
+            JSON.stringify(win.monitorMoves) === '[1]' && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
+        reset();
+        win.maximizeFlags = 0;
+
+        // A newer frame or position on another monitor replaces the held move.
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveAsync([130, 100, 100], invocation());
+        await answer();
+        check('a Move to the old monitor replaces a held MoveToMonitor',
+            win.monitorMoves === undefined && JSON.stringify(win.moves.at(-1)) === '[100,100]', show());
+        reset();
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveResizeAsync([130, 100, 100, 700, 500], invocation());
+        service.Maximize(130);
+        await answer();
+        await answer();
+        check('a held MoveToMonitor that a MoveResize replaced does not run for a window maximized since',
+            win.monitorMoves === undefined && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
+        reset();
+
+        // A maximized window changes monitor only with its answer.
+        const moveAtOnce = win.move_to_monitor;
+        win.move_to_monitor = index => {
+            win.monitorMoves = [...win.monitorMoves ?? [], index];
+        };
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        service.MoveToMonitor(130, 1);
+        const sentTo = [service.List()[0][7], JSON.parse(service.ListDetailed())[0].monitor_index];
+        check('List and ListDetailed name the monitor of a move the window has not answered',
+            win.monitor === 0 && JSON.stringify(sentTo) === '[1,1]', `${sentTo}, ${show()}`);
+        keybindings.tileWindow('tile-left', win);
+        win.monitor = 1;
+        await answer();
+        await answer();
+        check('a shortcut before the answer to a MoveToMonitor tiles on the new monitor',
+            JSON.stringify(win.moves) === '[[1920,0,480,1080]]', show());
+        await answer();
+        workspace.get_work_area_for_monitor = workareaFor;
+        win.move_to_monitor = moveAtOnce;
+        reset();
+
+        // The monitor goes away while the requests for it wait: mutter aborts
+        // the shell for a move to a monitor it does not have.
+        const unplug = async (...calls) => {
+            service.ResizeAsync([130, 640, 480], invocation());
+            for (const [method, ...args] of calls)
+                service[method](...args);
+            const secondary = monitors.pop();
+            const monitor = JSON.parse(service.ListDetailed())[0].monitor_index;
+            await answer();
+            monitors.push(secondary);
+            const ran = JSON.stringify([monitor, win.monitorMoves ?? [], win.moves.slice(1)]);
+            await answer();
+            reset();
+            return ran;
+        };
+        let ran = await unplug(['MoveToMonitor', 130, 1], ['ResizeAsync', [130, 700, 500], invocation()]);
+        check('a held MoveToMonitor does not run when its monitor is gone, a Resize held with it does',
+            ran === '[0,[],[[10,10,700,500]]]', ran);
+        ran = await unplug(['MoveAsync', [130, 2000, 100], invocation()]);
+        check('a held Move does not run when its monitor is gone', ran === '[0,[],[]]', ran);
+        ran = await unplug(['MoveResizeAsync', [130, 2000, 100, 700, 500], invocation()]);
+        check('a held MoveResize does not run when its monitor is gone', ran === '[0,[],[]]', ran);
+
+        monitors.pop();
+        service.unexport();
+        placer.destroy();
         windows.length = 0;
     }
 
@@ -1785,9 +2183,7 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
@@ -1807,12 +2203,12 @@ export class PopupSeparatorMenuItem {
 
         maximize();
         service.applyRulesToAll(() => {});
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         let moves = await settle();
         check('a shortcut after apply-rules replaces the rule\'s pending placement', moves === LEFT, moves);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         moves = await settle();
         check('apply-rules after a shortcut replaces the shortcut\'s pending placement', moves === RIGHT, moves);
@@ -1827,16 +2223,16 @@ export class PopupSeparatorMenuItem {
             moves === '[[100,100,700,500]]' && moved.reply?.value === null, `${moves} ${showReply(moved)}`);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveAsync([60, 5, 6], invocation());
         moves = await settle();
         check('a Resize and a Move after a shortcut land after the shortcut\'s pending placement',
             moves === '[[0,0,480,1080],[5,6],[5,6,640,360]]', moves);
 
-        // A move to another monitor runs at once, outside the placer: the
-        // older pending placement must not put the window back after it, and
-        // a newer request must still wait for the restore in flight.
+        // A move to another monitor waits for the restore too: the older
+        // pending placement must not put the window back after it, and a newer
+        // request must still wait for the restore in flight.
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
@@ -1847,9 +2243,9 @@ export class PopupSeparatorMenuItem {
         const showMonitorMoves = () => `monitor moves ${JSON.stringify(win.monitorMoves)}`;
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         const movedToMonitor = service.MoveToMonitor(60, 1);
-        const waitKept = placer._pending.has(win);
+        const waitKept = placer.awaitsAnswer(win);
         moves = await settle();
         check('MoveToMonitor drops the shortcut\'s pending placement, and its wait for the restore stays',
             movedToMonitor && waitKept && JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]',
@@ -1857,7 +2253,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveToMonitor(60, 1);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         const earlyMoves = JSON.stringify(win.moves);
@@ -1867,7 +2263,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveToMonitor(60, 0);
         moves = await settle();
         check('MoveToMonitor to the window\'s own monitor keeps the pending placement for that monitor',
@@ -1875,7 +2271,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.MoveToMonitor(60, 0);
         moves = await settle();
@@ -1886,7 +2282,7 @@ export class PopupSeparatorMenuItem {
         // A Resize puts the window on no monitor, so it outlives the request
         // that the move drops, and runs where the window is then.
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveToMonitor(60, 0);
@@ -1897,17 +2293,17 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.ResizeAsync([60, 800, 450], invocation());
         service.MoveToMonitor(60, 1);
         moves = await settle();
         check('MoveToMonitor to another monitor keeps the Resize made after a shortcut it drops',
-            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[0,0,800,450]]',
+            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[1920,0,800,450]]',
             `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.ResizeAsync([60, 640, 360], invocation());
         service.MoveToMonitor(60, 1);
@@ -1918,7 +2314,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.MoveResizeAsync([60, 2000, 100, 800, 600], invocation());
         service.MoveAsync([60, 5, 6], invocation());
         service.MoveToMonitor(60, 0);
@@ -1958,7 +2354,7 @@ export class PopupSeparatorMenuItem {
 
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         moves = await settle();
         check('a rule\'s monitor drops the shortcut\'s pending placement',
@@ -1967,7 +2363,7 @@ export class PopupSeparatorMenuItem {
 
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.applyRulesToAll(() => {});
         const earlyRuleMoves = JSON.stringify(win.moves);
         moves = await settle();
@@ -1980,15 +2376,15 @@ export class PopupSeparatorMenuItem {
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;   // maximized again before the restore landed
-        keybindings._tile('tile-right', win, 'right');
+        keybindings.tileWindow('tile-right', win);
         moves = await settle();
         check('a window maximized again while its restore is pending is restored again',
             win.maximizeFlags === 0 && moves === RIGHT, `flags ${win.maximizeFlags}, ${moves}`);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         win.maximizeFlags = Meta.MaximizeFlags.BOTH;   // maximized again, and nothing newer
         moves = await settle();
         check('a window maximized again while its restore is pending stays maximized',
@@ -2008,7 +2404,7 @@ export class PopupSeparatorMenuItem {
             return ran;
         };
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.Fullscreen(60);
         service.Unfullscreen(60);
         service.MoveResizeAsync([60, 100, 100, 700, 500], invocation());
@@ -2018,15 +2414,15 @@ export class PopupSeparatorMenuItem {
             moves === '[[100,100,700,500],[5,6]]' && !placer.awaitsAnswer(win), moves);
 
         maximize();
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         service.Maximize(60);
-        keybindings._tile('tile-right', win, 'right');
+        keybindings.tileWindow('tile-right', win);
         service.Unmaximize(60);
         moves = await answerAll();
         check('a shortcut on a window maximized again by Maximize replaces the placement of the spent restore',
             moves === RIGHT && !placer.awaitsAnswer(win), moves);
 
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         check('a request with no restore pending runs at once', JSON.stringify(win.moves) === LEFT,
             JSON.stringify(win.moves));
 
@@ -2049,9 +2445,7 @@ export class PopupSeparatorMenuItem {
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
         const win = createWindow({ id: 110, wmClass: 'full' });
         win.map();
@@ -2074,8 +2468,8 @@ export class PopupSeparatorMenuItem {
             `${calls.map(showReply).join(' ')} moves ${JSON.stringify(win.moves)}`);
 
         win.moves.length = 0;
-        keybindings._tile('tile-left', win, 'left');
-        keybindings._cycleWide(win);
+        keybindings.tileWindow('tile-left', win);
+        keybindings.tileWindow('cycle-wide', win);
         check('a shortcut leaves a fullscreen window alone', win.moves.length === 0 && !placer.awaitsAnswer(win),
             JSON.stringify(win.moves));
 
@@ -2104,7 +2498,7 @@ export class PopupSeparatorMenuItem {
         win.emit('size-changed');   // the restored frame lands
         await sleep(50);
         win.moves.length = 0;
-        keybindings._tile('tile-left', win, 'left');
+        keybindings.tileWindow('tile-left', win);
         check('a shortcut tiles the window again once it has left fullscreen',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]', JSON.stringify(win.moves));
 
@@ -2332,8 +2726,8 @@ export class PopupSeparatorMenuItem {
             // until the unmaximize lands; disable() must cancel it.
             const maximized = createWindow({ id: 90, wmClass: 'K', maximizeFlags: Meta.MaximizeFlags.BOTH });
             maximized.map();
-            extension._keybindings._tile('tile-left', maximized, 'left');
-            const pendingSources = [...(extension._placer._pending.get(maximized)?.wait?._sources._ids ?? [])];
+            extension._keybindings.tileWindow('tile-left', maximized);
+            const pendingSources = [extension._placer._answers.get(maximized)?.timeoutId].filter(Boolean);
             check('a shortcut on a maximized window leaves a placement pending', pendingSources.length > 0,
                 `${pendingSources.length} source(s)`);
             // Each owner clears its own SourceSet in its own teardown: a source
@@ -2356,7 +2750,7 @@ export class PopupSeparatorMenuItem {
             check('disable() leaves no shortcut', adds() === 0, `${adds()} bound`);
             check('disable() leaves no handler on a window with a pending placement',
                 maximized.handlerCount() === 0, `${maximized.handlerCount()} handler(s)`);
-            check('extension disable() ends the UnmaximizeWait sources', !pendingSources.some(sourceAlive),
+            check('extension disable() ends the sources of a wait for a restore', !pendingSources.some(sourceAlive),
                 `${pendingSources.filter(sourceAlive)}`);
             await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
             check('a placement cancelled by disable() never lands', maximized.moves.length === 0,
@@ -2554,7 +2948,7 @@ export class PopupSeparatorMenuItem {
             // windows.
             let applied = 0;
             let matched = 3;
-            extension._service.applyRules = () => {
+            extension._rules.applyRules = () => {
                 applied++;
                 return matched;
             };
@@ -3139,8 +3533,7 @@ export class PopupSeparatorMenuItem {
         check('a load with the overlay rule takes the open windows again',
             isOverlay(open) && isOverlay(pinned));
 
-        const service = startService();
-        service.isOverlay = win => rules.isOverlay(win);
+        const service = startService(new WindowPlacer(), rules);
         const documents = JSON.parse(service.ListDetailed());
         const overlayFlag = id => documents.find(document => document.id === id)?.is_overlay;
         check('ListDetailed reports is_overlay', overlayFlag(open.id) === true &&
@@ -3203,7 +3596,8 @@ export class PopupSeparatorMenuItem {
             { match: { class: 'docked', min_width: 3000 }, monitor: 1, tile: 'left' },
             { match: { class: 'docked' }, tile: 'right' },
         ]));
-        const rules = new WindowRules(new WindowPlacer());
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -3223,6 +3617,20 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(wide.moves));
         check("min_width: the rule's own monitor is the one tested",
             JSON.stringify(docked.moves) === LEFT, JSON.stringify(docked.moves));
+
+        const moving = createWindow({ id: 36, wmClass: 'term' });
+        moving.map();
+        await sleep(200);
+        moving.answersLate = true;
+        moving.moves.length = 0;
+        placer.resize(moving, 640, 480);
+        placer.moveToMonitor(moving, 1);
+        rules.applyRules(moving, () => false);
+        moving.answer();
+        await sleep(50);
+        check('min_width: the monitor a held move puts the window on is the one tested',
+            JSON.stringify(moving.moves.at(-1)) === '[1440,0,480,1080]', JSON.stringify(moving.moves));
+        placer.destroy();
 
         monitors.pop();
         const undocked = createWindow({ id: 33, wmClass: 'docked' });
@@ -3343,6 +3751,300 @@ export class PopupSeparatorMenuItem {
         }
     }
 
+    // -- WindowRules: a workspace and a monitor in one rule --------------------------
+    //
+    // Mutter ignores a change of workspace for a window on a secondary monitor
+    // with workspaces-only-on-primary set, and a Wayland window that changes
+    // size leaves that monitor only when its client answers. So a change made by
+    // a rule or by MoveToWorkspace waits for a window on its way to the primary.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
+        rules.enable();
+        await sleep(300);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        const onSecondary = (id, answersLate) => {
+            const win = new FakeWindow({ id, wmClass: 'both' });
+            windows.push(win);
+            win.hidden = false;
+            win.monitor = 1;
+            win.is_on_all_workspaces = () => win.monitor === 1;
+            win.change_workspace_by_index = index => {
+                if (!win.is_on_all_workspaces())
+                    (win.workspaceMoves ??= []).push(index);
+            };
+            win.arrive = async () => {
+                win.monitor = 0;
+                display.emit('window-entered-monitor', 0, win);
+                win.emit('size-changed');
+                await sleep(50);
+            };
+            win.move_to_monitor = () => {
+                if (!answersLate) {
+                    win.monitor = 0;
+                    win.frame.x -= 1920;
+                }
+            };
+            return win;
+        };
+        const apply = win => rules.applyRules(win, () => false);
+        const moves = win => JSON.stringify(win.workspaceMoves);
+
+        const quick = onSecondary(120, false);
+        apply(quick);
+        check('a rule moves the window to its monitor before it changes the workspace', moves(quick) === '[0]',
+            moves(quick));
+
+        const late = onSecondary(121, true);
+        apply(late);
+        check('the workspace waits for a window that is still on its old monitor', moves(late) === undefined,
+            moves(late));
+        await late.arrive();
+        check('the workspace changes when the window enters the monitor', moves(late) === '[0]', moves(late));
+
+        const never = onSecondary(122, true);
+        apply(never);
+        apply(never);
+        check('a second apply replaces the wait of the first',
+            placer._answers.get(never).held.workspace.index === 0 && placer._answers.size === 1,
+            `${placer._answers.size} wait(s)`);
+        // Newer requests, made after the wait for the answer ended.
+        const service = startService(placer);
+        const stays = onSecondary(127, true);
+        const sticks = onSecondary(128, true);
+        sticks.stick = () => {};
+        const closes = onSecondary(129, true);
+        for (const win of [stays, sticks, closes])
+            apply(win);
+        await sleep(ANSWER_WAIT_MS + 200);
+        check('no wait for an answer is left, and no workspace changed', moves(never) === undefined &&
+            ![never, stays, sticks, closes].some(win => placer.awaitsAnswer(win)), moves(never));
+        display.emit('window-entered-monitor', 0, quick);
+        await never.arrive();
+        await never.arrive();
+        check('a window that arrives after the wait gets its workspace, once', moves(never) === '[0]', moves(never));
+        service.MoveToMonitor(127, 1);
+        await stays.arrive();
+        check('a newer MoveToMonitor drops the workspace of a late window', moves(stays) === undefined, moves(stays));
+        service.SetSticky(128, true);
+        await sticks.arrive();
+        check('a newer SetSticky drops the workspace of a late window', moves(sticks) === undefined, moves(sticks));
+        const dragged = onSecondary(131, true);
+        const replaced = onSecondary(132, true);
+        for (const win of [dragged, replaced])
+            apply(win);
+        await sleep(ANSWER_WAIT_MS + 200);
+        dragged.emit('position-changed');
+        await sleep(50);
+        await dragged.arrive();
+        check('a late window that moves on its old monitor first keeps its workspace', moves(dragged) === undefined,
+            moves(dragged));
+        const replaces = placer.changeWorkspace(replaced, 3, false);
+        await replaced.arrive();
+        check('a newer change of workspace replaces that of a late window', replaces && moves(replaced) === '[3]',
+            `${replaces}, ${moves(replaced)}`);
+
+        const back = onSecondary(133, true);
+        placer.moveToMonitor(back, 0);
+        placer.changeWorkspace(back, 0, false);
+        placer.moveToMonitor(back, 1);
+        await back.arrive();
+        await sleep(ANSWER_WAIT_MS + 200);
+        check('a newer move to another monitor drops a held workspace', moves(back) === undefined &&
+            placer._lateWorkspaces.size === 1, `${moves(back)}, ${placer._lateWorkspaces.size}`);
+        const notSent = onSecondary(134, true);
+        placer.resize(notSent, 640, 480);
+        placer.place(notSent, () => {}, 0);
+        placer.changeWorkspace(notSent, 0, false);
+        notSent.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        notSent.emit('size-changed');
+        await sleep(50);
+        check('a workspace does not wait for a move that never ran', !placer._lateWorkspaces.has(notSent) &&
+            !placer.awaitsAnswer(notSent));
+        closes.emit('unmanaged');
+        check('a late window that closes leaves no handler', closes.handlerCount() === 0 &&
+            placer._lateWorkspaces.size === 0, `${closes.handlerCount()}, ${placer._lateWorkspaces.size}`);
+        service.unexport();
+
+        // The restore before a frame ends its wait after 1 s; the window can
+        // still answer the frame.
+        rules._compile([{
+            label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0,"tile":"left"}]',
+        }]);
+        const restored = onSecondary(124, true);
+        restored.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        restored.answersLate = true;
+        apply(restored);
+        await sleep(1200);                 // past UNMAXIMIZE_SETTLE_MS
+        await restored.arrive();
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('the workspace waits for a frame that runs before the window has come', moves(restored) === '[0]',
+            moves(restored));
+
+        // No move is on the way, so the change takes a sticky window off all
+        // workspaces at once.
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
+        const sticky = onSecondary(125, true);
+        sticky.monitor = 0;
+        sticky.is_on_all_workspaces = () => sticky.workspaceMoves === undefined;
+        sticky.change_workspace_by_index = index => {
+            sticky.workspaceMoves = [index];
+        };
+        apply(sticky);
+        check('a rule whose monitor does not exist changes the workspace of a sticky window',
+            moves(sticky) === '[0]' && !placer.awaitsAnswer(sticky), moves(sticky));
+
+        const caller = startService(placer);
+        const called = onSecondary(126, true);
+        check('MoveToWorkspace refuses a window that stays on a secondary monitor', !caller.MoveToWorkspace(126, 0));
+        placer.resize(called, 640, 480);
+        caller.MoveToMonitor(126, 0);
+        const accepted = caller.MoveToWorkspace(126, 0);
+        const before = moves(called);
+        await called.arrive();
+        check('MoveToWorkspace after a MoveToMonitor that waits runs once the window is there',
+            accepted && before === undefined && moves(called) === '[0]', `${accepted}, ${before}, ${moves(called)}`);
+        caller.unexport();
+
+        const pending = onSecondary(123, true);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        const lateAtDisable = onSecondary(130, true);
+        apply(lateAtDisable);
+        await sleep(ANSWER_WAIT_MS + 200);
+        apply(pending);
+        rules.disable();
+        placer.destroy();
+        for (const win of [pending, lateAtDisable]) {
+            await win.arrive();
+            check(`WindowPlacer.destroy() drops a wait for the monitor, window ${win.get_id()}`,
+                win.handlerCount() === 0 && moves(win) === undefined, `${win.handlerCount()} handler(s)`);
+        }
+        monitors.pop();
+        windows.length = 0;
+    }
+
+    // -- WindowRules: a rule on a maximized window ----------------------------------
+    //
+    // The frame follows once the window is restored. By then its monitor can be
+    // gone, mutter can have restored it to another monitor, or the client can
+    // still owe the answer: a center then has no size to keep.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const workareaFor = workspace.get_work_area_for_monitor;
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        const placer = new WindowPlacer();
+        const rules = new WindowRules(placer);
+        rules.enable();
+        await sleep(300);
+        const applyTo = (id, rule) => {
+            rules._compile([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
+            const win = new FakeWindow({ id, wmClass: 'restore', maximizeFlags: Meta.MaximizeFlags.BOTH });
+            windows.push(win);
+            win.hidden = false;
+            win.frame = { x: 0, y: 0, width: 1920, height: 1080 };
+            rules.applyRules(win, () => false);
+            return win;
+        };
+        const restore = win => {
+            win.monitor = 0;
+            win.frame = { x: 10, y: 10, width: 400, height: 300 };
+            win.emit('size-changed');
+        };
+        const moves = win => JSON.stringify(win.moves);
+        const CENTERED = '[[760,390,400,300]]';
+
+        const elsewhere = applyTo(130, '"center":"both","monitor":1');
+        restore(elsewhere);
+        await sleep(50);
+        check('a window that was restored to another monitor goes to the monitor of its rule',
+            JSON.stringify(elsewhere.monitorMoves) === '[1,1]' && moves(elsewhere) === '[[2680,390,400,300]]',
+            `monitor moves ${JSON.stringify(elsewhere.monitorMoves)}, moves ${moves(elsewhere)}`);
+
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
+        const axis = new FakeWindow({ id: 138, wmClass: 'axis', maximizeFlags: Meta.MaximizeFlags.BOTH });
+        axis.hidden = false;
+        axis.monitor = 1;
+        axis.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
+        windows.push(axis);
+        rules.applyRules(axis, () => false);
+        restore(axis);
+        await sleep(50);
+        check('a center on one axis takes both coordinates from one monitor',
+            JSON.stringify(axis.monitorMoves) === '[1]' && axis.moves[0][0] >= 1920,
+            `monitor moves ${JSON.stringify(axis.monitorMoves)}, moves ${moves(axis)}`);
+
+        const unplugged = applyTo(131, '"tile":"left","monitor":1');
+        monitors.pop();
+        restore(unplugged);
+        await sleep(50);
+        check('a rule requests no frame on a monitor that is gone', moves(unplugged) === '[]', moves(unplugged));
+
+        const slow = applyTo(132, '"center":"both"');
+        await sleep(1200);                 // past UNMAXIMIZE_SETTLE_MS
+        check('a center waits for a window that is not restored yet', moves(slow) === '[]', moves(slow));
+        restore(slow);
+        await sleep(50);
+        check('a center places the window once it is restored', moves(slow) === CENTERED, moves(slow));
+        check('a restored window keeps no handler', slow.handlerCount() === 0, `${slow.handlerCount()} handler(s)`);
+
+        // A move of a maximized window waits for its answer too.
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const moveAtOnce = FakeWindow.prototype.move_to_monitor;
+        FakeWindow.prototype.move_to_monitor = () => {};
+        const slowElsewhere = applyTo(137, '"center":"both","monitor":1');
+        FakeWindow.prototype.move_to_monitor = moveAtOnce;
+        await sleep(1200);
+        check('a center on another monitor waits for a window that is not restored yet', moves(slowElsewhere) === '[]',
+            moves(slowElsewhere));
+        restore(slowElsewhere);
+        await sleep(50);
+        check('a center on another monitor places the window once it is restored',
+            moves(slowElsewhere) === '[[2680,390,400,300]]', moves(slowElsewhere));
+        monitors.pop();
+
+        const again = applyTo(133, '"center":"both"');
+        await sleep(1200);
+        rules.applyRules(again, () => false);
+        restore(again);
+        await sleep(50);
+        check('a second apply waits for the restore too', moves(again) === CENTERED, moves(again));
+
+        const silent = applyTo(134, '"center":"both"');
+        await sleep(1200);
+        rules.applyRules(silent, () => false);
+        await sleep(ANSWER_WAIT_MS);
+        check('no center when the restore never comes', moves(silent) === '[]' && !placer.awaitsAnswer(silent) &&
+            silent.handlerCount() === 0, `${moves(silent)}, ${silent.handlerCount()} handler(s)`);
+
+        const movedLater = applyTo(135, '"center":"both"');
+        await sleep(1200);
+        placer.place(movedLater, () => placer.move(movedLater, 300, 200), 0, 'position');
+        restore(movedLater);
+        await sleep(50);
+        check('a move made while a center waits is the last to run', moves(movedLater).endsWith(',[300,200]]'),
+            moves(movedLater));
+
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const leaves = applyTo(136, '"center":"both"');
+        await sleep(1200);
+        placer.moveToMonitor(leaves, 1);
+        leaves.emit('size-changed');
+        await sleep(50);
+        check('a move to a monitor made while a center waits replaces it',
+            leaves.monitor === 1 && moves(leaves) === '[]', `monitor ${leaves.monitor}, moves ${moves(leaves)}`);
+        monitors.pop();
+
+        rules.disable();
+        placer.destroy();
+        workspace.get_work_area_for_monitor = workareaFor;
+        windows.length = 0;
+    }
+
     // -- ApplyRules: the rules applied again to open windows ---------------------
     //
     // Every shown window a rule matches is placed again, a minimized one too
@@ -3362,9 +4064,7 @@ export class PopupSeparatorMenuItem {
         const rules = new WindowRules(placer);
         rules.enable();
         await sleep(300);
-        const service = startService(placer);
-        service.applyRules = (win, isUnshown) => rules.applyRules(win, isUnshown);
-        service.whenRulesLoaded = callback => rules.whenLoaded(callback);
+        const service = startService(placer, rules);
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
 
@@ -3406,7 +4106,7 @@ export class PopupSeparatorMenuItem {
         check('ApplyRules places a minimized window and leaves it minimized',
             JSON.stringify(hidden.moves) === LEFT && hidden.minimized, JSON.stringify(hidden.moves));
         check('ApplyRules unmaximizes a maximized window before it places it',
-            maximized.maximizeFlags === 0 && maximized.moves.length === 0 && placer._pending.has(maximized),
+            maximized.maximizeFlags === 0 && maximized.moves.length === 0 && placer.awaitsAnswer(maximized),
             JSON.stringify(maximized.moves));
         check('ApplyRules keeps an overlay rule an overlay', JSON.stringify(quake.moves) === RIGHT &&
             rules.isOverlay(quake), JSON.stringify(quake.moves));
@@ -3418,7 +4118,7 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(maximized.moves));
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('ApplyRules places a maximized window once, after the unmaximize landed',
-            JSON.stringify(maximized.moves) === LEFT && !placer._pending.has(maximized),
+            JSON.stringify(maximized.moves) === LEFT && !placer.awaitsAnswer(maximized),
             JSON.stringify(maximized.moves));
 
         placed.moves.length = 0;
@@ -3479,11 +4179,7 @@ export class PopupSeparatorMenuItem {
         const pending = invocation();
         service.ApplyRulesAsync([0], pending);
         let applies = 0;
-        const realApply = service.applyRules;
-        service.applyRules = (win, isUnshown) => {
-            applies++;
-            return realApply(win, isUnshown);
-        };
+        rules.applyRules = () => applies++;
         service.applyRulesToAll(() => {});
 
         rules.disable();
@@ -3494,6 +4190,42 @@ export class PopupSeparatorMenuItem {
         check('ApplyRules leaves no handler behind after disable()',
             display.handlerCount() === 0 && maximized.handlerCount() === 0,
             `display ${display.handlerCount()}, window ${maximized.handlerCount()}`);
+    }
+
+    // -- WindowRules: a config folder deleted and made again -------------------------
+    //
+    // GLib reports the new folder with an event for the folder itself, up to
+    // four seconds later, and none for the files that are in it by then.
+
+    {
+        const configDir = `${SCRATCH}/config/gnome-window-control`;
+        const sh = command => GLib.spawn_sync(null, ['sh', '-c', command, configDir], null, GLib.SpawnFlags.SEARCH_PATH,
+            null);
+        const rule = position => `[{"match":{"class":"app"},"tile":"${position}"}]`;
+        const sources = rules => JSON.stringify(rules._rules.map(({ source, geometry }) => [source, geometry.position]));
+        const settled = async (rules, expected) => {
+            for (let i = 0; i < 60 && sources(rules) !== expected; i++)
+                await sleep(100);
+            return sources(rules) === expected;
+        };
+        write(`${configDir}/rules.json`, rule('left'));
+        const rules = new WindowRules(new WindowPlacer());
+        rules.enable();
+        await settled(rules, '[["rules.json","left"]]');
+
+        sh('mv "$0" "$0.old"');
+        check('a config folder that is gone leaves no rules', await settled(rules, '[]'), sources(rules));
+        GLib.mkdir_with_parents(`${configDir}/rules.d`, 0o755);
+        write(`${configDir}/rules.json`, rule('right'));
+        write(`${configDir}/rules.d/a.json`, rule('top-left'));
+        check('the files of a config folder made again are loaded',
+            await settled(rules, '[["rules.json","right"],["rules.d/a.json","top-left"]]'), sources(rules));
+        write(`${configDir}/rules.d/a.json`, rule('top-right'));
+        check('the rules.d of a config folder made again is watched',
+            await settled(rules, '[["rules.json","right"],["rules.d/a.json","top-right"]]'), sources(rules));
+
+        rules.disable();
+        sh('rm -r "$0" && mv "$0.old" "$0"');
     }
 
     // -- WindowRules: the rules.d drop-in files ---------------------------------
@@ -3578,7 +4310,7 @@ export class PopupSeparatorMenuItem {
         let loadedFailed = null;
         rules.onLoad = () => (loadedFailed = rules.failedFiles);
         await sleep(300);
-        rules.onLoad = null;
+        rules.onLoad = () => {};
         check('rules.d: an unreadable drop-in is a failed file, and the load reports it',
             JSON.stringify(loadedFailed) === '["rules.json","rules.d/h.json"]', JSON.stringify(loadedFailed));
         GLib.unlink(`${dropIns}/h.json`);

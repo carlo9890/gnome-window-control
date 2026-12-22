@@ -3,8 +3,8 @@
 //! Workarea-relative geometry: the `place` tokens, the `tile` grid, and the
 //! centring formula `center` shares with `place center`.
 //!
-//! All arithmetic is integer and truncating, the same as the shell arithmetic
-//! it replaces, so the pixel results are identical.
+//! All arithmetic is integer and truncating, as in rules-format.js, so a rule
+//! and a command land on the same pixels.
 
 use crate::fail::{Fail, Result};
 
@@ -252,46 +252,35 @@ pub const TILE_USAGE: &str = "Valid positions:
   bottom-left, bottom-center, bottom-right
   wide-left, wide-right";
 
-/// The tile positions, in grid order: the names `TILE_USAGE` lists and
-/// `tile_cells` accepts, pinned to both by a unit test. `wctl rules check`
-/// names them in this order in its message.
-pub const TILE_POSITIONS: [&str; 11] = [
-    "top-left",
-    "top-center",
-    "top-right",
-    "left",
-    "center",
-    "right",
-    "bottom-left",
-    "bottom-center",
-    "bottom-right",
-    "wide-left",
-    "wide-right",
-];
-
 /// A span of the 4x2 tile grid: (start_col, end_col, start_row, end_row).
 pub type TileCells = (i64, i64, i64, i64);
+
+/// The tile positions with their cells, in the order `TILE_USAGE` and the
+/// message of `wctl rules check` list them. Mirrors TILE_CELLS in
+/// rules-format.js.
+pub const TILES: [(&str, TileCells); 11] = [
+    ("top-left", (0, 0, 0, 0)),
+    ("top-center", (1, 2, 0, 0)),
+    ("top-right", (3, 3, 0, 0)),
+    ("left", (0, 0, 0, 1)),
+    ("center", (1, 2, 0, 1)),
+    ("right", (3, 3, 0, 1)),
+    ("bottom-left", (0, 0, 1, 1)),
+    ("bottom-center", (1, 2, 1, 1)),
+    ("bottom-right", (3, 3, 1, 1)),
+    // Three columns of four, full height.
+    ("wide-left", (0, 2, 0, 1)),
+    ("wide-right", (1, 3, 0, 1)),
+];
 
 /// Map a tile position keyword to its grid cells. Pure, so a command can
 /// refuse a bad keyword before it has fetched the workarea.
 pub fn tile_cells(position: &str) -> Result<TileCells> {
-    match position {
-        "top-left" => Ok((0, 0, 0, 0)),
-        "top-center" => Ok((1, 2, 0, 0)),
-        "top-right" => Ok((3, 3, 0, 0)),
-        "left" => Ok((0, 0, 0, 1)),
-        "center" => Ok((1, 2, 0, 1)),
-        "right" => Ok((3, 3, 0, 1)),
-        "bottom-left" => Ok((0, 0, 1, 1)),
-        "bottom-center" => Ok((1, 2, 1, 1)),
-        "bottom-right" => Ok((3, 3, 1, 1)),
-        // Three columns of four, full height.
-        "wide-left" => Ok((0, 2, 0, 1)),
-        "wide-right" => Ok((1, 3, 0, 1)),
-        _ => Err(Fail::error(format!(
-            "Invalid position: {position}\n{TILE_USAGE}"
-        ))),
-    }
+    TILES
+        .iter()
+        .find(|(name, _)| *name == position)
+        .map(|(_, cells)| *cells)
+        .ok_or_else(|| Fail::error(format!("Invalid position: {position}\n{TILE_USAGE}")))
 }
 
 /// Resolve grid cells into pixels.
@@ -777,21 +766,12 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_text_names_exactly_the_tile_positions_and_all_resolve() {
+    fn the_usage_text_names_exactly_the_tile_positions() {
         let named: Vec<&str> = TILE_USAGE
             .lines()
             .skip(1)
             .flat_map(|line| line.split(',').map(str::trim))
             .collect();
-        assert_eq!(named, TILE_POSITIONS);
-        let wa = Rect {
-            x: 0,
-            y: 27,
-            width: 1920,
-            height: 1053,
-        };
-        for position in TILE_POSITIONS {
-            assert!(resolve_tile_geometry(position, wa).is_ok(), "{position}");
-        }
+        assert_eq!(named, TILES.map(|(name, _)| name));
     }
 }

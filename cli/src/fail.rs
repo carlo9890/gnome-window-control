@@ -2,21 +2,15 @@
 // SPDX-License-Identifier: MIT
 //! How a command reports failure.
 //!
-//! The bash implementation had two distinct failure shapes and the tests pin
-//! both, so they stay separate here:
+//! A failure has one of two shapes, and the tests pin both:
 //!
-//!   die "..."           -> "Error: ..." on stderr, exit 1
-//!   report_result       -> the message on stdout, exit 1
+//!   Fail::error  -> "Error: ..." on stderr
+//!   Fail::plain  -> the message on stdout
 //!
-//! Colour follows the bash rule exactly: it is decided by whether *stdout* is a
-//! terminal, even for the message that goes to stderr.
-//!
-//! On top of that, a failure carries an exit code that classifies it, so a
-//! caller can tell "no such window" from "the shell refused" from "the shell
-//! never answered" without matching English prose. `EXIT_ERROR` stays the
-//! default for everything unclassified -- usage errors above all -- so a script
-//! testing for a non-zero status is unaffected and only the classified cases
-//! moved.
+//! Its exit code classifies it, so a caller can tell "no such window" from
+//! "the shell refused" from "the shell never answered" without matching
+//! English prose. `EXIT_ERROR` is the default for everything unclassified,
+//! usage errors above all.
 
 use std::fmt;
 use std::io::{IsTerminal, Write};
@@ -44,9 +38,9 @@ pub const EXIT_NO_EXTENSION: i32 = 5;
 
 /// Which stream the message belongs on.
 enum Stream {
-    /// stderr, with the red "Error:" prefix (the bash `die` shape).
+    /// stderr, with the "Error:" prefix, red when stdout is a terminal.
     Stderr,
-    /// stdout, verbatim (the bash `report_result` shape).
+    /// stdout, verbatim.
     Stdout,
 }
 

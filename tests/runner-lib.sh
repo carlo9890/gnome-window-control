@@ -10,7 +10,12 @@
 # The query runner skips these suites: they move, focus and close windows.
 MODIFICATION_TESTS=(
     test-modifications.sh
+    test-monitor-moves.sh
     test-keybindings.sh
+    test-frame-requests.sh
+    test-xwayland.sh
+    test-rules-placement.sh
+    test-prefs.sh
 )
 
 if [[ -t 1 ]]; then

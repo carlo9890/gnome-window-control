@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 //! move, resize, move-resize, place, tile, center and resolve-place.
 //!
-//! The four geometry methods raise a NAMED D-Bus error instead of answering
-//! false, so there is no failure to diagnose here any more: `dbus::map_err`
-//! turns the name straight into the right message and exit code. What this
-//! module used to do -- refetch the window and guess which state was in the way
-//! -- is gone, and with it the guess it could never get right for a tiled
-//! window.
+//! The four geometry methods raise a NAMED D-Bus error, and `dbus::map_err`
+//! turns the name into the message and the exit code: only the extension can
+//! tell a missing window from a maximized or a tiled one.
 //!
 //! Every command parses and validates ALL of its arguments before the selector
 //! is looked up, so a usage error never costs a bus call.
@@ -150,12 +147,20 @@ const SETTLE_BOUND: Duration =
     Duration::from_millis(SETTLE_TIMEOUT_MS as u64 + CLIENT_GRACE_SECONDS * 1000);
 
 /// Wait for the frame to stop changing, with the client giving up after
-/// `bound`: after a placement for `--settled`, and before `center` reads the
-/// size it centers.
+/// `bound`.
 fn settle(ctx: &mut Ctx, id: u64, bound: Duration) -> Result<Rect> {
     ctx.bus
         .wait_for_geometry(id, SETTLE_QUIET_MS, SETTLE_TIMEOUT_MS, bound)
         .map(Rect::from)
+}
+
+/// Wait for the frame to hold still, keeping to `--timeout` as the other calls
+/// of the caller do. A failed wait is ignored: the caller goes on with the
+/// window as it is then.
+pub fn wait_until_still(ctx: &mut Ctx, id: u64) -> Result<()> {
+    let bound = SETTLE_BOUND.min(ctx.bus.reply_timeout()?);
+    let _ = settle(ctx, id, bound);
+    Ok(())
 }
 
 /// Report a geometry command that resolved a rectangle first.
@@ -379,36 +384,29 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let mut monitor: Option<i32> = None;
     let mut tokens: Vec<&str> = Vec::new();
 
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--json" => {
-                json_output = true;
-                index += 1;
-            }
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => json_output = true,
             "--monitor" => {
-                let Some(value) = args.get(index + 1) else {
+                let Some(value) = args.next() else {
                     return Err(Fail::error("Option --monitor requires an argument"));
                 };
                 monitor = Some(commands::index(value, "Monitor")?);
-                index += 2;
             }
             // Only long options are options here: X and Y accept a negative
             // pixel coordinate, and `-50` must stay a positional.
             other if other.starts_with("--") => {
                 return Err(Fail::error(format!("Unknown option: {other}")))
             }
-            other => {
-                tokens.push(other);
-                index += 1;
-            }
+            other => tokens.push(other),
         }
     }
 
-    let [x, y, width, height] = tokens[..] else {
-        return Err(Fail::error(resolve_place_usage()));
-    };
-    geometry::check_place_tokens([x, y, width, height])?;
+    let tokens: [&str; 4] = tokens
+        .try_into()
+        .map_err(|_| Fail::error(resolve_place_usage()))?;
+    geometry::check_place_tokens(tokens)?;
 
     let monitor_index = match monitor {
         Some(index) => index,
@@ -418,7 +416,7 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let placement = Placement {
         monitor_index,
         workarea,
-        target: geometry::resolve_place_rect([x, y, width, height], workarea)?,
+        target: geometry::resolve_place_rect(tokens, workarea)?,
     };
 
     if json_output {
@@ -480,11 +478,8 @@ pub fn center(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     // A resize or a move just before can still be on its way to the client.
     // Read the window once its frame holds still, so the size, the monitor and
-    // the workarea are the ones it lands at. A failed wait is ignored: center
-    // then uses the frame as it is now. The wait keeps to `--timeout`, as
-    // center's other calls do.
-    let bound = SETTLE_BOUND.min(ctx.bus.reply_timeout()?);
-    let _ = settle(ctx, id, bound);
+    // the workarea are the ones it lands at.
+    wait_until_still(ctx, id)?;
     ctx.invalidate_windows();
     let (window, monitor_index, workarea) = unresolved_workarea(ctx, id, json_output)?;
     let frame = model::frame_rect(&window);

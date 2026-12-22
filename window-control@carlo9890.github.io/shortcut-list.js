@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
 // The shortcuts in numpad order, as the preferences window and the top-bar
-// menu list them, the rule for a key the capture accepts and the name it
-// stores, and the accelerator text both show. Imports nothing, so GNOME Shell,
-// the preferences process and a plain gjs check all load it.
+// menu list them, the tile position each names, the rule for a key the
+// capture accepts and the name it stores, and the accelerator text both show.
+// Imports nothing, so GNOME Shell, the preferences process and a plain gjs
+// check all load it.
 
 export const SHORTCUT_GROUPS = [
     {
@@ -29,6 +30,12 @@ export const SHORTCUT_GROUPS = [
         ],
     },
 ];
+
+// The tile position a tile shortcut key names, or null for cycle-wide, whose
+// position depends on where the window is.
+export function tilePosition(key) {
+    return key.startsWith('tile-') ? key.slice('tile-'.length) : null;
+}
 
 // GNOME Shell takes a bound key from every app, so a key without a modifier
 // other than Shift would stop that key from typing anywhere.
@@ -71,8 +78,9 @@ export function displayAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_DIGITS);
 }
 
-// The accelerator to store for a captured chord: a digit pressed with Num Lock
-// on (KP_7) becomes the Num-Lock-off name (KP_Home).
+// The accelerator to store for a captured chord: the digit of a numpad that
+// types digits with Num Lock off too (KP_7) becomes the name the other numpads
+// have (KP_Home).
 export function storedAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_KEYS);
 }

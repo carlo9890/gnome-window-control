@@ -9,8 +9,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, minimizeWindow, moveToMonitor,
-    skipNextEffect, targetMonitor,
+    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
+    skipNextEffect, watchFirstShow,
 } from './window-helpers.js';
 
 // Parsed once per shell, never per enable(). GLib keys the GJS method cache by
@@ -98,28 +98,19 @@ function _workspaceIndex(win) {
     return win.is_on_all_workspaces() ? -1 : (win.get_workspace()?.index() ?? -1);
 }
 
-const WINDOW_TYPE_NAMES = {
-    [Meta.WindowType.NORMAL]: 'normal',
-    [Meta.WindowType.DESKTOP]: 'desktop',
-    [Meta.WindowType.DOCK]: 'dock',
-    [Meta.WindowType.DIALOG]: 'dialog',
-    [Meta.WindowType.MODAL_DIALOG]: 'modal_dialog',
-    [Meta.WindowType.TOOLBAR]: 'toolbar',
-    [Meta.WindowType.MENU]: 'menu',
-    [Meta.WindowType.UTILITY]: 'utility',
-    [Meta.WindowType.SPLASHSCREEN]: 'splashscreen',
-    [Meta.WindowType.DROPDOWN_MENU]: 'dropdown_menu',
-    [Meta.WindowType.POPUP_MENU]: 'popup_menu',
-    [Meta.WindowType.TOOLTIP]: 'tooltip',
-    [Meta.WindowType.NOTIFICATION]: 'notification',
-    [Meta.WindowType.COMBO]: 'combo',
-    [Meta.WindowType.DND]: 'dnd',
-    [Meta.WindowType.OVERRIDE_OTHER]: 'override_other',
-};
+// Whether mutter has hidden an X11 window that opened minimized or on another
+// workspace. Such a window can draw no frame, so its first show does not come.
+// Mutter places one on another workspace once it has the surface of the window.
+// A minimized one can stay without a surface, so it counts at once.
+function _isPlacedHidden(win) {
+    return win.get_client_type() === Meta.WindowClientType.X11 && win.is_hidden() &&
+        (win.minimized || Boolean(win.get_compositor_private()?.get_texture()));
+}
 
 export class WindowControlService {
-    constructor(metadata, placer) {
+    constructor(metadata, placer, rules) {
         this._placer = placer;
+        this._rules = rules;
         this._sources = new SourceSet();
         this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(
             DBUS_INTERFACE_INFO,
@@ -132,21 +123,15 @@ export class WindowControlService {
         // Set by the extension: false once WindowKeybindings failed to
         // register the shortcuts.
         this.keybindingsServed = false;
-        // Set by the extension to ask WindowRules whether a window is an
-        // overlay, and to have it apply the rules again (ApplyRules).
-        this.isOverlay = () => false;
-        this.applyRules = null;
-        this.whenRulesLoaded = null;
         // WaitForWindow state. A window is tracked only while at least one
         // waiter is pending.
         this._waiters = [];
         this._trackedWindows = new Map();   // Meta.Window -> [signal handler ids]
-        // Mutter exposes no "has been mapped" getter, so record it: a window
-        // seen unhidden once has been placed, and that never becomes untrue.
+        // Mutter exposes no "has been mapped" getter, so record it: that never
+        // becomes untrue.
         this._shownWindows = new WeakSet();
-        // Windows created since export(), and a one-shot 'shown' watch on each
-        // untracked one until its first map, so _isUnshown() is exact for them.
-        this._createdSinceStart = new WeakSet();
+        // Meta.Window -> the function that ends its first-show watch, for each
+        // window created since export() that mutter has not shown yet.
         this._firstShowWatches = new Map();
         this._windowCreatedId = 0;
         // WaitForGeometry state, one entry per pending call.
@@ -233,29 +218,17 @@ export class WindowControlService {
         return SELECTOR_KINDS.includes(kind) ? matchPredicate(kind, value) : null;
     }
 
-    // Recorded, not read from is_hidden(), which also flips with minimize and
-    // workspace changes.
-    _hasBeenShown(win) {
-        if (this._shownWindows.has(win))
-            return true;
-        if (!win.is_hidden()) {
-            this._shownWindows.add(win);
-            return true;
-        }
-        return false;
-    }
-
     // True for a window mutter has not mapped and placed yet: its initial
-    // placement would override a geometry request. is_hidden() is not enough,
-    // as minimized windows and windows on other workspaces are hidden too. A
-    // window created since enable has a recorded first show; one that existed
-    // before is judged by its current state.
+    // placement would override a geometry request. A window created since
+    // export() has a first-show watch until then. One that existed before is
+    // judged by its current state, until it is seen unhidden once:
+    // is_hidden() also flips with minimize and workspace changes.
     _isUnshown(win) {
-        if (this._hasBeenShown(win))
-            return false;
-        if (this._createdSinceStart.has(win))
+        if (this._firstShowWatches.has(win))
             return true;
-        return looksUnmapped(win);
+        if (!win.is_hidden())
+            this._shownWindows.add(win);
+        return !this._shownWindows.has(win) && looksUnmapped(win);
     }
 
     // An action returns false for a change mutter declined (MoveToWorkspace,
@@ -298,7 +271,7 @@ export class WindowControlService {
             win.get_sandboxed_app_id() || '',
             win.has_focus(),
             _workspaceIndex(win),
-            win.get_monitor(),
+            this._placer.monitorOf(win),
             win.get_pid(),
             win.get_window_type(),
         ]);
@@ -312,7 +285,6 @@ export class WindowControlService {
 
         for (const win of this._getAllWindows()) {
             const frameRect = win.get_frame_rect();
-            const windowType = win.get_window_type();
 
             result.push({
                 id: win.get_id(),
@@ -335,12 +307,13 @@ export class WindowControlService {
                 // Mutter's own state: an overlay is out of Alt+Tab and the
                 // overview with this still false (see overlay.js).
                 is_skip_taskbar: win.is_skip_taskbar(),
-                is_overlay: this.isOverlay(win),
+                is_overlay: this._rules.isOverlay(win),
                 workspace_index: _workspaceIndex(win),
-                monitor_index: win.get_monitor(),
+                monitor_index: this._placer.monitorOf(win),
                 pid: win.get_pid(),
-                window_type: windowType,
-                window_type_name: WINDOW_TYPE_NAMES[windowType] || 'unknown',
+                // The only type that _getAllWindows() lists.
+                window_type: Meta.WindowType.NORMAL,
+                window_type_name: 'normal',
                 // 'x11' is an XWayland client: the session is always Wayland.
                 client_type: win.get_client_type() === Meta.WindowClientType.X11 ? 'x11' : 'wayland',
                 frame_rect: {
@@ -407,14 +380,11 @@ export class WindowControlService {
         return this._activateMatching('pid', String(pid));
     }
 
-    // Mutter does not focus a minimized window or one on another workspace,
-    // so that is reported as false rather than as a focus. is_hidden() is
-    // not asked: mutter updates it later, so it is still true right after an
-    // unminimize or a workspace switch.
+    // Mutter does not focus a window that it does not show, so that is reported
+    // as false rather than as a focus.
     Focus(windowId) {
         return this._actOnWindow(windowId, 'Focus', win => {
-            if (win.minimized ||
-                !win.located_on_workspace(global.workspace_manager.get_active_workspace()))
+            if (!mayBeVisible(win))
                 return false;
             _hideOverview();
             win.focus(_timestamp());
@@ -451,7 +421,7 @@ export class WindowControlService {
             const win = this._geometryTarget(windowId, 'Move');
             const { width, height } = win.get_frame_rect();
             this._placer.place(win, () => this._placer.move(win, x, y),
-                targetMonitor(win, { x, y, width, height }), 'position');
+                this._placer.targetMonitor(win, { x, y, width, height }), 'position');
             console.debug(`[Window Control] Move(${windowId}) -> ok`);
         });
     }
@@ -479,7 +449,8 @@ export class WindowControlService {
             _checkSize('MoveResize', width, height);
             const win = this._geometryTarget(windowId, 'MoveResize');
             const rect = { x, y, width, height };
-            this._placer.place(win, () => this._placer.moveResizeFrame(win, rect), targetMonitor(win, rect));
+            this._placer.place(win, () => this._placer.moveResizeFrame(win, rect),
+                this._placer.targetMonitor(win, rect));
             console.debug(`[Window Control] MoveResize(${windowId}) -> ok`);
         });
     }
@@ -488,7 +459,7 @@ export class WindowControlService {
     // which must exist.
     ApplyRulesAsync([windowId], invocation) {
         console.debug(`[Window Control] ApplyRules(${windowId}) called`);
-        this.whenRulesLoaded(loaded => {
+        this._rules.whenLoaded(loaded => {
             if (!loaded) {
                 invocation.return_dbus_error(DBUS_ERROR_DISABLED, 'The extension was disabled');
                 return;
@@ -500,7 +471,7 @@ export class WindowControlService {
                     if (!only)
                         throw new NamedError(DBUS_ERROR_NOT_FOUND, `Window not found: ${windowId}`);
                 }
-                const applied = this.applyRules(only, win => this._isUnshown(win));
+                const applied = this._rules.applyRules(only, win => this._isUnshown(win));
                 return new GLib.Variant('(u)', [applied]);
             });
         });
@@ -510,12 +481,12 @@ export class WindowControlService {
     // have no caller to answer: `done` gets the count ApplyRules returns.
     applyRulesToAll(done) {
         console.debug('[Window Control] apply rules again (shortcut or top-bar menu)');
-        this.whenRulesLoaded(loaded => {
+        this._rules.whenLoaded(loaded => {
             if (!loaded) {
                 console.debug('[Window Control] apply rules again: disabled before the rules were read');
                 return;
             }
-            done(this.applyRules(null, win => this._isUnshown(win)));
+            done(this._rules.applyRules(null, win => this._isUnshown(win)));
         });
     }
 
@@ -615,15 +586,16 @@ export class WindowControlService {
     // change_workspace_by_index() declines silently for a window held on all
     // workspaces, which with workspaces-only-on-primary (the default) is every
     // window on a secondary monitor, so the move is read back. The assignment
-    // is synchronous, so the read sees the final state.
+    // is synchronous, so the read sees the final state. A move that waits for
+    // the window to reach the primary monitor counts as done.
     MoveToWorkspace(windowId, workspaceIndex) {
         if (!this._isValidIndex(workspaceIndex, global.workspace_manager.get_n_workspaces())) {
             console.debug(`[Window Control] MoveToWorkspace(${windowId}, ${workspaceIndex}) -> false (invalid index)`);
             return false;
         }
         return this._actOnWindow(windowId, 'MoveToWorkspace', win => {
-            win.change_workspace_by_index(workspaceIndex, false);
-            return _workspaceIndex(win) === workspaceIndex;
+            return this._placer.changeWorkspace(win, workspaceIndex, false) ||
+                _workspaceIndex(win) === workspaceIndex;
         });
     }
 
@@ -633,7 +605,7 @@ export class WindowControlService {
             return false;
         }
         return this._actOnWindow(windowId, 'MoveToMonitor',
-            win => moveToMonitor(win, this._placer, monitorIndex));
+            win => this._placer.moveToMonitor(win, monitorIndex));
     }
 
     // Reply with the ID of a shown window matching (kind, value), now or when
@@ -775,50 +747,33 @@ export class WindowControlService {
             console.debug(`[Window Control] cancelled ${pending.length} pending WaitForGeometry call(s)`);
     }
 
-    // Drop every per-window handler. Teardown passes watchFirstShow = false:
-    // it drops every first-show watch anyway.
-    _stopWatching(watchFirstShow = true) {
+    // Drop the handlers of a pending wait.
+    _stopWatching() {
         for (const win of [...this._trackedWindows.keys()])
-            this._untrackWindow(win, watchFirstShow);
+            this._untrackWindow(win);
     }
 
     // On Wayland a new window may get its app id and title only with a later
     // commit, so a pending waiter evaluates it again when they change.
     _onWindowCreated(win) {
-        this._createdSinceStart.add(win);
-        if (this._waiters.length === 0) {
-            this._watchFirstShow(win);
-            return;
-        }
-        this._trackWindow(win);
-        this._evaluateWindow(win);
+        this._watchFirstShow(win);
+        if (this._waiters.length > 0)
+            this._trackWindow(win);
     }
 
     // 'window-type' is watched because a client can retype a window after
-    // creation, and a dialog that becomes NORMAL must wake a waiter.
+    // creation, and a dialog that becomes NORMAL must wake a waiter. 'shown' is
+    // for a window that existed before export(), which has no first-show watch.
     _trackWindow(win) {
-        const evaluate = () => {
-            this._evaluateWindow(win);
-            // Kept while any waiter is pending: one this window did not satisfy
-            // may still wait for a later title or class change.
-            if (this._waiters.length === 0)
-                this._untrackWindow(win);
-        };
+        const evaluate = () => this._evaluateWindow(win);
         const ids = [
             win.connect('notify::wm-class', evaluate),
             win.connect('notify::title', evaluate),
             win.connect('notify::window-type', evaluate),
-            // Recorded here, not by _evaluateWindow(): that returns before
-            // _isUnshown() for a window that is not NORMAL, and a dialog
-            // retyped to NORMAL later must still count as shown.
-            win.connect('shown', () => {
-                this._shownWindows.add(win);
-                evaluate();
-            }),
-            win.connect('unmanaged', () => this._untrackWindow(win, false)),
+            win.connect('shown', evaluate),
+            win.connect('unmanaged', () => this._untrackWindow(win)),
         ];
         this._trackedWindows.set(win, ids);
-        this._dropFirstShowWatch(win);
     }
 
     // A waiter must also wake on a window that already exists and later
@@ -831,37 +786,36 @@ export class WindowControlService {
         }
     }
 
-    _untrackWindow(win, watchFirstShow = true) {
-        const ids = this._trackedWindows.get(win);
-        if (!ids)
-            return;
-        for (const id of ids)
+    _untrackWindow(win) {
+        for (const id of this._trackedWindows.get(win))
             win.disconnect(id);
         this._trackedWindows.delete(win);
-        if (watchFirstShow && this._createdSinceStart.has(win) && !this._shownWindows.has(win))
-            this._watchFirstShow(win);
     }
 
-    // Keep one 'shown' handler on a window created while the service runs that
-    // is not shown yet and not tracked: without it nothing records its map, and
-    // a later wait would take the hidden window for one mutter has not placed.
+    // Record the first show of a window, also while no wait is pending: a later
+    // wait would take the window, hidden by then, for one mutter has not placed.
     _watchFirstShow(win) {
-        const ids = [
-            win.connect('shown', () => {
-                this._shownWindows.add(win);
-                this._dropFirstShowWatch(win);
-            }),
-            win.connect('unmanaged', () => this._dropFirstShowWatch(win)),
-        ];
-        this._firstShowWatches.set(win, ids);
+        const shown = () => {
+            this._shownWindows.add(win);
+            this._dropFirstShowWatch(win);
+            this._evaluateWindow(win);
+        };
+        const endWatch = watchFirstShow(win, shown);
+        // Emitted each time mutter has placed, shown and hidden windows.
+        const visibilityId = global.display.connect('window-visibility-updated', () => {
+            if (_isPlacedHidden(win))
+                shown();
+        });
+        const unmanagedId = win.connect('unmanaged', () => this._dropFirstShowWatch(win));
+        this._firstShowWatches.set(win, () => {
+            endWatch();
+            global.display.disconnect(visibilityId);
+            win.disconnect(unmanagedId);
+        });
     }
 
     _dropFirstShowWatch(win) {
-        const ids = this._firstShowWatches.get(win);
-        if (!ids)
-            return;
-        for (const id of ids)
-            win.disconnect(id);
+        this._firstShowWatches.get(win)();
         this._firstShowWatches.delete(win);
     }
 
@@ -887,9 +841,10 @@ export class WindowControlService {
     }
 
     // Reply to every waiter the window satisfies. An unshown window never
-    // satisfies a waiter (see _isUnshown).
+    // satisfies a waiter. _isUnshown() is asked first, also for a window that is
+    // not NORMAL: it records the show of a dialog that is retyped later.
     _evaluateWindow(win) {
-        if (win.get_window_type() !== Meta.WindowType.NORMAL || this._isUnshown(win))
+        if (this._isUnshown(win) || win.get_window_type() !== Meta.WindowType.NORMAL)
             return;
         for (const waiter of [...this._waiters]) {
             if (waiter.predicate(win)) {
@@ -929,7 +884,7 @@ export class WindowControlService {
             this._unwatchCaller(waiter);
             waiter.invocation.return_dbus_error(DBUS_ERROR_DISABLED, 'Window Control extension disabled');
         }
-        this._stopWatching(false);
+        this._stopWatching();
         for (const win of [...this._firstShowWatches.keys()])
             this._dropFirstShowWatch(win);
         if (pending.length > 0)
@@ -1004,10 +959,7 @@ export class WindowControlService {
     // back the way MoveToWorkspace reads back its move.
     SetSticky(windowId, sticky) {
         return this._actOnWindow(windowId, 'SetSticky', win => {
-            if (sticky)
-                win.stick();
-            else
-                win.unstick();
+            this._placer.setSticky(win, sticky);
             return win.is_on_all_workspaces() === sticky;
         });
     }

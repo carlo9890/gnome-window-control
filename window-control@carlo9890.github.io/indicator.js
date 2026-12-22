@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { TILE_CELLS } from './rules-format.js';
-import { SHORTCUT_GROUPS, acceleratorLabel } from './shortcut-list.js';
+import { SHORTCUT_GROUPS, acceleratorLabel, tilePosition } from './shortcut-list.js';
 
 // At least 3:1 on the dark and the light top bar and menu.
 // docs/user-guide/shortcuts.md calls this dot amber.
@@ -20,10 +20,6 @@ const WARNING_COLOR = '#c07d00';
 const NAMED_FILES = 3;
 const PLACE_NEW_WINDOWS_KEY = 'place-new-windows';
 const APPLY_RULES_KEY = 'apply-rules';
-// The cells a tile item draws: its position, and for the cycle the position
-// it tiles to first.
-const CYCLE_WIDE_KEY = 'cycle-wide';
-const CYCLE_WIDE_CELLS = TILE_CELLS['wide-right'];
 const HINT_STYLE = 'font-size: smaller;';
 
 // `actions`: applyRules(), addRule(win), tile(shortcutKey, win), and
@@ -146,10 +142,11 @@ export class WindowControlIndicator {
     }
 
     // A tile item: the cells of the 4x2 grid it fills, drawn in the menu's
-    // text colour, its name and its shortcut.
+    // text colour, its name and its shortcut. The cycle draws the position it
+    // tiles to first.
     _tileMenuItem(key, label) {
         const item = this._hintedItem(label, key);
-        const cells = key === CYCLE_WIDE_KEY ? CYCLE_WIDE_CELLS : TILE_CELLS[key.replace(/^tile-/, '')];
+        const cells = TILE_CELLS[tilePosition(key) ?? 'wide-right'];
         const glyph = new St.DrawingArea({
             style: 'width: 16px; height: 10px;',
             y_align: Clutter.ActorAlign.CENTER,

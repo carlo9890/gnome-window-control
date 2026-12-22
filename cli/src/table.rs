@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-//! Column-aligned tables, matching the `column -t -s '\t'` layout the bash
-//! client piped its rows through.
+//! Column-aligned tables, in the layout of `column -t -s '\t'`.
 //!
 //! Every column except the last is padded to the widest cell in that column and
 //! followed by two spaces; the last column is emitted unpadded. Widths are

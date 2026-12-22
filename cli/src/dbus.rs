@@ -4,8 +4,7 @@
 //!
 //! The session connection is opened lazily, so every argument-validation error
 //! is reported without touching the bus. That is what lets the guard tests run
-//! headlessly and what the bash client achieved by validating before calling
-//! gdbus.
+//! headlessly.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -40,11 +39,9 @@ const ERROR_SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 /// own.
 ///
 /// zbus defaults to no timeout at all, so a shell that is on the bus but whose
-/// main loop is wedged would hang wctl forever. The bash client inherited 25 s
-/// from both gdbus and busctl, and a hang is worse than an error here: these
-/// commands run from keybindings and scripts. 25 s is right for a batch script
-/// and far too long for a keybinding, so `--timeout`/`WCTL_TIMEOUT` overrides
-/// it (see `main::global_options`).
+/// main loop is wedged would hang wctl forever. 25 s, the default of gdbus and
+/// busctl, is right for a batch script and far too long for a keybinding, so
+/// `--timeout`/`WCTL_TIMEOUT` overrides it (see `main::global_options`).
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 25;
 
 /// The name and the detail of a D-Bus error reply, or `None` for a failure
