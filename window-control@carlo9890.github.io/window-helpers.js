@@ -212,6 +212,8 @@ class HeldRequests {
         this.workspace = null;            // a held change of workspace: { index, append }
         this.maximize = false;
         this.fullscreen = false;
+        // The held requests are for a maximized window, so they restore it.
+        this.restores = false;
     }
 
     hold(sets, request, monitor) {
@@ -294,7 +296,12 @@ export class WindowPlacer {
             return;
         if (monitor !== null && monitor !== global.display.get_primary_monitor())
             this._dropLateWorkspace(win);
-        if (maximizeFlags(win) !== 0)
+        const held = this._answers.get(win)?.held;
+        // Mutter up to 48 restores a window on its way to another monitor to a
+        // wrong frame, so the restore waits until the window is there.
+        if (held && maximizeFlags(win) !== 0 && this.monitorOf(win) !== win.get_monitor())
+            held.restores = true;
+        else if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), { waitMs: UNMAXIMIZE_SETTLE_MS });
         const waiting = this._answers.get(win);
         if (waiting)
@@ -309,7 +316,7 @@ export class WindowPlacer {
         // A maximize, a tile or a fullscreen that the window has now, and had
         // not when place() held a request, is newer than that request. It is
         // no newer place for the window than the monitor above.
-        if (!win.is_fullscreen() && maximizeFlags(win) === 0) {
+        if (!win.is_fullscreen() && (maximizeFlags(win) === 0 || held.restores)) {
             for (const { sets, request, monitor } of held.inRunOrder())
                 this.place(win, request, monitor, sets);
         } else if (held.moveToMonitor === null && held.inRunOrder().some(({ monitor }) => monitor !== null)) {
@@ -322,11 +329,18 @@ export class WindowPlacer {
             this.fullscreen(win);
         if (!held.workspace)
             return;
-        // A request above can be the one that takes the window to its monitor,
-        // and the workspace then waits again.
+        // The workspace waits for the last answer: a request above can be the
+        // one that takes the window to its monitor, a restore can take it back
+        // to its old monitor first, and a window that a workspace hides can
+        // answer a new size with a wrong one.
+        const next = this._answers.get(win);
+        if (next) {
+            next.held.workspace = held.workspace;
+            return;
+        }
         const { index, append } = held.workspace;
         const primary = global.display.get_primary_monitor();
-        if (!this._answers.has(win) && held.monitor === primary && win.get_monitor() !== primary)
+        if (held.monitor === primary && win.get_monitor() !== primary)
             this._changeWorkspaceOnArrival(win, index, append);
         else
             this.changeWorkspace(win, index, append);

@@ -202,6 +202,37 @@ center_slow_client "\"center\": \"both\", \"monitor\": $primary" move-to-monitor
 assert_field .monitor_index "$secondary" "a client that answers after a newer move to a monitor"
 
 echo ""
+echo "--- A rule takes a maximized window to another monitor ---"
+# The client answers each new size on its own, so mutter can restore the window
+# to its old monitor, or hide it, between two answers.
+CLIENT_PID=""
+new_client() {
+    "$(dirname "$0")/frame-client.py" "$TITLE" --delay 30 >/dev/null &
+    CLIENT_PID=$!
+    TEST_WINDOW_ID=$("$WCTL" wait -p "$CLIENT_PID" --timeout 10)
+    "$WCTL" move-to-monitor "$TEST_WINDOW_ID" "$1" >/dev/null
+    "$WCTL" resize "$TEST_WINDOW_ID" 700 500 >/dev/null
+    wait_for_change
+    "$WCTL" maximize "$TEST_WINDOW_ID" >/dev/null
+    wait_for_change
+}
+cleanup_test_window
+write_rules
+normal_w=700 normal_h=500
+new_client "$primary"
+apply_rule "\"center\": \"both\", \"monitor\": $secondary, \"workspace\": 1"
+assert_field .monitor_index "$secondary" "a center on the other monitor: the monitor"
+assert_centered "a center on the other monitor" "$secondary"
+kill "$CLIENT_PID"
+write_rules
+new_client "$secondary"
+apply_rule "\"tile\": \"left\", \"monitor\": $primary, \"workspace\": 1"
+assert_tiled left "$primary" "a tile on the primary monitor and workspace 1"
+assert_field .workspace_index 1 "a tile on the primary monitor and workspace 1: the workspace"
+kill "$CLIENT_PID"
+TEST_WINDOW_ID="" TEST_WINDOW_PID=""
+
+echo ""
 echo "--- The rule's monitor goes away before the window is restored ---"
 new_maximized_window
 write_rules "\"tile\": \"left\", \"monitor\": $secondary"
@@ -211,7 +242,8 @@ gjs -m "$(dirname "$0")/set-monitors.js" 1
 wait_for_change
 kill -CONT "$TEST_WINDOW_PID"
 wait_for_change
-assert_normal_size "the monitor went away"
+assert_field .is_maximized true "the monitor went away: the rule changes nothing"
+assert_field .monitor_index "$primary" "the monitor went away: the monitor"
 gjs -m "$(dirname "$0")/set-monitors.js" 2
 
 summary

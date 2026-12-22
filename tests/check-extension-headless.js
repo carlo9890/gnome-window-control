@@ -3913,9 +3913,13 @@ export class PopupSeparatorMenuItem {
         apply(restored);
         await sleep(1200);                 // past UNMAXIMIZE_SETTLE_MS
         await restored.arrive();
-        await sleep(NEXT_ANSWER_WAIT_MS + 100);
-        check('the workspace waits for a frame that runs before the window has come', moves(restored) === '[0]',
-            moves(restored));
+        const beforeFrame = moves(restored);
+        restored.emit('size-changed');     // the answer to the restore
+        await sleep(50);
+        restored.emit('size-changed');     // the answer to the frame
+        await sleep(50);
+        check('the workspace waits for a frame that runs before the window has come', beforeFrame === undefined &&
+            moves(restored) === '[0]', `${beforeFrame}, ${moves(restored)}`);
 
         // No move is on the way, so the change takes a sticky window off all
         // workspaces at once.
@@ -4034,6 +4038,11 @@ export class PopupSeparatorMenuItem {
         await sleep(1200);
         check('a center on another monitor waits for a window that is not restored yet', moves(slowElsewhere) === '[]',
             moves(slowElsewhere));
+        // The answer to the move, which the restore waits for.
+        slowElsewhere.monitor = 1;
+        slowElsewhere.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
+        slowElsewhere.emit('size-changed');
+        await sleep(50);
         restore(slowElsewhere);
         await sleep(50);
         check('a center on another monitor places the window once it is restored',
