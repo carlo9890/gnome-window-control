@@ -25,7 +25,7 @@ gdbus call --session \
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `List` | `() -> a(tssssbiiii)` | List all windows |
+| `List` | `() -> a(tssssbiiii)` | List all windows. The monitor index follows the rule of `monitor_index` in `ListDetailed` |
 | `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. When a move to another monitor waits until the window has answered an earlier request, `monitor_index` already names that monitor, and `frame_rect` follows |
 | `ListMonitors` | `() -> s` | List monitors as JSON |
 | `Activate` | `(t) -> b` | Hide the overview, activate window by ID |
@@ -33,7 +33,7 @@ gdbus call --session \
 | `ActivateByTitleSubstring` | `(s) -> b` | Activate by title substring |
 | `ActivateByWmClass` | `(s) -> b` | Activate by WM class |
 | `ActivateByPid` | `(i) -> b` | Activate by process ID |
-| `Focus` | `(t) -> b` | Hide the overview, focus window without raising it |
+| `Focus` | `(t) -> b` | Hide the overview, focus window without raising it. `false` also for a hidden window: one that is minimized, transient for a minimized window, on another workspace, or hidden while the desktop is shown |
 | `Close` | `(t) -> b` | Ask the window to close |
 | `GetFocused` | `() -> (tss)` | The focused window: ID, title, class |
 | `Move` | `(tii) -> ()` | Move window to (x, y). Raises on failure; see [Errors](#errors) |
