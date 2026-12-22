@@ -5,7 +5,7 @@
 use crate::commands::{not_found, report, take_flag};
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::model::{self, Ctx};
-use crate::selector;
+use crate::selector::{self, Kind};
 
 const ACTIVATE_USAGE: &str =
     "Usage: wctl activate <ID> [--no-animation] or wctl activate -t|-s|-c|-p <value>";
@@ -15,48 +15,42 @@ const ACTIVATE_USAGE: &str =
 /// overrides an earlier one.
 pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let (no_animation, args) = take_flag(args, "--no-animation");
-    let mut mode = "id";
-    let mut value = String::new();
+    let mut kind = None;
+    let mut value = "";
 
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        let (next_mode, what) = match arg {
-            "-t" => ("title", "a title"),
-            "-s" => ("substring", "a substring"),
-            "-c" => ("class", "a WM class"),
-            "-p" => ("pid", "a PID"),
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let what = match arg.as_str() {
+            "-t" => "a title",
+            "-s" => "a substring",
+            "-c" => "a WM class",
+            "-p" => "a PID",
             other if other.starts_with('-') => {
                 return Err(Fail::error(format!("Unknown option: {other}")))
             }
-            _ => ("id", ""),
+            id => {
+                (kind, value) = (None, id);
+                continue;
+            }
         };
-
-        if next_mode == "id" {
-            value = arg.to_string();
-            index += 1;
-        } else {
-            let Some(argument) = args.get(index + 1) else {
-                return Err(Fail::error(format!(
-                    "Option {arg} requires {what} argument"
-                )));
-            };
-            value = argument.clone();
-            index += 2;
-        }
-        mode = next_mode;
+        let Some(argument) = args.next() else {
+            return Err(Fail::error(format!(
+                "Option {arg} requires {what} argument"
+            )));
+        };
+        (kind, value) = (selector::kind_for_option(arg), argument);
     }
 
     if value.is_empty() {
         return Err(Fail::error(ACTIVATE_USAGE));
     }
-    if no_animation && mode != "id" {
+    if no_animation && kind.is_some() {
         return Err(Fail::error("Option --no-animation requires a window ID"));
     }
 
-    let ok = match mode {
-        "id" => {
-            let id = selector::validate_id(&value)?;
+    let ok = match kind {
+        None => {
+            let id = selector::validate_id(value)?;
             let method = if no_animation {
                 "ActivateNoAnimation"
             } else {
@@ -64,13 +58,11 @@ pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             };
             ctx.bus.call_bool(method, &(id,))?
         }
-        "title" => ctx.bus.call_bool("ActivateByTitle", &(value.clone(),))?,
-        "substring" => ctx
-            .bus
-            .call_bool("ActivateByTitleSubstring", &(value.clone(),))?,
-        "class" => ctx.bus.call_bool("ActivateByWmClass", &(value.clone(),))?,
-        _ => {
-            let pid = selector::validate_pid(&value)?;
+        Some(Kind::Title) => ctx.bus.call_bool("ActivateByTitle", &(value,))?,
+        Some(Kind::Substring) => ctx.bus.call_bool("ActivateByTitleSubstring", &(value,))?,
+        Some(Kind::Class) => ctx.bus.call_bool("ActivateByWmClass", &(value,))?,
+        Some(Kind::Pid) => {
+            let pid = selector::validate_pid(value)?;
             ctx.bus.call_bool("ActivateByPid", &(pid,))?
         }
     };
