@@ -65,7 +65,7 @@ export class WindowRules {
         // The labels of the files whose rules are off: unreadable or invalid.
         this.failedFiles = [];
         // Set by the extension; called after each load.
-        this.onLoad = null;
+        this.onLoad = () => {};
     }
 
     enable() {
@@ -214,7 +214,7 @@ export class WindowRules {
         console.debug(`[Window Control] ${this._rules.length} rule(s) loaded`);
         this._syncWatch();
         this._syncOverlays();
-        this.onLoad?.();
+        this.onLoad();
     }
 
     // An overlay rule holds for the windows already open too, not only for

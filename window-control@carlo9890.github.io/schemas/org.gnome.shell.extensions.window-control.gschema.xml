@@ -31,7 +31,7 @@
     <key name="show-indicator" type="b">
       <default>false</default>
       <summary>Show an icon in the top bar</summary>
-      <description>The icon opens a menu that switches the placement of new windows, applies the rules again, makes a rule from the focused window, tiles the focused window and opens the preferences window.</description>
+      <description>Its menu switches the placement of new windows, applies the rules again, makes a rule from the focused window or tiles it, and opens the preferences.</description>
     </key>
 
     <key name="place-new-windows" type="b">

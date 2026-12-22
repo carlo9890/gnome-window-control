@@ -4046,7 +4046,7 @@ export class PopupSeparatorMenuItem {
         let loadedFailed = null;
         rules.onLoad = () => (loadedFailed = rules.failedFiles);
         await sleep(300);
-        rules.onLoad = null;
+        rules.onLoad = () => {};
         check('rules.d: an unreadable drop-in is a failed file, and the load reports it',
             JSON.stringify(loadedFailed) === '["rules.json","rules.d/h.json"]', JSON.stringify(loadedFailed));
         GLib.unlink(`${dropIns}/h.json`);

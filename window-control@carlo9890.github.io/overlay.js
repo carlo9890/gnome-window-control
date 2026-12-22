@@ -64,9 +64,9 @@ export class WindowOverlays {
     }
 
     destroy() {
+        this._sources.clear();
         for (const win of [...this._windows.keys()])
             this.remove(win);
-        this._sources.clear();
     }
 
     get size() {
@@ -79,9 +79,9 @@ export class WindowOverlays {
 
     _forget(win) {
         const entry = this._windows.get(win);
+        this._removeGrace(entry);
         for (const id of entry.ids)
             win.disconnect(id);
-        this._removeGrace(entry);
         for (const name of SKIP_TASKBAR_NAMES)
             delete win[name];
         this._windows.delete(win);
