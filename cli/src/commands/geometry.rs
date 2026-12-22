@@ -387,36 +387,29 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let mut monitor: Option<i32> = None;
     let mut tokens: Vec<&str> = Vec::new();
 
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--json" => {
-                json_output = true;
-                index += 1;
-            }
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => json_output = true,
             "--monitor" => {
-                let Some(value) = args.get(index + 1) else {
+                let Some(value) = args.next() else {
                     return Err(Fail::error("Option --monitor requires an argument"));
                 };
                 monitor = Some(commands::index(value, "Monitor")?);
-                index += 2;
             }
             // Only long options are options here: X and Y accept a negative
             // pixel coordinate, and `-50` must stay a positional.
             other if other.starts_with("--") => {
                 return Err(Fail::error(format!("Unknown option: {other}")))
             }
-            other => {
-                tokens.push(other);
-                index += 1;
-            }
+            other => tokens.push(other),
         }
     }
 
-    let [x, y, width, height] = tokens[..] else {
-        return Err(Fail::error(resolve_place_usage()));
-    };
-    geometry::check_place_tokens([x, y, width, height])?;
+    let tokens: [&str; 4] = tokens
+        .try_into()
+        .map_err(|_| Fail::error(resolve_place_usage()))?;
+    geometry::check_place_tokens(tokens)?;
 
     let monitor_index = match monitor {
         Some(index) => index,
@@ -426,7 +419,7 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let placement = Placement {
         monitor_index,
         workarea,
-        target: geometry::resolve_place_rect([x, y, width, height], workarea)?,
+        target: geometry::resolve_place_rect(tokens, workarea)?,
     };
 
     if json_output {

@@ -178,31 +178,24 @@ pub fn default_path() -> Result<PathBuf> {
     Ok(base.join("gnome-window-control").join("rules.json"))
 }
 
-/// Take `--file PATH` out of the argument list, leaving the rest. The value of
-/// another option is skipped, so `-t --file` matches the title `--file`.
+/// Take `--file PATH` out of the argument list, leaving the rest.
 fn take_file_option(args: &[String]) -> Result<(Option<PathBuf>, Vec<String>)> {
     let mut path = None;
     let mut rest = Vec::with_capacity(args.len());
-    let mut index = 0;
-    while index < args.len() {
-        if args[index] == "--file" {
-            // A following option is not a path: `--file --json` would
-            // otherwise report "no rules file" for a file named --json.
-            let Some(value) = args
-                .get(index + 1)
-                .filter(|value| !value.is_empty() && !value.starts_with("--"))
-            else {
-                return Err(Fail::error("Option --file requires a value"));
-            };
-            path = Some(PathBuf::from(value));
-            index += 2;
-        } else if super::VALUE_OPTIONS.contains(&args[index].as_str()) {
-            rest.extend(args[index..].iter().take(2).cloned());
-            index += 2;
-        } else {
-            rest.push(args[index].clone());
-            index += 1;
+    for word in super::words(args) {
+        if word[0] != "--file" {
+            rest.extend_from_slice(word);
+            continue;
         }
+        // A following option is not a path: `--file --json` would otherwise
+        // report "no rules file" for a file named --json.
+        let Some(value) = word
+            .get(1)
+            .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        else {
+            return Err(Fail::error("Option --file requires a value"));
+        };
+        path = Some(PathBuf::from(value));
     }
     Ok((path, rest))
 }
@@ -1105,44 +1098,32 @@ struct AddOptions {
 fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
     let mut options = AddOptions::default();
     let mut rest = Vec::with_capacity(args.len());
-    let mut index = 0;
-    while index < args.len() {
-        let option = args[index].as_str();
+    for word in super::words(args) {
+        let option = word[0].as_str();
+        if !matches!(option, "--workspace" | "--monitor" | "--min-width" | "--at") {
+            rest.extend_from_slice(word);
+            continue;
+        }
+        let Some(value) = word.get(1) else {
+            return Err(Fail::error(format!("Option {option} requires a value")));
+        };
+        let not_a_number = || Fail::error(format!("{option} must be a non-negative number"));
+        // i32 is the bound the rule itself is validated against.
+        let number = super::index(value, option).ok().map(i64::from);
         match option {
-            "--workspace" | "--monitor" | "--min-width" | "--at" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Err(Fail::error(format!("Option {option} requires a value")));
-                };
-                let not_a_number =
-                    || Fail::error(format!("{option} must be a non-negative number"));
-                // i32 is the bound the rule itself is validated against.
-                let number = super::index(value, option).ok().map(i64::from);
-                match option {
-                    "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
-                    "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
-                    "--min-width" => {
-                        let width = number
-                            .filter(|width| *width > 0)
-                            .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
-                        options.min_width = Some(width);
-                    }
-                    // --at is a position in the file, not a rule field: any run
-                    // of digits is a number here, and one past the end is
-                    // reported as that.
-                    _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
-                    _ => options.at = Some(value.clone()),
-                }
-                index += 2;
+            "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
+            "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
+            "--min-width" => {
+                let width = number
+                    .filter(|width| *width > 0)
+                    .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
+                options.min_width = Some(width);
             }
-            // A selector option's VALUE is never an option name.
-            _ if super::VALUE_OPTIONS.contains(&option) => {
-                rest.extend(args[index..].iter().take(2).cloned());
-                index += 2;
-            }
-            _ => {
-                rest.push(args[index].clone());
-                index += 1;
-            }
+            // --at is a position in the file, not a rule field: any run of
+            // digits is a number here, and one past the end is reported as
+            // that.
+            _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
+            _ => options.at = Some(value.clone()),
         }
     }
     Ok((options, rest))

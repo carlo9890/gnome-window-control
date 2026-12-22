@@ -32,28 +32,23 @@ pub fn list(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let mut json_output = false;
     let mut workspace: Option<i64> = None;
     let mut monitor: Option<i64> = None;
-    let mut class: Option<String> = None;
+    let mut class: Option<&str> = None;
 
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        match arg {
-            "--json" => {
-                json_output = true;
-                index += 1;
-            }
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => json_output = true,
             "--workspace" | "--monitor" | "--class" => {
                 let value = args
-                    .get(index + 1)
+                    .next()
                     .ok_or_else(|| Fail::error(format!("Option {arg} requires an argument")))?;
-                match arg {
+                match arg.as_str() {
                     "--workspace" => {
                         workspace = Some(i64::from(commands::index(value, "Workspace")?))
                     }
                     "--monitor" => monitor = Some(i64::from(commands::index(value, "Monitor")?)),
-                    _ => class = Some(value.clone()),
+                    _ => class = Some(value),
                 }
-                index += 2;
             }
             other if other.starts_with('-') => {
                 return Err(Fail::error(format!("Unknown option: {other}")))
@@ -63,7 +58,7 @@ pub fn list(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     }
 
     let windows = ctx.windows()?;
-    let windows = selector::filter(&windows, workspace, monitor, class.as_deref());
+    let windows = selector::filter(&windows, workspace, monitor, class);
 
     if json_output {
         println!("{}", Value::Array(windows));
