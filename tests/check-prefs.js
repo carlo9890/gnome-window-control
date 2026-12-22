@@ -93,7 +93,7 @@ GLib.log_set_writer_func((level, fields) => {
 
 {
     for (const [stored, label] of [['<Super><Control>KP_Home', 'Super+Ctrl+KP 7'],
-        ['<Super><Control>KP_Multiply', 'Super+Ctrl+KP Multiply'], ['<Primary><Alt>KP_Page_Down', 'Ctrl+Alt+KP 3'],
+        ['<Super><Control>KP_Multiply', 'Super+Ctrl+KP *'], ['<Super>comma', 'Super+,'], ['<Super>odiaeresis', 'Super+odiaeresis'], ['<Primary><Alt>KP_Page_Down', 'Ctrl+Alt+KP 3'],
         ['<Shift><Super>a', 'Shift+Super+A'], ['<Super>Page_Up', 'Super+Page Up'], ['F5', 'F5']])
         check(`${stored} reads ${label} in the menu`, acceleratorLabel(stored) === label, acceleratorLabel(stored));
 }

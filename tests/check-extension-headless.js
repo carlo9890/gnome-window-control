@@ -2846,7 +2846,7 @@ export class PopupSeparatorMenuItem {
             check('with no focused window the window items are off',
                 addRule?.sensitive === false && tileItem?.sensitive === false);
             check('Apply Rules Again shows its shortcut',
-                hintOf(itemLabelled('Apply Rules Again')) === 'Super+Ctrl+KP Multiply',
+                hintOf(itemLabelled('Apply Rules Again')) === 'Super+Ctrl+KP *',
                 JSON.stringify(hintOf(itemLabelled('Apply Rules Again'))));
             check('the submenu lists the tile shortcuts with their names, in numpad order',
                 JSON.stringify(tileItems.map(item => item.label.text)) === JSON.stringify(['Top Left', 'Top Center',
