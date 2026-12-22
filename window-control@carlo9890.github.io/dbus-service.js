@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, minimizeWindow, moveToMonitor,
+    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow, moveToMonitor,
     skipNextEffect, targetMonitor, watchFirstShow,
 } from './window-helpers.js';
 
@@ -403,14 +403,11 @@ export class WindowControlService {
         return this._activateMatching('pid', String(pid));
     }
 
-    // Mutter does not focus a minimized window or one on another workspace,
-    // so that is reported as false rather than as a focus. is_hidden() is
-    // not asked: mutter updates it later, so it is still true right after an
-    // unminimize or a workspace switch.
+    // Mutter does not focus a window that it does not show, so that is reported
+    // as false rather than as a focus.
     Focus(windowId) {
         return this._actOnWindow(windowId, 'Focus', win => {
-            if (win.minimized ||
-                !win.located_on_workspace(global.workspace_manager.get_active_workspace()))
+            if (!mayBeVisible(win))
                 return false;
             _hideOverview();
             win.focus(_timestamp());

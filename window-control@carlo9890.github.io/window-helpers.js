@@ -137,18 +137,20 @@ export function watchFirstShow(win, shown) {
     };
 }
 
+// Whether mutter shows the window, or would once it is mapped: it is on the
+// active workspace, and neither minimized, nor transient for a minimized
+// window, nor hidden by "show the desktop". is_hidden() is the result of that,
+// but mutter updates it later, so it is still true right after an unminimize
+// or a workspace switch.
+export function mayBeVisible(win) {
+    return win.showing_on_its_workspace() &&
+        win.located_on_workspace(global.workspace_manager.get_active_workspace());
+}
+
 // For a window whose map was not watched: is it in the one state a window
-// mutter has not mapped yet can be in? That is hidden while unminimized and on
-// the active workspace. Mutter also hides a transient window while a window it
-// is transient for is minimized, so such a window counts as mapped.
+// mutter has not mapped yet can be in, hidden with nothing that hides it?
 export function looksUnmapped(win) {
-    if (!win.is_hidden() || win.minimized)
-        return false;
-    for (let parent = win.get_transient_for(); parent; parent = parent.get_transient_for()) {
-        if (parent.minimized)
-            return false;
-    }
-    return win.located_on_workspace(global.workspace_manager.get_active_workspace());
+    return win.is_hidden() && mayBeVisible(win);
 }
 
 // The workarea a window's geometry resolves against: the workspace the window

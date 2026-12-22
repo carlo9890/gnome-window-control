@@ -423,6 +423,8 @@ export class PopupSeparatorMenuItem {
         index: () => 0,
     };
 
+    let desktopShown = false;
+
     class FakeWindow extends Emitter {
         constructor({ id, wmClass, type = Meta.WindowType.NORMAL, maximizeFlags = 0 }) {
             super();
@@ -471,6 +473,16 @@ export class PopupSeparatorMenuItem {
         get_window_type() { return this.type; }
         is_hidden() { return this.hidden; }
         located_on_workspace() { return this.onActiveWorkspace; }
+
+        // As mutter: also false for a transient window of a minimized one, and
+        // while the desktop is shown.
+        showing_on_its_workspace() {
+            for (let win = this; win; win = win.transientFor) {
+                if (win.minimized)
+                    return false;
+            }
+            return !desktopShown;
+        }
         get_client_type() { return this.clientType; }
         is_fullscreen() { return this.fullscreen; }
         maximize() { this.maximizeFlags = Meta.MaximizeFlags.BOTH; }
@@ -796,7 +808,7 @@ export class PopupSeparatorMenuItem {
         const parent = createWindow({ id: 14, wmClass: 'P' });
         parent.minimized = true;
         const transient = createWindow({ id: 15, wmClass: 'T' });
-        transient.get_transient_for = () => parent;
+        transient.transientFor = parent;
         const service = startService();
         const shown = () => Object.fromEntries(JSON.parse(service.ListDetailed())
             .map(doc => [doc.id, doc.has_been_shown]));
@@ -808,6 +820,10 @@ export class PopupSeparatorMenuItem {
             shown()[12] === false, JSON.stringify(shown()));
         check('a window hidden because its parent is minimized has been shown',
             shown()[15] === true, JSON.stringify(shown()));
+        desktopShown = true;
+        check('a window hidden because the desktop is shown has been shown',
+            shown()[12] === true, JSON.stringify(shown()));
+        desktopShown = false;
         check('a window created while no wait runs keeps only a first-show watch',
             created.handlerCount() === 2, `${created.handlerCount()} handler(s)`);
         const wait = invocation();
@@ -956,6 +972,18 @@ export class PopupSeparatorMenuItem {
         check('Focus hides the overview before it focuses the window',
             focused === true && overviewAtFocus === false && !Main.overview.visible,
             `ok ${focused}, overview at focus ${overviewAtFocus}, after ${Main.overview.visible}`);
+
+        // Mutter focuses no window that it does not show.
+        let focusCalls = 0;
+        win.focus = () => focusCalls++;
+        win.transientFor = createWindow({ id: 19, wmClass: 'P' });
+        win.transientFor.minimized = true;
+        check('Focus reports false for a window whose parent is minimized', service.Focus(18) === false);
+        win.transientFor = null;
+        desktopShown = true;
+        check('Focus reports false while the desktop is shown', service.Focus(18) === false);
+        desktopShown = false;
+        check('Focus focuses no window that it refuses', focusCalls === 0, `${focusCalls} call(s)`);
         service.unexport();
         windows.length = 0;
     }

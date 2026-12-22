@@ -142,6 +142,36 @@ EOF
         "$look: a tile right after wctl wait"
     [[ "$look" == decorated ]] || kill "$client_pid"
 done
+
+echo ""
+echo "--- A window that mutter hides ---"
+"$WCTL" activate "$child" >/dev/null
+wait_for_change
+run_wctl focus "$child"
+assert_exit_code 0 "$WCTL_EXIT_CODE" "wctl focus takes a visible window"
+"$WCTL" minimize "$parent" >/dev/null
+wait_for_change
+run_wctl focus "$child"
+assert_exit_code 3 "$WCTL_EXIT_CODE" "wctl focus refuses a window whose parent is minimized"
+"$WCTL" unminimize "$parent" >/dev/null
+run_wctl focus "$child"
+assert_exit_code 0 "$WCTL_EXIT_CODE" "wctl focus takes it right after the parent is unminimized"
+if command -v wmctrl >/dev/null; then
+    # Loaded again, the extension has not seen the window shown.
+    for method in DisableExtension EnableExtension; do
+        gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+            --method "org.gnome.Shell.Extensions.$method" window-control@carlo9890.github.io >/dev/null
+        wait_for_change
+        [[ "$method" == EnableExtension ]] || wmctrl -k on
+    done
+    run_wctl wait -t wctl-test-decorated-child --timeout 3
+    assert_exit_code 0 "$WCTL_EXIT_CODE" "wctl wait finds a window while the desktop is shown"
+    run_wctl focus "$child"
+    assert_exit_code 3 "$WCTL_EXIT_CODE" "wctl focus refuses a window while the desktop is shown"
+    wmctrl -k off
+else
+    skip "a window while the desktop is shown: wmctrl not found"
+fi
 kill "$client_pid" 2>/dev/null || true
 
 summary

@@ -66,8 +66,9 @@ export const DBUS_INTERFACE_XML = `
 
     <!--
       Hides the Activities overview, then focuses the window without raising
-      it. false also for a hidden window
-      (minimized, or on another workspace), which mutter does not focus.
+      it. false also for a hidden window, which mutter does not focus: one that
+      is minimized, transient for a minimized window, on another workspace, or
+      hidden while the desktop is shown.
     -->
     <method name="Focus">
       <arg type="t" direction="in" name="window_id"/>
