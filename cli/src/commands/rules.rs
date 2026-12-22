@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Value};
 
 use crate::fail::{Fail, Result};
 use crate::model::{self, Ctx};
@@ -808,7 +808,7 @@ fn path_command(args: &[String]) -> Result<()> {
 /// Only the selectors a STATIC file can carry. A numeric ID, `focused`
 /// and `-p` all name a window that exists right now, which is exactly what a
 /// rule cannot do: it is evaluated against windows that do not exist yet.
-fn parse_rule_match(args: &[String]) -> Result<(Map<String, Value>, usize)> {
+fn parse_rule_match(args: &[String]) -> Result<Value> {
     let refused = |named: &str| {
         Fail::error(format!(
             "{named} names a window that already exists; a rule matches windows \
@@ -848,14 +848,12 @@ fn parse_rule_match(args: &[String]) -> Result<(Map<String, Value>, usize)> {
         )));
     }
 
-    let mut block = Map::new();
-    block.insert(key.to_string(), Value::String(value.clone()));
-    Ok((block, 2))
+    Ok(json!({ key: value }))
 }
 
-/// Parse the action of `rules add`, validating through the same grammar the
-/// rule will be validated by.
-fn parse_rule_action(kind: &str, rest: &[String]) -> Result<(String, Value)> {
+/// Parse the value of the action `kind` of `rules add`, validating through the
+/// same grammar the rule will be validated by.
+fn parse_rule_action(kind: &str, rest: &[String]) -> Result<Value> {
     match kind {
         "tile" => {
             let [position] = rest else {
@@ -864,42 +862,27 @@ fn parse_rule_action(kind: &str, rest: &[String]) -> Result<(String, Value)> {
             // The command's own grammar, so a rule cannot accept a position
             // `wctl tile` would refuse.
             crate::geometry::tile_cells(position)?;
-            Ok(("tile".to_string(), Value::String(position.clone())))
+            Ok(json!(position))
         }
-        "center" => {
-            let axis = match rest {
-                [] => "both",
-                [axis] => crate::geometry::parse_center_axis(axis)?,
-                _ => {
-                    return Err(Fail::error(
-                        "Usage: wctl rules add <MATCH> center [horizontal|vertical|both]",
-                    ))
-                }
-            };
-            Ok(("center".to_string(), Value::String(axis.to_string())))
-        }
+        "center" => match rest {
+            [] => Ok(json!("both")),
+            [axis] => Ok(json!(crate::geometry::parse_center_axis(axis)?)),
+            _ => Err(Fail::error(
+                "Usage: wctl rules add <MATCH> center [horizontal|vertical|both]",
+            )),
+        },
         "place" => {
             let [x, y, width, height] = rest else {
                 return Err(Fail::error(
                     "Usage: wctl rules add <MATCH> place <X> <Y> <WIDTH> <HEIGHT>",
                 ));
             };
+            let tokens = [x, y, width, height].map(String::as_str);
             // Resolved against the probe workarea, the same check the rule
             // itself gets at load time, so a percentage that cannot produce a
             // pixel is refused here rather than written and then rejected.
-            crate::geometry::resolve_place_rect(
-                [x.as_str(), y.as_str(), width.as_str(), height.as_str()],
-                rules::PROBE_WORKAREA,
-            )?;
-            Ok((
-                "place".to_string(),
-                Value::Array(
-                    [x, y, width, height]
-                        .into_iter()
-                        .map(|token| Value::String(token.clone()))
-                        .collect(),
-                ),
-            ))
+            crate::geometry::resolve_place_rect(tokens, rules::PROBE_WORKAREA)?;
+            Ok(json!(tokens))
         }
         other => Err(Fail::error(format!(
             "Unknown action: {other}. Use tile, place or center."
@@ -925,15 +908,17 @@ fn shadows(earlier: &rules::Rule, later: &rules::Rule) -> bool {
     width_implied
         && earlier.matches.iter().all(|general| {
             later.matches.iter().any(|specific| {
-                match (general.kind.as_str(), specific.kind.as_str()) {
+                match (general.key.as_str(), specific.key.as_str()) {
                     ("class", "class") | ("title", "title") => general.value == specific.value,
-                    ("substring", "title" | "substring" | "prefix" | "suffix") => {
+                    ("substr", "title" | "substr" | "title_prefix" | "title_suffix") => {
                         specific.value.contains(&general.value)
                     }
-                    ("prefix", "title" | "prefix") => specific.value.starts_with(&general.value),
-                    ("suffix", "title" | "suffix") => specific.value.ends_with(&general.value),
-                    ("class_prefix", "class" | "class_prefix") => {
+                    ("title_prefix", "title" | "title_prefix")
+                    | ("class_prefix", "class" | "class_prefix") => {
                         specific.value.starts_with(&general.value)
+                    }
+                    ("title_suffix", "title" | "title_suffix") => {
+                        specific.value.ends_with(&general.value)
                     }
                     _ => false,
                 }
@@ -1181,36 +1166,29 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let (options, rest) = take_add_options(&args)?;
 
-    let (mut match_block, shift) = parse_rule_match(&rest)?;
+    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
+    let mut rule = json!({ "match": parse_rule_match(&rest)? });
     if let Some(min_width) = options.min_width {
-        match_block.insert(rules::MIN_WIDTH_KEY.to_string(), Value::from(min_width));
+        rule["match"][rules::MIN_WIDTH_KEY] = json!(min_width);
     }
-    let action = match rest[shift..].split_first() {
-        Some((kind, action_args)) => Some(parse_rule_action(kind, action_args)?),
-        None if options.workspace.is_some() || options.monitor.is_some() || overlay => None,
+    match rest[2..].split_first() {
+        Some((kind, action_args)) => rule[kind] = parse_rule_action(kind, action_args)?,
+        None if options.workspace.is_some() || options.monitor.is_some() || overlay => {}
         None => {
             return Err(Fail::error(format!(
                 "A rule needs an action, --workspace, --monitor or --overlay. {ADD_USAGE}"
             )))
         }
-    };
-
-    // Built in RULE_KEYS order, so the file reads the way the spec lists them.
-    let mut rule = Map::new();
-    rule.insert("match".to_string(), Value::Object(match_block));
-    if let Some((key, value)) = action {
-        rule.insert(key, value);
     }
     if let Some(workspace) = options.workspace {
-        rule.insert("workspace".to_string(), Value::from(workspace));
+        rule["workspace"] = json!(workspace);
     }
     if let Some(monitor) = options.monitor {
-        rule.insert("monitor".to_string(), Value::from(monitor));
+        rule["monitor"] = json!(monitor);
     }
     if overlay {
-        rule.insert("overlay".to_string(), Value::Bool(true));
+        rule["overlay"] = json!(true);
     }
-    let rule = Value::Object(rule);
 
     // The warnings are about the files the extension READS, so any other
     // `--file` earns neither them nor the bus call they cost.
@@ -1716,7 +1694,6 @@ pub fn rules(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn window_line_cannot_be_forged_by_a_title_or_a_class() {
