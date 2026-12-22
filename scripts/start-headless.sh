@@ -6,7 +6,10 @@
 # the session variables are removed, --sm-disable is passed where the shell
 # still has it (mutter 50 dropped it), GSETTINGS_BACKEND=memory keeps dconf
 # writes local.
-# Change the env line here and there together. On top of that, XDG_DATA_HOME
+# Change the env line here and there together. On top of that,
+# XDG_CURRENT_DESKTOP makes mutter's GNOME defaults apply
+# (workspaces-only-on-primary, dynamic-workspaces) when the caller has no
+# desktop session, over SSH for example, and XDG_DATA_HOME
 # and XDG_CONFIG_HOME point at a fresh scratch directory,
 # so the headless shell loads the extension from THIS checkout (copied there by
 # this script) and never reads the user's installed copy or rules.json.
@@ -52,7 +55,7 @@ fi
 
 env -u SESSION_MANAGER -u GNOME_SHELL_SESSION_MODE -u DESKTOP_AUTOSTART_ID \
     -u XDG_SESSION_ID -u INVOCATION_ID -u MANAGERPID -u JOURNAL_STREAM \
-    GSETTINGS_BACKEND=memory \
+    GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=GNOME \
     XDG_DATA_HOME="$SCRATCH/data" XDG_CONFIG_HOME="$SCRATCH/config" \
     dbus-run-session gnome-shell --headless --no-x11 "${SM_DISABLE[@]}" \
         "${MONITORS[@]}" --wayland-display "$WAYLAND_NAME" \
