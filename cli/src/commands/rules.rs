@@ -274,6 +274,15 @@ struct RuleFile {
     compiled: Vec<rules::Rule>,
 }
 
+/// Every rule of the files, in load order: (label, index in the file, rule).
+fn numbered(files: &[RuleFile]) -> impl Iterator<Item = (&str, usize, &rules::Rule)> {
+    files.iter().flat_map(|file| {
+        let label = file.label.as_str();
+        let rules = file.compiled.iter().enumerate();
+        rules.map(move |(index, rule)| (label, index, rule))
+    })
+}
+
 /// The rules of one file, or None when it does not exist.
 fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
     Ok(
@@ -286,6 +295,9 @@ fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
     )
 }
 
+/// Each file with what loading it gave: None when it does not exist.
+type LoadOrder = Vec<(Source, Result<Option<RuleFile>>)>;
+
 /// rules.json, then each drop-in file beside it, each loaded on its own as
 /// the extension loads it. What a file that does not load means is the
 /// subcommand's to decide. With a drop-in file, a validation message of
@@ -294,7 +306,7 @@ fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
 ///
 /// A rules.d that cannot be listed is a warning: the extension still loads
 /// rules.json then.
-fn load_order(user_file: &Path) -> Vec<(Source, Result<Option<RuleFile>>)> {
+fn load_order(user_file: &Path) -> LoadOrder {
     let drop_ins = drop_ins(&drop_in_folder(user_file)).unwrap_or_else(|failure| {
         eprintln!("Warning: {failure}");
         Vec::new()
@@ -312,6 +324,16 @@ fn load_order(user_file: &Path) -> Vec<(Source, Result<Option<RuleFile>>)> {
         .collect()
 }
 
+/// The files a subcommand reads: the `--file` one alone, else the load order.
+fn order_of(file: Option<PathBuf>) -> Result<LoadOrder> {
+    let Some(path) = file else {
+        return Ok(load_order(&default_path()?));
+    };
+    let source = Source { name: None, path };
+    let rules = load_file(&source, false);
+    Ok(vec![(source, rules)])
+}
+
 /// The files of the load order that load, and the failure of rules.json when
 /// it does not.
 struct LoadedFiles {
@@ -321,12 +343,10 @@ struct LoadedFiles {
     user_failure: Option<Fail>,
 }
 
-/// The files of the load order that load, for `list`, `test` and `apply`. One
-/// that does not is named in a warning and left out, as the extension leaves
-/// it out. rules.json without a drop-in file fails instead. An absent file has
-/// no rules.
-fn loaded_files(user_file: &Path) -> Result<LoadedFiles> {
-    let order = load_order(user_file);
+/// The files of `order` that load, for `list`, `test` and `apply`. One that
+/// does not is named in a warning and left out, as the extension leaves it
+/// out. A file that is alone fails instead. An absent file has no rules.
+fn loaded_files(order: LoadOrder) -> Result<LoadedFiles> {
     let alone = order.len() == 1;
     let mut loaded = LoadedFiles {
         files: Vec::new(),
@@ -351,28 +371,6 @@ fn loaded_files(user_file: &Path) -> Result<LoadedFiles> {
         }
     }
     Ok(loaded)
-}
-
-/// The files `list` and `test` read: the `--file` one alone, refused whole
-/// when it does not load, else the load order.
-fn files_of(file: Option<PathBuf>) -> Result<(PathBuf, LoadedFiles)> {
-    let Some(path) = file else {
-        let path = default_path()?;
-        let loaded = loaded_files(&path)?;
-        return Ok((path, loaded));
-    };
-    let (raw, compiled) = load(&path)?;
-    let files = vec![RuleFile {
-        label: USER_LABEL.to_string(),
-        path: path.clone(),
-        raw,
-        compiled,
-    }];
-    let loaded = LoadedFiles {
-        files,
-        user_failure: None,
-    };
-    Ok((path, loaded))
 }
 
 /// The bytes of the rules file, or None when it does not exist. Not an error:
@@ -422,25 +420,12 @@ fn parse(text: &str, path: &Path) -> Result<Value> {
 fn check(args: &[String]) -> Result<()> {
     let (file, rest) = take_file_option(args)?;
     let json = super::parse_json_flag(&rest)?;
-    if let Some(path) = file {
-        let source = Source { name: None, path };
-        return check_file(&source.path, load_file(&source, false), json);
-    }
-    let mut order = load_order(&default_path()?);
-    if order.len() == 1 {
-        let (source, rules) = order.remove(0);
-        return check_file(&source.path, rules, json);
-    }
-    check_all(order, json)
+    report_files(order_of(file)?, json)
 }
 
 fn valid_line(path: &Path, count: usize) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{}: {count} rule{plural}, valid", path.display())
-}
-
-fn no_file_line(path: &Path) -> String {
-    format!("No rules file at {}; no rules are loaded", path.display())
 }
 
 /// The `check --json` document of one file, from what loading it produced.
@@ -468,29 +453,13 @@ fn check_report(path: &Path, rules: &Result<Option<RuleFile>>) -> Value {
     }
 }
 
-/// `check` of one file, from what loading it produced.
-fn check_file(path: &Path, rules: Result<Option<RuleFile>>, json: bool) -> Result<()> {
-    if json {
-        let report = check_report(path, &rules).to_string();
-        if rules.is_err() {
-            return Err(Fail::plain(report));
-        }
-        println!("{report}");
-        return Ok(());
-    }
-    match rules? {
-        None => println!("{}", no_file_line(path)),
-        Some(file) => println!("{}", valid_line(path, file.compiled.len())),
-    }
-    Ok(())
-}
-
-/// `check` of rules.json and the drop-in files, in load order. Every file is
-/// reported before the verdict, so one broken file does not hide another.
+/// `check` of the files, in load order. Every file is reported before the
+/// verdict, so one broken file does not hide another.
 ///
-/// With `--json`, the top-level fields describe rules.json alone, and each
-/// drop-in reports its own in `dropins`.
-fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Result<()> {
+/// With `--json`, the top-level fields describe the first file, rules.json or
+/// the `--file` one, and each drop-in reports its own in `dropins`.
+fn report_files(order: LoadOrder, json: bool) -> Result<()> {
+    let alone = order.len() == 1;
     let mut errors = Vec::new();
     let mut loaded = Vec::new();
     let mut report = Value::Null;
@@ -509,7 +478,8 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
         match rules {
             Ok(None) => {
                 if !json {
-                    println!("No rules file at {}", source.path.display());
+                    let no_rules = if alone { "; no rules are loaded" } else { "" };
+                    println!("No rules file at {}{no_rules}", source.path.display());
                 }
             }
             Ok(Some(file)) => {
@@ -531,7 +501,9 @@ fn check_all(order: Vec<(Source, Result<Option<RuleFile>>)>, json: bool) -> Resu
     }
 
     if json {
-        report["dropins"] = Value::Array(drop_in_reports);
+        if !alone {
+            report["dropins"] = Value::Array(drop_in_reports);
+        }
         if errors.is_empty() {
             println!("{report}");
             return Ok(());
@@ -554,16 +526,7 @@ fn cross_file_shadows(files: &[RuleFile]) -> Vec<(&str, usize, &str, usize)> {
     let mut found = Vec::new();
     for (position, file) in files.iter().enumerate() {
         for (later_index, later) in file.compiled.iter().enumerate() {
-            let shadowing = files[..position]
-                .iter()
-                .flat_map(|earlier| {
-                    earlier
-                        .compiled
-                        .iter()
-                        .enumerate()
-                        .map(move |(index, rule)| (earlier.label.as_str(), index, rule))
-                })
-                .find(|(_, _, rule)| shadows(rule, later));
+            let shadowing = numbered(&files[..position]).find(|(_, _, rule)| shadows(rule, later));
             if let Some((label, index, _)) = shadowing {
                 found.push((label, index, file.label.as_str(), later_index));
             }
@@ -572,18 +535,9 @@ fn cross_file_shadows(files: &[RuleFile]) -> Vec<(&str, usize, &str, usize)> {
     found
 }
 
-/// Read the file and validate it, for the subcommands that need the rules
-/// themselves rather than a verdict.
-///
-/// An absent file is `(Vec::new(), Vec::new())`, not an error. A file that does
-/// not parse or does not validate IS an error.
-fn load(path: &Path) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
-    Ok(read_rules(path, false)?.unwrap_or_default())
-}
-
-/// `load` for `add` and `remove`, which rewrite the whole document: acting on
-/// a file we could not read correctly would discard whatever the user
-/// actually wrote. So a file that is not UTF-8 is refused here, though the
+/// The document for `add` and `remove`, which rewrite it whole: acting on a
+/// file we could not read correctly would discard whatever the user actually
+/// wrote. So a file that is not UTF-8 is refused here, though the
 /// extension loads it: the rewrite would put U+FFFD over those bytes.
 fn load_to_rewrite(path: &Path) -> Result<Vec<Value>> {
     let Some(bytes) = read_file(path)? else {
@@ -792,12 +746,12 @@ fn list(args: &[String]) -> Result<()> {
     if json {
         // The file unchanged, the way `list --json` and `info --json` emit the
         // extension's document unchanged.
-        let (raw, _) = load(&rules_path(file)?)?;
+        let (raw, _) = read_rules(&rules_path(file)?, false)?.unwrap_or_default();
         println!("{}", pretty(&raw)?);
         return Ok(());
     }
 
-    let (_, LoadedFiles { files, .. }) = files_of(file)?;
+    let files = loaded_files(order_of(file)?)?.files;
 
     // No file and no rules print nothing at all: a `wctl rules list | wc -l`
     // should say 0, not 1 for a header over an empty table.
@@ -1202,12 +1156,8 @@ fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
     // a file loaded before this one, or one before it in this file.
     let added = &rules[position];
     let (before, after) = files_around(target);
-    let earlier_files = before.iter().flat_map(|file| {
-        file.compiled
-            .iter()
-            .enumerate()
-            .map(|(index, rule)| (format!("rule {index} of {}", file.label), rule))
-    });
+    let earlier_files =
+        numbered(&before).map(|(label, index, rule)| (format!("rule {index} of {label}"), rule));
     let earlier_here = rules[..position]
         .iter()
         .enumerate()
@@ -1228,15 +1178,12 @@ fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
              and the first match wins, so rule {index} will never fire."
         );
     }
-    for file in &after {
-        for (index, later) in file.compiled.iter().enumerate() {
-            if shadows(added, later) {
-                eprintln!(
-                    "Warning: this rule matches every window rule {index} of {} would, \
-                     and the first match wins, so rule {index} of {} will never fire.",
-                    file.label, file.label
-                );
-            }
+    for (label, index, later) in numbered(&after) {
+        if shadows(added, later) {
+            eprintln!(
+                "Warning: this rule matches every window rule {index} of {label} would, \
+                 and the first match wins, so rule {index} of {label} will never fire."
+            );
         }
     }
 }
@@ -1371,7 +1318,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     // The files are read BEFORE the bus call: a broken rules file is the
     // user's problem to fix either way, and reporting it costs nothing.
-    let (path, loaded) = files_of(file)?;
+    let path = rules_path(file.clone())?;
+    let loaded = loaded_files(order_of(file)?)?;
 
     // A match reported against an extension that ignores the file would
     // explain a placement that never happens. This command needs the shell
@@ -1382,15 +1330,7 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         return Err(Fail::error(NO_RULES_SUPPORT).with_code(crate::fail::EXIT_NO_EXTENSION));
     }
     let files = files_the_extension_loads(&capabilities, loaded)?;
-    let rules: Vec<(&str, usize, &rules::Rule)> = files
-        .iter()
-        .flat_map(|file| {
-            file.compiled
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (file.label.as_str(), index, rule))
-        })
-        .collect();
+    let rules: Vec<_> = numbered(&files).collect();
 
     let id = crate::selector::lookup(ctx, &selector)?;
     let window = ctx.window_by_id(id)?;
@@ -1698,7 +1638,7 @@ fn apply(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         )?)
     };
 
-    let loaded = loaded_files(&default_path()?)?;
+    let loaded = loaded_files(order_of(None)?)?;
 
     let capabilities = ctx.bus.get_capabilities()?;
     if !capabilities.iter().any(|name| name == APPLY_CAPABILITY) {
@@ -2403,7 +2343,9 @@ mod tests {
         )
         .unwrap();
 
-        let (raw, compiled) = load(&file).expect("the extension loads it");
+        let (raw, compiled) = read_rules(&file, false)
+            .expect("the extension loads it")
+            .expect("the file exists");
         assert_eq!(
             raw,
             vec![json!({"match": {"title": "Caf\u{fffd}"}, "tile": "left"})]
