@@ -108,7 +108,8 @@ divided by 4 and by 2, floored. Columns and rows count from 0.
 - A rule applies once to a new window, after mutter shows it. A window that
   matched nothing is evaluated again when its class, title or type changes
   during a short grace period after it is shown (rules.js holds the length). `ApplyRules` applies the loaded rules to the open windows again.
-- The actions run in this order: `overlay`, `workspace`, `monitor`, geometry.
+- The actions run in this order: `overlay`, `monitor`, `workspace`, geometry.
+  A window that is not on the `monitor` yet gets its `workspace` once it is there.
   A `monitor` that does not exist skips the monitor move and the geometry. A
   fullscreen window gets no geometry; a maximized one is unmaximized first.
 - At each load and at `ApplyRules`, each open window whose winning rule has

@@ -13,6 +13,7 @@ MODIFICATION_TESTS=(
     test-keybindings.sh
     test-frame-requests.sh
     test-xwayland.sh
+    test-rules-placement.sh
 )
 
 if [[ -t 1 ]]; then

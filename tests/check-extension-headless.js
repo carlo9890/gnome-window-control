@@ -3594,6 +3594,76 @@ export class PopupSeparatorMenuItem {
         }
     }
 
+    // -- WindowRules: a workspace and a monitor in one rule --------------------------
+    //
+    // Mutter ignores a change of workspace for a window on a secondary monitor
+    // with workspaces-only-on-primary set, and a Wayland window that changes
+    // size leaves that monitor only when its client answers.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const rules = new WindowRules(new WindowPlacer());
+        rules.enable();
+        await sleep(300);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        const onSecondary = (id, answersLate) => {
+            const win = new FakeWindow({ id, wmClass: 'both' });
+            windows.push(win);
+            win.hidden = false;
+            win.monitor = 1;
+            win.is_on_all_workspaces = () => win.monitor === 1;
+            win.change_workspace_by_index = index => {
+                if (!win.is_on_all_workspaces())
+                    (win.workspaceMoves ??= []).push(index);
+            };
+            win.arrive = () => {
+                win.monitor = 0;
+                display.emit('window-entered-monitor', 0, win);
+            };
+            win.move_to_monitor = () => {
+                if (!answersLate)
+                    win.arrive();
+            };
+            return win;
+        };
+        const apply = win => rules.applyRules(win, () => false);
+        const moves = win => JSON.stringify(win.workspaceMoves);
+
+        const quick = onSecondary(120, false);
+        apply(quick);
+        check('a rule moves the window to its monitor before it changes the workspace', moves(quick) === '[0]',
+            moves(quick));
+
+        const late = onSecondary(121, true);
+        apply(late);
+        display.emit('window-entered-monitor', 0, quick);
+        check('the workspace waits for a window that is still on its old monitor', moves(late) === undefined,
+            moves(late));
+        late.arrive();
+        check('the workspace changes when the window enters the monitor', moves(late) === '[0]', moves(late));
+
+        const never = onSecondary(122, true);
+        apply(never);
+        apply(never);
+        check('a second apply replaces the wait of the first', rules._workspaceWaits.size === 1,
+            `${rules._workspaceWaits.size} wait(s)`);
+        await sleep(ANSWER_WAIT_MS + 200);
+        never.arrive();
+        check('the wait for the monitor ends', moves(never) === undefined && rules._workspaceWaits.size === 0,
+            `${moves(never)}, ${rules._workspaceWaits.size} wait(s)`);
+
+        const pending = onSecondary(123, true);
+        apply(pending);
+        const { timeoutId } = rules._workspaceWaits.get(pending);
+        rules.disable();
+        check('disable() drops a wait for the monitor',
+            display.handlerCount() === 0 && !sourceAlive(timeoutId) && rules._workspaceWaits.size === 0,
+            `${display.handlerCount()} handler(s) on the display`);
+        monitors.pop();
+        windows.length = 0;
+    }
+
     // -- ApplyRules: the rules applied again to open windows ---------------------
     //
     // Every shown window a rule matches is placed again, a minimized one too
