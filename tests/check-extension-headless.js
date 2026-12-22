@@ -3817,6 +3817,42 @@ export class PopupSeparatorMenuItem {
             `display ${display.handlerCount()}, window ${maximized.handlerCount()}`);
     }
 
+    // -- WindowRules: a config folder deleted and made again -------------------------
+    //
+    // GLib reports the new folder with an event for the folder itself, up to
+    // four seconds later, and none for the files that are in it by then.
+
+    {
+        const configDir = `${SCRATCH}/config/gnome-window-control`;
+        const sh = command => GLib.spawn_sync(null, ['sh', '-c', command, configDir], null, GLib.SpawnFlags.SEARCH_PATH,
+            null);
+        const rule = position => `[{"match":{"class":"app"},"tile":"${position}"}]`;
+        const sources = rules => JSON.stringify(rules._rules.map(({ source, geometry }) => [source, geometry.position]));
+        const settled = async (rules, expected) => {
+            for (let i = 0; i < 60 && sources(rules) !== expected; i++)
+                await sleep(100);
+            return sources(rules) === expected;
+        };
+        write(`${configDir}/rules.json`, rule('left'));
+        const rules = new WindowRules(new WindowPlacer());
+        rules.enable();
+        await settled(rules, '[["rules.json","left"]]');
+
+        sh('mv "$0" "$0.old"');
+        check('a config folder that is gone leaves no rules', await settled(rules, '[]'), sources(rules));
+        GLib.mkdir_with_parents(`${configDir}/rules.d`, 0o755);
+        write(`${configDir}/rules.json`, rule('right'));
+        write(`${configDir}/rules.d/a.json`, rule('top-left'));
+        check('the files of a config folder made again are loaded',
+            await settled(rules, '[["rules.json","right"],["rules.d/a.json","top-left"]]'), sources(rules));
+        write(`${configDir}/rules.d/a.json`, rule('top-right'));
+        check('the rules.d of a config folder made again is watched',
+            await settled(rules, '[["rules.json","right"],["rules.d/a.json","top-right"]]'), sources(rules));
+
+        rules.disable();
+        sh('rm -r "$0" && mv "$0.old" "$0"');
+    }
+
     // -- WindowRules: the rules.d drop-in files ---------------------------------
     //
     // The rule list is rules.json, then each drop-in in name order, so

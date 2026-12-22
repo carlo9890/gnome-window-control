@@ -303,8 +303,11 @@ export class RulesEditor {
         // Compared as files, not by name: get_basename() throws for a name
         // that is not UTF-8.
         try {
-            this._fileWatch.start(this._file.get_parent(), file => {
-                if (file.equal(this._dropInDir))
+            const dir = this._file.get_parent();
+            this._fileWatch.start(dir, file => {
+                // The event of the watched folder itself reports that it was
+                // deleted, or made again with other files in it.
+                if (file.equal(this._dropInDir) || file.equal(dir))
                     this._watchDropIns();
                 else if (!file.equal(this._file))
                     return;

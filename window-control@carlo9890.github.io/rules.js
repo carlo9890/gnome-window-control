@@ -88,8 +88,11 @@ export class WindowRules {
         try {
             this._fileWatch.start(dir, file => {
                 // A rules.d created, deleted or replaced after enable() is
-                // another folder, so its monitor is made again.
-                if (file.equal(dropInDir)) {
+                // another folder, so its monitor is made again. GLib keeps
+                // this monitor on the path of the watched folder: it reports
+                // a deleted folder and a new one there as events of the
+                // folder, and none for the files the new one holds.
+                if (file.equal(dropInDir) || file.equal(dir)) {
                     this._watchDropIns();
                     this._scheduleReload();
                 } else if (file.equal(rulesFile)) {

@@ -65,6 +65,25 @@ assert_tiled() {
     assert_tile_frame "$TEST_WINDOW_ID" "$1" $(read_workarea "$2") "$3"
 }
 
+echo ""
+echo "--- The config folder deleted and made again ---"
+# GLib finds the new folder within 4 seconds.
+new_window
+rm -r "$CONFIG_DIR"
+sleep 1
+"$WCTL" rules add -t "$TITLE" tile left >/dev/null
+sleep 5
+"$WCTL" rules apply "$TEST_WINDOW_ID" >/dev/null
+wait_for_change
+assert_tiled left "$(get_window_field .monitor_index)" "a rule added after the folder was deleted"
+
+if gjs -c "imports.gi.versions.Adw = '1'; imports.gi.Adw" 2>/dev/null; then
+    page_text=$(timeout 20 gjs -m "$(dirname "$0")/rules-page-text.js" 2>/dev/null) || true
+    assert_equals "$page_text" "first second" "the preferences page shows the files of the new folder"
+else
+    skip "the preferences page: libadwaita for gjs not found"
+fi
+
 if [[ $("$WCTL" monitors --json | jq length) -lt 2 ]]; then
     skip "a rule with a monitor: only one monitor"
     summary
