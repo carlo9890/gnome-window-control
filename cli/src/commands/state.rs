@@ -80,9 +80,7 @@ pub fn focus(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // because it is hidden.
     report(ok, "Window focused", || {
         refused(ctx, id, |_| {
-            format!(
-                "Window {id} is hidden (minimized or on another workspace); activate it instead"
-            )
+            format!("Window {id} is hidden; activate it instead")
         })
     })
 }
