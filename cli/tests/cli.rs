@@ -11,7 +11,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use assert_cmd::cargo::cargo_bin;
+/// The binary under test, which cargo builds first.
+const WCTL: &str = env!("CARGO_BIN_EXE_wctl");
 
 /// A bus address that cannot connect, so a command that tries is obvious.
 const NO_BUS: &str = "unix:path=/nonexistent/wctl-test-bus";
@@ -24,7 +25,7 @@ fn wctl(args: &[&str]) -> (String, i32) {
 /// is given, so a developer who exports it in their own shell cannot change
 /// what this suite tests.
 fn wctl_env(args: &[&str], timeout: Option<&str>) -> (String, i32) {
-    let mut command = Command::new(cargo_bin("wctl"));
+    let mut command = Command::new(WCTL);
     command.args(args).env("DBUS_SESSION_BUS_ADDRESS", NO_BUS);
     match timeout {
         Some(value) => command.env("WCTL_TIMEOUT", value),
@@ -36,6 +37,14 @@ fn wctl_env(args: &[&str], timeout: Option<&str>) -> (String, i32) {
     (combined, output.status.code().unwrap_or(-1))
 }
 
+/// The arguments of `wctl rules add --file <path>` with the words of `line`.
+fn add_args<'a>(path: &'a str, line: &'a str) -> Vec<&'a str> {
+    ["rules", "add", "--file", path]
+        .into_iter()
+        .chain(line.split(' '))
+        .collect()
+}
+
 #[track_caller]
 fn expect_die(needle: &str, args: &[&str]) {
     let (out, code) = wctl(args);
@@ -44,6 +53,14 @@ fn expect_die(needle: &str, args: &[&str]) {
         out.contains(needle),
         "wctl {args:?} should mention {needle:?}, printed: {out}"
     );
+}
+
+/// The output of a command that must succeed.
+#[track_caller]
+fn expect_ok(args: &[&str]) -> String {
+    let (out, code) = wctl(args);
+    assert_eq!(code, 0, "wctl {args:?} printed: {out}");
+    out
 }
 
 #[track_caller]
@@ -712,8 +729,7 @@ fn every_command_is_dispatched() {
 /// The command inventory, read from the shipped bash completion so this test
 /// cannot drift from what the binary emits.
 fn wctl_commands() -> Vec<&'static str> {
-    let (script, code) = wctl(&["completion", "bash"]);
-    assert_eq!(code, 0);
+    let script = expect_ok(&["completion", "bash"]);
     let line: &str = Box::leak(script.into_boxed_str())
         .lines()
         .find(|line| line.trim_start().starts_with("local commands=\""))
@@ -728,15 +744,13 @@ fn wctl_commands() -> Vec<&'static str> {
 #[test]
 fn help_and_version_need_no_bus() {
     for args in [vec!["help"], vec!["--help"], vec!["-h"], vec![]] {
-        let (out, code) = wctl(&args);
-        assert_eq!(code, 0, "wctl {args:?} should succeed");
+        let out = expect_ok(&args);
         assert!(out.contains("Window Control CLI"), "wctl {args:?}: {out}");
         assert!(out.contains("USAGE:"), "wctl {args:?}: {out}");
     }
 
     for args in [vec!["version"], vec!["--version"], vec!["-v"]] {
-        let (out, code) = wctl(&args);
-        assert_eq!(code, 0);
+        let out = expect_ok(&args);
         assert_eq!(
             out.trim_end(),
             format!("wctl {}", env!("CARGO_PKG_VERSION"))
@@ -747,8 +761,7 @@ fn help_and_version_need_no_bus() {
 #[test]
 fn emitted_completions_are_valid_shell_scripts() {
     for shell in ["bash", "zsh"] {
-        let (script, code) = wctl(&["completion", shell]);
-        assert_eq!(code, 0);
+        let script = expect_ok(&["completion", shell]);
 
         let Ok(mut child) = Command::new(shell)
             .arg("-n")
@@ -801,8 +814,7 @@ fn rules_guards_and_verdicts_need_no_bus() {
     let absent = dir.join("absent.json").to_string_lossy().into_owned();
 
     // A valid file passes, and says how many rules the shell would load.
-    let (out, code) = wctl(&["rules", "check", "--file", &good]);
-    assert_eq!(code, 0, "a valid file should pass, printed: {out}");
+    let out = expect_ok(&["rules", "check", "--file", &good]);
     assert!(out.contains("1 rule, valid"), "printed: {out}");
 
     // An invalid one reports the extension's own message, verbatim.
@@ -837,13 +849,11 @@ fn rules_guards_and_verdicts_need_no_bus() {
     expect_die("not valid JSON", &["rules", "check", "--file", &broken]);
 
     // An absent file is not an error: no file means no rules.
-    let (out, code) = wctl(&["rules", "check", "--file", &absent]);
-    assert_eq!(code, 0, "an absent file is not an error, printed: {out}");
+    let out = expect_ok(&["rules", "check", "--file", &absent]);
     assert!(out.contains("No rules file at"), "printed: {out}");
 
     // --json carries the verdict in the document, on both paths.
-    let (out, code) = wctl(&["rules", "check", "--file", &good, "--json"]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&["rules", "check", "--file", &good, "--json"]);
     assert!(out.contains("\"valid\":true"), "printed: {out}");
     let (out, code) = wctl(&["rules", "check", "--file", &bad, "--json"]);
     assert_ne!(code, 0);
@@ -885,20 +895,15 @@ fn rules_file_surface_needs_no_bus() {
     std::fs::remove_file(&file).ok();
 
     // path prints the file it would use, without needing it to exist.
-    let (out, code) = wctl(&["rules", "path", "--file", &path]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&["rules", "path", "--file", &path]);
     assert!(out.trim().ends_with("rules.json"), "printed: {out}");
 
     // list on an absent file prints nothing and succeeds.
-    let (out, code) = wctl(&["rules", "list", "--file", &path]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&["rules", "list", "--file", &path]);
     assert!(out.is_empty(), "expected no output, printed: {out}");
 
     // add creates the file.
-    let (out, code) = wctl(&[
-        "rules", "add", "--file", &path, "-c", "kitty", "tile", "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    let out = expect_ok(&add_args(&path, "-c kitty tile left"));
     assert!(
         !out.contains("does not apply rules"),
         "an unreachable bus must not warn, printed: {out}"
@@ -908,14 +913,10 @@ fn rules_file_surface_needs_no_bus() {
     assert!(out.contains("tile left"), "printed: {out}");
 
     // What add writes is what check accepts: the two share one grammar.
-    let (_, code) = wctl(&["rules", "check", "--file", &path]);
-    assert_eq!(code, 0);
+    expect_ok(&["rules", "check", "--file", &path]);
 
     // --at inserts and shifts the rest down.
-    let (_, code) = wctl(&[
-        "rules", "add", "--file", &path, "--at", "0", "-t", "Calc", "center", "both",
-    ]);
-    assert_eq!(code, 0);
+    expect_ok(&add_args(&path, "--at 0 -t Calc center both"));
     let (out, _) = wctl(&["rules", "list", "--file", &path]);
     let rows: Vec<&str> = out.lines().skip(1).collect();
     assert!(rows[0].contains("title=Calc"), "printed: {out}");
@@ -936,87 +937,40 @@ fn rules_file_surface_needs_no_bus() {
     // A bad action is refused by the same grammar `wctl tile` uses.
     expect_die(
         "Invalid position: middle",
-        &["rules", "add", "--file", &path, "-c", "a", "tile", "middle"],
+        &add_args(&path, "-c a tile middle"),
     );
     expect_die(
         "resolves to 0 pixels",
-        &[
-            "rules", "add", "--file", &path, "-c", "a", "place", "0", "0", "0%", "100",
-        ],
+        &add_args(&path, "-c a place 0 0 0% 100"),
     );
     expect_die(
         "Invalid X position: 2147483647",
-        &[
-            "rules",
-            "add",
-            "--file",
-            &path,
-            "-c",
-            "a",
-            "place",
-            "2147483647",
-            "2147483647",
-            "300",
-            "200",
-        ],
+        &add_args(&path, "-c a place 2147483647 2147483647 300 200"),
     );
 
     // No action is a usage error, unless --workspace, --monitor or --overlay
     // gives the rule something to do.
     expect_die(
         "A rule needs an action, --workspace, --monitor or --overlay. Usage: wctl rules add",
-        &["rules", "add", "--file", &path, "-c", "a"],
+        &add_args(&path, "-c a"),
     );
     // --at is a position in the file, so a huge one is past the end, not a
     // malformed number.
     expect_die(
         "--at 5000000000 is past the end; the file has 2 rule(s)",
-        &[
-            "rules",
-            "add",
-            "--file",
-            &path,
-            "-c",
-            "a",
-            "tile",
-            "left",
-            "--at",
-            "5000000000",
-        ],
+        &add_args(&path, "-c a tile left --at 5000000000"),
     );
     expect_die(
         "--at 99999999999999999999999999 is past the end; the file has 2 rule(s)",
-        &[
-            "rules",
-            "add",
-            "--file",
-            &path,
-            "-c",
-            "a",
-            "tile",
-            "left",
-            "--at",
-            "99999999999999999999999999",
-        ],
+        &add_args(&path, "-c a tile left --at 99999999999999999999999999"),
     );
     expect_die(
         "--at must be a non-negative number",
-        &[
-            "rules", "add", "--file", &path, "-c", "a", "tile", "left", "--at", "-1",
-        ],
+        &add_args(&path, "-c a tile left --at -1"),
     );
     expect_die(
         "--workspace must be a non-negative number",
-        &[
-            "rules",
-            "add",
-            "--file",
-            &path,
-            "-c",
-            "a",
-            "--workspace",
-            "2147483648",
-        ],
+        &add_args(&path, "-c a --workspace 2147483648"),
     );
 
     // None of those refusals touched the file.
@@ -1024,53 +978,27 @@ fn rules_file_surface_needs_no_bus() {
 
     let moved = dir.join("workspace-only.json");
     std::fs::remove_file(&moved).ok();
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        moved.to_str().unwrap(),
-        "-c",
-        "Slack",
-        "--workspace",
-        "2",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(moved.to_str().unwrap(), "-c Slack --workspace 2"));
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
         "[\n  {\n    \"match\": {\n      \"class\": \"Slack\"\n    },\n    \"workspace\": 2\n  }\n]\n"
     );
 
     // --dry-run prints the document it would write and changes nothing.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        &path,
-        "-c",
-        "Slack",
-        "tile",
-        "right",
-        "--dry-run",
-    ]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&add_args(&path, "-c Slack tile right --dry-run"));
     assert!(out.contains("Slack"), "printed: {out}");
     assert_eq!(read(), before, "--dry-run must not write");
 
     // An earlier rule that already matches everything is a warning, not an error.
-    let (out, code) = wctl(&[
-        "rules", "add", "--file", &path, "-c", "kitty", "tile", "right",
-    ]);
-    assert_eq!(code, 0, "shadowing is a warning, printed: {out}");
+    let out = expect_ok(&add_args(&path, "-c kitty tile right"));
     assert!(out.contains("never fire"), "printed: {out}");
 
     // list --json emits the file unchanged.
-    let (out, code) = wctl(&["rules", "list", "--file", &path, "--json"]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&["rules", "list", "--file", &path, "--json"]);
     assert_eq!(out, read(), "--json must emit the file unchanged");
 
     // remove takes the rule out and leaves the order of the rest.
-    let (out, code) = wctl(&["rules", "remove", "--file", &path, "0"]);
-    assert_eq!(code, 0);
+    let out = expect_ok(&["rules", "remove", "--file", &path, "0"]);
     assert!(
         !out.contains("does not apply rules"),
         "an unreachable bus must not warn, printed: {out}"
@@ -1087,10 +1015,7 @@ fn rules_file_surface_needs_no_bus() {
     // rather than clobbering whatever the user actually wrote.
     let broken = r#"[{"match":{"class":"k"} "tile":"left"}]"#;
     std::fs::write(&file, broken).expect("write broken file");
-    expect_die(
-        "not valid JSON",
-        &["rules", "add", "--file", &path, "-c", "a", "tile", "left"],
-    );
+    expect_die("not valid JSON", &add_args(&path, "-c a tile left"));
     expect_die("not valid JSON", &["rules", "remove", "--file", &path, "0"]);
     assert_eq!(read(), broken, "a broken file must be left alone");
 
@@ -1099,7 +1024,7 @@ fn rules_file_surface_needs_no_bus() {
     std::fs::write(&file, invalid).expect("write invalid file");
     expect_die(
         "rules[0].tile: must be one of",
-        &["rules", "add", "--file", &path, "-c", "a", "tile", "left"],
+        &add_args(&path, "-c a tile left"),
     );
     assert_eq!(read(), invalid, "an invalid file must be left alone");
 
@@ -1157,17 +1082,7 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
     std::fs::write(&target, "[]\n").expect("write");
     std::os::unix::fs::symlink("dotfiles.json", &link).expect("symlink");
 
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        link.to_str().unwrap(),
-        "-c",
-        "kitty",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(link.to_str().unwrap(), "-c kitty tile left"));
     assert_eq!(
         std::fs::read_link(&link).unwrap(),
         Path::new("dotfiles.json")
@@ -1188,8 +1103,7 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
     std::fs::remove_file(&link).expect("remove");
     std::fs::write(&target, r#"[{"match":{"class":"a"},"tile":"left"}]"#).expect("write");
     std::os::unix::fs::symlink("dotfiles.json", &link).expect("symlink");
-    let (out, code) = wctl(&["rules", "remove", "--file", link.to_str().unwrap(), "0"]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&["rules", "remove", "--file", link.to_str().unwrap(), "0"]);
     assert_eq!(
         std::fs::read_link(&link).unwrap(),
         Path::new("dotfiles.json")
@@ -1200,17 +1114,7 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
     // exist yet either: add creates both and keeps the link.
     std::fs::remove_file(&link).expect("remove");
     std::os::unix::fs::symlink("dotfiles/rules.json", &link).expect("symlink");
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        link.to_str().unwrap(),
-        "-c",
-        "kitty",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(link.to_str().unwrap(), "-c kitty tile left"));
     assert_eq!(
         std::fs::read_link(&link).unwrap(),
         Path::new("dotfiles/rules.json")
@@ -1231,17 +1135,7 @@ fn rules_add_keeps_the_file_mode() {
     std::fs::write(&file, "[]\n").expect("write");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
 
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        file.to_str().unwrap(),
-        "-c",
-        "kitty",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(file.to_str().unwrap(), "-c kitty tile left"));
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
 
     std::fs::remove_dir_all(&dir).ok();
@@ -1275,17 +1169,7 @@ fn rules_add_overlay_writes_the_key_with_or_without_an_action() {
     let path = file.to_str().unwrap();
 
     // Alone, --overlay is the rule's action; the flag may come before the match.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "--overlay",
-        "-c",
-        "quake",
-        "--dry-run",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    let out = expect_ok(&add_args(path, "--overlay -c quake --dry-run"));
     let document: serde_json::Value = serde_json::from_str(&out).expect("JSON");
     assert_eq!(
         document,
@@ -1294,23 +1178,10 @@ fn rules_add_overlay_writes_the_key_with_or_without_an_action() {
     assert!(!file.exists(), "--dry-run must not write");
 
     // With an action, the key follows it in the order the spec lists them.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
+    expect_ok(&add_args(
         path,
-        "-c",
-        "quake",
-        "place",
-        "center",
-        "top",
-        "1800",
-        "100%",
-        "--monitor",
-        "0",
-        "--overlay",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+        "-c quake place center top 1800 100% --monitor 0 --overlay",
+    ));
     let text = std::fs::read_to_string(&file).expect("written");
     let keys: Vec<&str> = ["\"match\"", "\"place\"", "\"monitor\"", "\"overlay\": true"]
         .into_iter()
@@ -1323,8 +1194,7 @@ fn rules_add_overlay_writes_the_key_with_or_without_an_action() {
         "written: {text}"
     );
 
-    let (out, code) = wctl(&["rules", "list", "--file", path]);
-    assert_eq!(code, 0, "printed: {out}");
+    let out = expect_ok(&["rules", "list", "--file", path]);
     let mut lines = out.lines();
     assert!(
         lines.next().unwrap_or("").trim_end().ends_with("OVERLAY"),
@@ -1383,23 +1253,10 @@ fn rules_add_min_width_goes_into_match() {
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
+    let out = expect_ok(&add_args(
         path,
-        "--min-width",
-        "3000",
-        "-c",
-        "kitty",
-        "place",
-        "center",
-        "top",
-        "75%",
-        "100%",
-        "--dry-run",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+        "--min-width 3000 -c kitty place center top 75% 100% --dry-run",
+    ));
     let document: serde_json::Value = serde_json::from_str(&out).expect("JSON");
     assert_eq!(
         document,
@@ -1412,78 +1269,31 @@ fn rules_add_min_width_goes_into_match() {
     for bad in ["0", "-1", "wide", "2147483648"] {
         expect_die(
             "--min-width must be a positive number",
-            &[
-                "rules",
-                "add",
-                "--file",
-                path,
-                "-c",
-                "kitty",
-                "tile",
-                "left",
-                "--min-width",
-                bad,
-            ],
+            &add_args(path, &format!("-c kitty tile left --min-width {bad}")),
         );
     }
     expect_die(
         "Option --min-width requires a value",
-        &["rules", "add", "--file", path, "-c", "kitty", "--min-width"],
+        &add_args(path, "-c kitty --min-width"),
     );
     // min_width names no window, so it is no action either.
     expect_die(
         "A rule needs an action",
-        &[
-            "rules",
-            "add",
-            "--file",
-            path,
-            "-c",
-            "kitty",
-            "--min-width",
-            "3000",
-        ],
+        &add_args(path, "-c kitty --min-width 3000"),
     );
 
     // Written ahead of the general rule, the general one is no shadow of it;
     // the reverse order is.
-    let (out, code) = wctl(&[
-        "rules", "add", "--file", path, "-c", "kitty", "tile", "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "-c",
-        "kitty",
-        "tile",
-        "right",
-        "--min-width",
-        "3000",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(path, "-c kitty tile left"));
+    let out = expect_ok(&add_args(path, "-c kitty tile right --min-width 3000"));
     assert!(out.contains("will never fire"), "printed: {out}");
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
+    let out = expect_ok(&add_args(
         path,
-        "-c",
-        "kitty",
-        "tile",
-        "right",
-        "--min-width",
-        "3000",
-        "--at",
-        "0",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+        "-c kitty tile right --min-width 3000 --at 0",
+    ));
     assert!(!out.contains("will never fire"), "printed: {out}");
 
-    let (out, code) = wctl(&["rules", "list", "--file", path]);
-    assert_eq!(code, 0, "printed: {out}");
+    let out = expect_ok(&["rules", "list", "--file", path]);
     assert!(
         out.lines()
             .nth(1)
@@ -1500,18 +1310,8 @@ fn rules_add_takes_a_title_prefix_and_suffix() {
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "--title-prefix",
-        "Report",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
-    let (out, code) = wctl(&[
+    expect_ok(&add_args(path, "--title-prefix Report tile left"));
+    expect_ok(&[
         "rules",
         "add",
         "--file",
@@ -1521,7 +1321,6 @@ fn rules_add_takes_a_title_prefix_and_suffix() {
         "tile",
         "right",
     ]);
-    assert_eq!(code, 0, "printed: {out}");
     let (out, _) = wctl(&["rules", "list", "--file", path]);
     assert!(out.contains("title_prefix=Report"), "printed: {out}");
     assert!(
@@ -1531,7 +1330,7 @@ fn rules_add_takes_a_title_prefix_and_suffix() {
 
     // A rule under a more general one never fires: a title that starts with
     // "Report 2026" also starts with "Report".
-    let (out, code) = wctl(&[
+    let out = expect_ok(&[
         "rules",
         "add",
         "--file",
@@ -1541,24 +1340,13 @@ fn rules_add_takes_a_title_prefix_and_suffix() {
         "tile",
         "center",
     ]);
-    assert_eq!(code, 0, "printed: {out}");
     assert!(
         out.contains("rule 0 already matches every window"),
         "printed: {out}"
     );
 
     // The value of a selector option is never read as an option name.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "--title-suffix",
-        "--at",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(path, "--title-suffix --at tile left"));
     let (out, _) = wctl(&["rules", "list", "--file", path]);
     assert!(out.contains("title_suffix=--at"), "printed: {out}");
 
@@ -1584,69 +1372,32 @@ fn rules_add_takes_a_class_prefix() {
     let file = dir.join("rules.json");
     let path = file.to_str().unwrap();
 
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
+    expect_ok(&add_args(
         path,
-        "--class-prefix",
-        "chrome-github.com__",
-        "place",
-        "center",
-        "top",
-        "50%",
-        "100%",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+        "--class-prefix chrome-github.com__ place center top 50% 100%",
+    ));
     let (out, _) = wctl(&["rules", "list", "--file", path]);
     assert!(
         out.contains("class_prefix=chrome-github.com__"),
         "printed: {out}"
     );
     // A class that starts with the prefix is covered by the earlier rule.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
+    let out = expect_ok(&add_args(
         path,
-        "-c",
-        "chrome-github.com__hk9890_revier-Default",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+        "-c chrome-github.com__hk9890_revier-Default tile left",
+    ));
     assert!(
         out.contains("rule 0 already matches every window"),
         "printed: {out}"
     );
 
     // The value of a selector option is never read as an option name.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "--class-prefix",
-        "--at",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
+    expect_ok(&add_args(path, "--class-prefix --at tile left"));
     let (out, _) = wctl(&["rules", "list", "--file", path]);
     assert!(out.contains("class_prefix=--at"), "printed: {out}");
     // Nor is it taken for --dry-run or --file.
-    let (out, code) = wctl(&[
-        "rules",
-        "add",
-        "--file",
-        path,
-        "--class-prefix",
-        "--dry-run",
-        "tile",
-        "left",
-    ]);
-    assert_eq!(code, 0, "printed: {out}");
-    let (out, code) = wctl(&[
+    expect_ok(&add_args(path, "--class-prefix --dry-run tile left"));
+    expect_ok(&[
         "rules",
         "add",
         "--title-prefix",
@@ -1656,7 +1407,6 @@ fn rules_add_takes_a_class_prefix() {
         "--file",
         path,
     ]);
-    assert_eq!(code, 0, "printed: {out}");
     let (out, _) = wctl(&["rules", "list", "--file", path]);
     assert!(out.contains("class_prefix=--dry-run"), "printed: {out}");
     assert!(out.contains("title_prefix=--file"), "printed: {out}");
@@ -1680,7 +1430,7 @@ fn rules_add_takes_a_class_prefix() {
 #[test]
 fn an_argument_that_is_not_utf8_is_an_error_not_a_crash() {
     use std::os::unix::ffi::OsStrExt;
-    let output = Command::new(cargo_bin("wctl"))
+    let output = Command::new(WCTL)
         .args(["list", "-t"])
         .arg(std::ffi::OsStr::from_bytes(b"caf\xe9"))
         .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
@@ -1706,7 +1456,7 @@ fn rules_add_leaves_no_temporary_file_when_the_write_fails() {
     );
     let output = Command::new("bash")
         .args(["-c", &script])
-        .arg(cargo_bin("wctl"))
+        .arg(WCTL)
         .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
         .output()
         .expect("bash runs");
@@ -1724,7 +1474,6 @@ fn rules_add_leaves_no_temporary_file_when_the_write_fails() {
 /// bash-completion package would, so the package need not be installed. The
 /// window IDs come from this binary, which finds no bus.
 fn bash_completions(line: &[&str]) -> Vec<String> {
-    let binary = cargo_bin("wctl");
     let script = format!(
         r#"_init_completion() {{
     words=("${{COMP_WORDS[@]}}"); cword=$COMP_CWORD
@@ -1743,7 +1492,10 @@ _wctl
     );
     let path = format!(
         "{}:{}",
-        binary.parent().expect("binary directory").display(),
+        Path::new(WCTL)
+            .parent()
+            .expect("binary directory")
+            .display(),
         std::env::var("PATH").unwrap_or_default()
     );
     let output = Command::new("bash")
@@ -1828,10 +1580,12 @@ fn run_in_new_home(
     script: &str,
 ) -> Option<(String, String)> {
     let home = scratch_dir(&format!("home-{tag}"));
-    let binary = cargo_bin("wctl");
     let path = format!(
         "{}:{}",
-        binary.parent().expect("binary directory").display(),
+        Path::new(WCTL)
+            .parent()
+            .expect("binary directory")
+            .display(),
         std::env::var("PATH").unwrap_or_default()
     );
     let output = Command::new(shell)
@@ -1962,7 +1716,7 @@ fn zsh_completion_replaces_the_bidirectional_controls_of_a_title() {
 /// `wctl` with XDG_CONFIG_HOME at `config`, so the default rules file and
 /// rules.d are the test's own: stdout, stderr, exit code.
 fn wctl_config(config: &Path, args: &[&str]) -> (String, String, i32) {
-    let output = Command::new(cargo_bin("wctl"))
+    let output = Command::new(WCTL)
         .args(args)
         .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
         .env("HOME", config)
@@ -2218,12 +1972,7 @@ fn rules_add_and_remove_into_rules_d() {
     let drop_ins = folder.join("rules.d");
     let tool = drop_ins.join("tool.json").display().to_string();
 
-    let (out, err, code) = wctl_config(
-        &config,
-        &[
-            "rules", "add", "--file", &tool, "-c", "kitty", "tile", "left",
-        ],
-    );
+    let (out, err, code) = wctl_config(&config, &add_args(&tool, "-c kitty tile left"));
     assert_eq!(code, 0, "stderr: {err}");
     assert_eq!(out, format!("Added rule 0 to {tool}\n"));
     assert!(
@@ -2231,12 +1980,7 @@ fn rules_add_and_remove_into_rules_d() {
         "stderr: {err}"
     );
 
-    let (_, err, _) = wctl_config(
-        &config,
-        &[
-            "rules", "add", "--file", &tool, "-c", "foot", "tile", "left",
-        ],
-    );
+    let (_, err, _) = wctl_config(&config, &add_args(&tool, "-c foot tile left"));
     assert_eq!(err, "");
 
     // A rule added to rules.json comes first, so it can shadow a drop-in's.
@@ -2269,10 +2013,7 @@ fn rules_add_and_remove_into_rules_d() {
 
     // A name the extension skips is written, with a warning.
     let off = drop_ins.join("tool.json.off").display().to_string();
-    let (_, err, code) = wctl_config(
-        &config,
-        &["rules", "add", "--file", &off, "-c", "mpv", "tile", "left"],
-    );
+    let (_, err, code) = wctl_config(&config, &add_args(&off, "-c mpv tile left"));
     assert_eq!(code, 0, "stderr: {err}");
     assert!(
         err.contains("The extension does not read tool.json.off in rules.d"),
@@ -2327,7 +2068,7 @@ fn rules_add_relative_file_into_a_missing_rules_d() {
     )
     .expect("write rules.json");
 
-    let output = Command::new(cargo_bin("wctl"))
+    let output = Command::new(WCTL)
         .args([
             "rules",
             "add",
@@ -2504,12 +2245,7 @@ fn rules_add_file_naming_rules_json_sees_the_drop_ins() {
         .display()
         .to_string();
 
-    let (out, err, code) = wctl_config(
-        &config,
-        &[
-            "rules", "add", "--file", &user, "-c", "foot", "tile", "left",
-        ],
-    );
+    let (out, err, code) = wctl_config(&config, &add_args(&user, "-c foot tile left"));
     assert_eq!(code, 0, "stderr: {err}");
     assert_eq!(out, format!("Added rule 0 to {user}\n"));
     assert!(
@@ -2589,12 +2325,7 @@ fn rules_add_file_naming_the_rules_json_link_target_sees_the_drop_ins() {
     std::os::unix::fs::symlink(&target, &user).expect("symlink");
     let target = target.display().to_string();
 
-    let (out, err, code) = wctl_config(
-        &config,
-        &[
-            "rules", "add", "--file", &target, "-c", "foot", "tile", "left",
-        ],
-    );
+    let (out, err, code) = wctl_config(&config, &add_args(&target, "-c foot tile left"));
     assert_eq!(code, 0, "stderr: {err}");
     assert_eq!(out, format!("Added rule 0 to {target}\n"));
     assert!(
@@ -2618,17 +2349,7 @@ fn rules_add_into_rules_d_prints_no_refused_key_text() {
 
     let (out, err, code) = wctl_config(
         &config,
-        &[
-            "rules",
-            "add",
-            "--file",
-            &tool,
-            "--class-prefix",
-            "chrome-",
-            "tile",
-            "left",
-            "--overlay",
-        ],
+        &add_args(&tool, "--class-prefix chrome- tile left --overlay"),
     );
     assert_eq!(code, 0, "stderr: {err}");
     assert_eq!(out, format!("Added rule 0 to {tool}\n"));
@@ -2700,18 +2421,7 @@ fn rules_add_at_names_no_later_rule_an_earlier_file_shadows() {
 
     let (stdout, stderr, code) = wctl_config(
         &config,
-        &[
-            "rules",
-            "add",
-            "--file",
-            &drop_in_arg,
-            "--at",
-            "0",
-            "-c",
-            "kitty",
-            "tile",
-            "right",
-        ],
+        &add_args(&drop_in_arg, "--at 0 -c kitty tile right"),
     );
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stdout, format!("Added rule 0 to {}\n", drop_in.display()));
