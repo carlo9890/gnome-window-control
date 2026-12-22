@@ -3846,6 +3846,16 @@ export class PopupSeparatorMenuItem {
         await replaced.arrive();
         check('a newer change of workspace replaces that of a late window', replaces && moves(replaced) === '[3]',
             `${replaces}, ${moves(replaced)}`);
+        const asksAgain = onSecondary(135, true);
+        apply(asksAgain);
+        await sleep(ANSWER_WAIT_MS + 200);
+        placer.moveToMonitor(asksAgain, 0);
+        placer.changeWorkspace(asksAgain, 3, false);
+        asksAgain.emit('size-changed');
+        await sleep(50);
+        await asksAgain.arrive();
+        check('a workspace asked for with a newer move to the monitor waits for that move', moves(asksAgain) === '[3]',
+            moves(asksAgain));
 
         const back = onSecondary(133, true);
         placer.moveToMonitor(back, 0);
