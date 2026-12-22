@@ -56,6 +56,11 @@ function nowMs() {
     return Math.round(GLib.get_monotonic_time() / 1000);
 }
 
+// A monitor index can outlive its monitor in a request that waits.
+export function monitorExists(monitor) {
+    return monitor >= 0 && monitor < global.display.get_n_monitors();
+}
+
 function sameRect(a, b) {
     return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
@@ -279,8 +284,11 @@ export class WindowPlacer {
     // Run `request()` now, or once the window has answered its restore or a
     // new size. `monitor` is the monitor the request puts the window on, null
     // for a size. `sets` is what the request sets: 'frame' for the position
-    // and the size, else 'position' or 'size' (see HeldRequests).
+    // and the size, else 'position' or 'size' (see HeldRequests). A request
+    // for a monitor that is gone is dropped: its coordinates are on no monitor.
     place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
+        if (monitor !== null && !monitorExists(monitor))
+            return;
         if (maximizeFlags(win) !== 0) {
             // A window that has not answered its maximize has no maximized
             // frame yet.
@@ -309,7 +317,11 @@ export class WindowPlacer {
 
     // Move the window to monitor `index` now, or once it has answered: the
     // answer sets the position of an older request, and would undo the move.
+    // Mutter aborts the shell for a monitor that does not exist, and a monitor
+    // can go away while the move waits.
     moveToMonitor(win, index) {
+        if (!monitorExists(index))
+            return;
         const waiting = this._answers.get(win);
         if (waiting)
             waiting.held.moveToMonitor = index;
@@ -480,7 +492,8 @@ export class WindowPlacer {
 
     // The monitor the window is on once its held requests have run.
     monitorOf(win) {
-        return this.pendingMonitor(win) ?? win.get_monitor();
+        const pending = this.pendingMonitor(win);
+        return pending !== null && monitorExists(pending) ? pending : win.get_monitor();
     }
 
     // Whether the window still has its maximized frame after the longest wait

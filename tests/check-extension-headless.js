@@ -2040,6 +2040,30 @@ export class PopupSeparatorMenuItem {
         check('a held MoveToMonitor moves a window maximized since, and leaves it maximized',
             JSON.stringify(win.monitorMoves) === '[1]' && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
         reset();
+        win.maximizeFlags = 0;
+
+        // The monitor goes away while the requests for it wait: mutter aborts
+        // the shell for a move to a monitor it does not have.
+        const unplug = async (...calls) => {
+            service.ResizeAsync([130, 640, 480], invocation());
+            for (const [method, ...args] of calls)
+                service[method](...args);
+            const secondary = monitors.pop();
+            const monitor = JSON.parse(service.ListDetailed())[0].monitor_index;
+            await answer();
+            monitors.push(secondary);
+            const ran = JSON.stringify([monitor, win.monitorMoves ?? [], win.moves.slice(1)]);
+            await answer();
+            reset();
+            return ran;
+        };
+        let ran = await unplug(['MoveToMonitor', 130, 1], ['ResizeAsync', [130, 700, 500], invocation()]);
+        check('a held MoveToMonitor does not run when its monitor is gone, a Resize held with it does',
+            ran === '[0,[],[[10,10,700,500]]]', ran);
+        ran = await unplug(['MoveAsync', [130, 2000, 100], invocation()]);
+        check('a held Move does not run when its monitor is gone', ran === '[0,[],[]]', ran);
+        ran = await unplug(['MoveResizeAsync', [130, 2000, 100, 700, 500], invocation()]);
+        check('a held MoveResize does not run when its monitor is gone', ran === '[0,[],[]]', ran);
 
         monitors.pop();
         service.unexport();

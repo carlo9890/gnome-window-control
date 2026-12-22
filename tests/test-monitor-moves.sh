@@ -78,4 +78,19 @@ kill -CONT "$TEST_WINDOW_PID"
 wait_for_window_field '.monitor_index' 1 0
 assert_equals "$(get_window_field '.monitor_index')" 1 "move-to-monitor of a stopped window: it arrives once it runs again"
 
+echo ""
+echo "--- A monitor that goes away before the window answers ---"
+
+info "Testing: move-to-monitor 1 of a stopped window, then no monitor 1"
+owe_an_answer
+run_wctl --timeout 1 move-to-monitor "$TEST_WINDOW_ID" 1
+gjs -m "$(dirname "$0")/set-monitors.js" 1
+sleep 2.5   # past the time the extension waits for the answer
+run_wctl list
+assert_exit_code 0 "$WCTL_EXIT_CODE" "a move to a monitor that is gone: the shell runs"
+kill -CONT "$TEST_WINDOW_PID"
+wait_for_change
+assert_equals "$(get_window_field '.monitor_index')" 0 "a move to a monitor that is gone: the window stays"
+gjs -m "$(dirname "$0")/set-monitors.js" 2
+
 summary

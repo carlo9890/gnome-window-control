@@ -12,7 +12,8 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import {
-    ANSWER_WAIT_MS, SourceSet, looksUnmapped, maximizeFlags, moveToMonitor, watchFirstShow, workareaOf,
+    ANSWER_WAIT_MS, SourceSet, looksUnmapped, maximizeFlags, monitorExists, moveToMonitor, watchFirstShow,
+    workareaOf,
 } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
@@ -340,13 +341,9 @@ export class WindowRules {
         return this._rules.find(rule => rule.predicates.every(p => p(win)) && fits(rule)) ?? null;
     }
 
-    _monitorExists(monitor) {
-        return monitor >= 0 && monitor < global.display.get_n_monitors();
-    }
-
     // The logical width of a monitor, or null when there is no such monitor.
     _monitorWidth(monitor) {
-        if (!this._monitorExists(monitor))
+        if (!monitorExists(monitor))
             return null;
         const { width } = global.display.get_monitor_geometry(monitor);
         const scale = global.display.get_monitor_scale(monitor);
@@ -393,7 +390,7 @@ export class WindowRules {
         if (!rule?.geometry || rule.geometry.kind === 'center')
             return;
         const monitor = rule.monitor ?? predicted;
-        if (!this._monitorExists(monitor))
+        if (!monitorExists(monitor))
             return;
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
         if (!target)
@@ -462,7 +459,7 @@ export class WindowRules {
         // windows already; a rule it dropped makes no overlay.
         if (rule.overlay && this._rules.includes(rule))
             this._overlays.add(win);
-        const monitorMissing = rule.monitor !== null && !this._monitorExists(rule.monitor);
+        const monitorMissing = rule.monitor !== null && !monitorExists(rule.monitor);
         if (rule.monitor !== null && !monitorMissing)
             moveToMonitor(win, this._placer, rule.monitor);
         if (rule.workspace !== null) {
@@ -523,10 +520,6 @@ export class WindowRules {
     // its longest wait for that. `lastTry`: a center has waited again since.
     _placeFrame(win, rule, headStartMonitor, lastTry = false) {
         const monitor = rule.monitor ?? headStartMonitor ?? win.get_monitor();
-        if (!this._monitorExists(monitor)) {
-            logRule(rule, win, 'the monitor is gone, geometry skipped');
-            return;
-        }
         // A center keeps the size of the window, and an unrestored one has
         // its maximized size.
         if (rule.geometry.kind === 'center' && this._placer.isUnrestored(win)) {
