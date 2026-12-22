@@ -411,15 +411,15 @@ export class WindowPlacer {
     // default). So the change waits for a window on its way to the primary
     // monitor.
     changeWorkspace(win, index, append) {
+        const monitor = this.monitorOf(win);
+        const primary = global.display.get_primary_monitor();
         const late = this._lateWorkspaces.get(win);
-        if (late && win.is_on_all_workspaces()) {
+        if (late && win.is_on_all_workspaces() && monitor !== primary) {
             Object.assign(late, { index, append });
             return true;
         }
         this._dropLateWorkspace(win);
-        const monitor = this.monitorOf(win);
-        const waits = win.is_on_all_workspaces() && monitor !== win.get_monitor() &&
-            monitor === global.display.get_primary_monitor();
+        const waits = win.is_on_all_workspaces() && monitor !== win.get_monitor() && monitor === primary;
         const held = this._answers.get(win)?.held;
         if (held)
             held.workspace = waits ? { index, append } : null;
@@ -587,8 +587,6 @@ export class WindowPlacer {
 
     _dropAnswer(win) {
         const entry = this._answers.get(win);
-        if (!entry)
-            return;
         this._sources.remove(entry.idleId);
         this._sources.remove(entry.timeoutId);
         for (const id of entry.signalIds)
@@ -636,10 +634,10 @@ export class WindowPlacer {
 
     // Drop every pending request, without running it.
     destroy() {
+        this._sources.clear();
         for (const win of [...this._answers.keys()])
             this._dropAnswer(win);
         for (const win of [...this._lateWorkspaces.keys()])
             this._dropLateWorkspace(win);
-        this._sources.clear();
     }
 }
