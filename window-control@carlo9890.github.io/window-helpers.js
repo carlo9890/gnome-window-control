@@ -52,6 +52,10 @@ export class SourceSet {
     }
 }
 
+function nowMs() {
+    return Math.round(GLib.get_monotonic_time() / 1000);
+}
+
 function sameRect(a, b) {
     return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
@@ -170,6 +174,13 @@ const UNMAXIMIZE_SETTLE_MS = 1000;
 // docs/user-guide/dbus.md, the WaitForGeometry doc in dbus-interface.js and
 // SETTLE_TIMEOUT_MS in cli/src/commands/geometry.rs quote this value.
 export const ANSWER_WAIT_MS = 2000;
+
+// How long the WindowPlacer waits for the next answer after one, when the
+// window has more changes to answer. That answer can fail to come: one commit
+// of the client can answer several changes, and an answer that leaves the
+// frame as it is emits no signal. A client sends its answers as far apart as
+// the changes were made, so that time comes on top of this.
+export const NEXT_ANSWER_WAIT_MS = 300;
 
 // Unmaximize, then call `settled(true)` after the next 'size-changed' or
 // UNMAXIMIZE_SETTLE_MS, or `settled(false)` if the window is unmanaged first.
@@ -294,7 +305,7 @@ class HeldRequests {
 export class WindowPlacer {
     constructor() {
         this._pending = new Map();        // Meta.Window -> { wait, held }
-        this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, outstanding, held, heldFlags }
+        this._answers = new Map();        // Meta.Window -> { signalIds, idleId, timeoutId, changeTimes, held, heldFlags }
         this._unanswered = null;          // the window whose wait just ended without an answer
         this._sources = new SourceSet();
     }
@@ -415,20 +426,25 @@ export class WindowPlacer {
             return;
         // A window answers its changes one by one, in the order they were
         // made. A change made before an older answer joins that wait: what
-        // the window holds runs after the last answer, or ANSWER_WAIT_MS
-        // after the newest change.
+        // the window holds runs after the last answer, or when no answer comes
+        // for ANSWER_WAIT_MS after the newest change, or in time after an
+        // answer (see NEXT_ANSWER_WAIT_MS).
         const entry = this._answers.get(win) ?? this._startAnswerWait(win);
-        entry.outstanding += 1;
+        entry.changeTimes.push(nowMs());
+        this._startAnswerTimer(win, entry, ANSWER_WAIT_MS, true);
+    }
+
+    _startAnswerTimer(win, entry, ms, unanswered) {
         this._sources.remove(entry.timeoutId);
-        entry.timeoutId = this._sources.addTimeout(ANSWER_WAIT_MS, () => {
+        entry.timeoutId = this._sources.addTimeout(ms, () => {
             entry.timeoutId = 0;
-            this._endAnswerWait(win, true);
+            this._endAnswerWait(win, unanswered);
         });
     }
 
     _startAnswerWait(win) {
         const entry = {
-            signalIds: [], idleId: 0, timeoutId: 0, outstanding: 0, held: new HeldRequests(), heldFlags: 0,
+            signalIds: [], idleId: 0, timeoutId: 0, changeTimes: [], held: new HeldRequests(), heldFlags: 0,
         };
         // 'size-changed' is emitted from inside mutter's own move-resize,
         // where a new request would be overwritten (see UnmaximizeWait), so
@@ -439,29 +455,38 @@ export class WindowPlacer {
                 return;
             entry.idleId = this._sources.addIdle(() => {
                 entry.idleId = 0;
-                entry.outstanding -= 1;
-                if (entry.outstanding === 0)
+                const answeredTime = entry.changeTimes.shift();
+                const newestTime = entry.changeTimes.at(-1);
+                if (newestTime === undefined)
                     this._endAnswerWait(win, false);
+                else
+                    this._startAnswerTimer(win, entry, newestTime - answeredTime + NEXT_ANSWER_WAIT_MS, false);
             });
         };
         // A window that closes first drops the wait, so it gets no request.
+        // Mutter sends the window its last frame again with a change of the
+        // focus, so the window has one more answer to give, and that answer
+        // would undo a move made before it.
         entry.signalIds = [
             win.connect('size-changed', answered),
             win.connect('position-changed', answered),
+            win.connect('notify::appears-focused', () => {
+                entry.changeTimes.push(nowMs());
+            }),
             win.connect('unmanaged', () => this._dropAnswer(win)),
         ];
         this._answers.set(win, entry);
         return entry;
     }
 
-    _endAnswerWait(win, timedOut) {
+    _endAnswerWait(win, unanswered) {
         const { held, heldFlags } = this._answers.get(win);
         this._dropAnswer(win);
         if (!heldRequestIsNewest(win, heldFlags))
             return;
         // A position or a size held behind a frame still waits for the answer
         // to that frame, which would undo it.
-        this._unanswered = timedOut && !held.frameIsFollowed ? win : null;
+        this._unanswered = unanswered && !held.frameIsFollowed ? win : null;
         try {
             this._placeHeld(win, held);
         } finally {

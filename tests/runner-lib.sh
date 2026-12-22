@@ -11,6 +11,7 @@
 MODIFICATION_TESTS=(
     test-modifications.sh
     test-keybindings.sh
+    test-frame-requests.sh
 )
 
 if [[ -t 1 ]]; then

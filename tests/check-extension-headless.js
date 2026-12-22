@@ -645,7 +645,7 @@ export class PopupSeparatorMenuItem {
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const {
-        ANSWER_WAIT_MS, SourceSet, WindowPlacer,
+        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
     } = await import(`file://${EXT}/window-helpers.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
@@ -1690,8 +1690,13 @@ export class PopupSeparatorMenuItem {
     // Seen in GNOME Shell 46: a Move after a Maximize and an Unmaximize with
     // no pause ran on the answer to the Maximize, and the answer to the
     // Unmaximize then undid it. An answer that changes the position and the
-    // size emits both signals and counts once. When an answer does not come,
-    // the request runs ANSWER_WAIT_MS after the newest change.
+    // size emits both signals and counts once. An answer that leaves the frame
+    // as it is emits none, and one commit can answer several changes, so after
+    // an answer the request waits only NEXT_ANSWER_WAIT_MS longer than the time
+    // between the two changes.
+    // A change of the focus while the window owes an answer adds one: mutter
+    // sends the window its last frame again, and in GNOME Shell 46 and 50 the
+    // answer to that undid a Move made after an Unmaximize and an Activate.
 
     {
         windows.length = 0;
@@ -1742,9 +1747,49 @@ export class PopupSeparatorMenuItem {
         service.Unmaximize(120);
         service.MoveAsync([120, 10, 20], invocation());
         await answer();
-        await sleep(ANSWER_WAIT_MS + 300);
-        check('a request runs after ANSWER_WAIT_MS when one of two answers does not come',
+        check('a request waits for the second of two answers', JSON.stringify(win.moves.at(-1)) !== '[10,20]',
+            JSON.stringify(win.moves));
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('a request runs NEXT_ANSWER_WAIT_MS after the first of two answers when the second does not come',
             JSON.stringify(win.moves.at(-1)) === '[10,20]' && win.handlerCount() === 0,
+            `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // A client that needs 500 ms for each answer.
+        service.Fullscreen(120);
+        await sleep(400);
+        service.Unfullscreen(120);
+        service.MoveAsync([120, 50, 60], invocation());
+        await sleep(100);
+        await answer();
+        await sleep(NEXT_ANSWER_WAIT_MS + 50);
+        check('a request waits for an answer that comes as late after its change as the one before it',
+            JSON.stringify(win.moves.at(-1)) === '[10,20]', JSON.stringify(win.moves));
+        await answer();
+        check('the request runs after that answer', JSON.stringify(win.moves.at(-1)) === '[50,60]' &&
+            win.handlerCount() === 0, `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
+
+        // The window did answer, so what runs then waits for its own answer.
+        service.Fullscreen(120);
+        service.Unfullscreen(120);
+        service.MoveResizeAsync([120, 0, 0, 480, 1080], invocation());
+        await answer();
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('a frame that runs after a missing second answer waits for its own answer',
+            JSON.stringify(win.moves.at(-1)) === '[0,0,480,1080]' && placer.awaitsAnswer(win),
+            JSON.stringify(win.moves));
+        win.answer();
+        await sleep(50);
+
+        win.maximizeFlags = Meta.MaximizeFlags.BOTH;
+        service.Unmaximize(120);
+        win.emit('notify::appears-focused');
+        service.MoveAsync([120, 300, 200], invocation());
+        await answer();
+        check('a Move after an Unmaximize and a focus change waits past the answer to the Unmaximize',
+            JSON.stringify(win.moves.at(-1)) === '[0,0,480,1080]', JSON.stringify(win.moves));
+        await answer();
+        check('the Move runs after the answer to the focus change',
+            JSON.stringify(win.moves.at(-1)) === '[300,200]' && win.handlerCount() === 0,
             `${JSON.stringify(win.moves)} ${win.handlerCount()}`);
 
         // destroy() with two answers outstanding, one of them just counted
@@ -1759,7 +1804,7 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('WindowPlacer.destroy() leaves no handler, timer or idle of a window with answers outstanding',
             win.handlerCount() === 0 && outstandingTimer !== 0 && !sourceAlive(outstandingTimer) &&
-            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[10,20]',
+            unknownSourceRemovals(linesBeforeDestroy) === 0 && JSON.stringify(win.moves.at(-1)) === '[300,200]',
             `${win.handlerCount()} handler(s), ${JSON.stringify(win.moves)}`);
         service.unexport();
         windows.length = 0;
