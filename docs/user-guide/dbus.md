@@ -26,7 +26,7 @@ gdbus call --session \
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `List` | `() -> a(tssssbiiii)` | List all windows |
-| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland` |
+| `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. When a move to another monitor waits until the window has answered an earlier request, `monitor_index` already names that monitor, and `frame_rect` follows |
 | `ListMonitors` | `() -> s` | List monitors as JSON |
 | `Activate` | `(t) -> b` | Hide the overview, activate window by ID |
 | `ActivateByTitle` | `(s) -> b` | Activate by exact title |
@@ -60,7 +60,7 @@ gdbus call --session \
 | `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace |
 | `MoveToMonitor` | `(ti) -> b` | Move window to a monitor |
 | `WaitForWindow` | `(ssi) -> t` | Wait up to `timeout_ms` until a window that matches `kind` (`class`, `title`, `substring`, `pid`) and `value` is shown. Returns its ID, or 0 on timeout. The shell does not block |
-| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts), then return it. The shell does not block |
+| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, `MoveToMonitor`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts), then return it. The shell does not block |
 
 ## Errors
 

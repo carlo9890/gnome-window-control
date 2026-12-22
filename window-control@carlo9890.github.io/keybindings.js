@@ -105,13 +105,13 @@ export class WindowKeybindings {
     _tile(name, win, position) {
         if (!this._actionable(name, win))
             return;
-        this._place(win, position, workareaOf(win));
+        this._place(win, position, workareaOf(win, this._placer.monitorOf(win)));
     }
 
     _cycleWide(win) {
         if (!this._actionable(CYCLE_WIDE_BINDING, win))
             return;
-        const workarea = workareaOf(win);
+        const workarea = workareaOf(win, this._placer.monitorOf(win));
         this._place(win, nextWidePosition(win.get_frame_rect(), workarea), workarea);
     }
 
@@ -123,9 +123,9 @@ export class WindowKeybindings {
         return false;
     }
 
-    // The target is taken at the press, on the monitor the window is on then:
-    // a maximized window is placed only once its restore has landed (see
-    // WindowPlacer), and a later press replaces this one.
+    // The target is taken at the press, on the monitor the window is on then or
+    // a held request puts it on: a maximized window is placed only once its
+    // restore has landed (see WindowPlacer), and a later press replaces this one.
     _place(win, position, workarea) {
         const target = tileRect(position, workarea);
         this._placer.place(win, () => {

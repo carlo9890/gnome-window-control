@@ -512,6 +512,7 @@ export class PopupSeparatorMenuItem {
         change_workspace_by_index(index) { this.workspaceMoves = [...this.workspaceMoves ?? [], index]; }
         move_to_monitor(index) {
             this.monitorMoves = [...this.monitorMoves ?? [], index];
+            this.frame.x += monitors[index].x - monitors[this.monitor].x;
             this.monitor = index;
         }
 
@@ -1810,6 +1811,97 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
     }
 
+    // -- WindowPlacer: a move to a monitor while an answer is outstanding -------
+    //
+    // The late answer to an older request sets that request's position. Seen in
+    // GNOME Shell 46 and 50: a MoveToMonitor after an Unmaximize and a Resize,
+    // or after a Maximize and an Unmaximize, was undone by it. So the move
+    // waits, and runs before the other held requests. The maximize and the
+    // fullscreen state are no newer place for the window, so it runs then too.
+
+    {
+        windows.length = 0;
+        monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
+        const placer = new WindowPlacer();
+        const service = startService(placer);
+        const keybindings = new WindowKeybindings(placer, () => {});
+        const win = createWindow({ id: 130, wmClass: 'monitor', maximizeFlags: Meta.MaximizeFlags.BOTH });
+        win.map();
+        win.answersLate = true;
+        const answer = async () => {
+            win.emit('size-changed');
+            await sleep(50);
+        };
+        const show = () => `monitor moves ${JSON.stringify(win.monitorMoves)}, moves ${JSON.stringify(win.moves)}, ` +
+            `flags ${win.maximizeFlags}`;
+        const reset = () => {
+            win.monitor = 0;
+            win.monitorMoves = undefined;
+            win.moves.length = 0;
+            win.frame = { x: 10, y: 10, width: 400, height: 300 };
+        };
+
+        service.Unmaximize(130);
+        service.ResizeAsync([130, 640, 480], invocation());
+        const accepted = service.MoveToMonitor(130, 1);
+        check('MoveToMonitor before the answer to an Unmaximize waits for it',
+            accepted && win.monitorMoves === undefined, show());
+        await answer();
+        check('the move to the monitor runs after the answer, before the held Resize',
+            JSON.stringify(win.monitorMoves) === '[1]' && JSON.stringify(win.moves) === '[[1930,10,640,480]]', show());
+        await answer();
+        reset();
+
+        service.Maximize(130);
+        service.Unmaximize(130);
+        service.MoveToMonitor(130, 1);
+        await answer();
+        check('MoveToMonitor behind an Unmaximize does not run on the answer to an earlier Maximize',
+            win.monitorMoves === undefined, show());
+        await answer();
+        check('the move to the monitor runs after the answer to the Unmaximize',
+            JSON.stringify(win.monitorMoves) === '[1]' && !placer.awaitsAnswer(win), show());
+        reset();
+
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.MoveToMonitor(130, 0);
+        await answer();
+        check('a second MoveToMonitor replaces the one that waits', JSON.stringify(win.monitorMoves) === '[0]', show());
+        reset();
+
+        // A shortcut made before the move has run tiles on the new monitor.
+        const workareaFor = workspace.get_work_area_for_monitor;
+        workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        keybindings._tile('tile-left', win, 'left');
+        // wctl computes a tile on the monitor that the service reports.
+        const reported = [service.List()[0][7], JSON.parse(service.ListDetailed())[0].monitor_index];
+        check('List and ListDetailed name the monitor a held request puts the window on',
+            win.monitor === 0 && JSON.stringify(reported) === '[1,1]', `${reported}, ${show()}`);
+        await answer();
+        check('a shortcut after a MoveToMonitor that waits tiles on the new monitor',
+            win.monitor === 1 && JSON.stringify(win.moves.at(-1)) === '[1920,0,480,1080]', show());
+        await answer();
+        workspace.get_work_area_for_monitor = workareaFor;
+        reset();
+
+        service.ResizeAsync([130, 640, 480], invocation());
+        service.MoveToMonitor(130, 1);
+        service.Maximize(130);
+        await answer();
+        await answer();
+        check('a held MoveToMonitor moves a window maximized since, and leaves it maximized',
+            JSON.stringify(win.monitorMoves) === '[1]' && win.maximizeFlags === Meta.MaximizeFlags.BOTH, show());
+        reset();
+
+        monitors.pop();
+        service.unexport();
+        placer.destroy();
+        windows.length = 0;
+    }
+
     // -- WindowPlacer: the requests a window holds for its restore --------------
     //
     // A shortcut, a rule and a MoveResize made while another of them still
@@ -1879,9 +1971,9 @@ export class PopupSeparatorMenuItem {
         check('a Resize and a Move after a shortcut land after the shortcut\'s pending placement',
             moves === '[[0,0,480,1080],[5,6],[5,6,640,360]]', moves);
 
-        // A move to another monitor runs at once, outside the placer: the
-        // older pending placement must not put the window back after it, and
-        // a newer request must still wait for the restore in flight.
+        // A move to another monitor waits for the restore too: the older
+        // pending placement must not put the window back after it, and a newer
+        // request must still wait for the restore in flight.
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
@@ -1947,7 +2039,7 @@ export class PopupSeparatorMenuItem {
         service.MoveToMonitor(60, 1);
         moves = await settle();
         check('MoveToMonitor to another monitor keeps the Resize made after a shortcut it drops',
-            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[0,0,800,450]]',
+            JSON.stringify(win.monitorMoves) === '[1]' && moves === '[[1920,0,800,450]]',
             `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 

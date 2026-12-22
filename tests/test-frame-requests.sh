@@ -157,12 +157,57 @@ test_change_just_before_an_answer() {
     assert_window 0 300 200 900 600 "a move after an unmaximize made just before the answer to a maximize"
 }
 
+# ============================================================================
+# The late answer to an older request must not take the window back to the
+# monitor it left.
+# ============================================================================
+
+test_move_to_monitor() {
+    if (( MONITORS < 2 )); then
+        skip "$1: move-to-monitor before an answer needs a second monitor"
+        return
+    fi
+    start_from maximize
+    send unmaximize "resize 640 480" "move-to-monitor 1"
+    settle
+    assert_window 1 - - 640 480 "$1: move-to-monitor after unmaximize and resize"
+
+    start_from
+    send "resize 700 500" "resize 640 480" "move-to-monitor 1"
+    settle
+    assert_window 1 - - 640 480 "$1: move-to-monitor after two resizes"
+
+    start_from
+    send maximize unmaximize "move-to-monitor 1"
+    settle
+    assert_window 1 - - 900 600 "$1: move-to-monitor after maximize and unmaximize"
+
+    start_from maximize
+    send unmaximize "move-to-monitor 1" maximize
+    settle
+    assert_window 1 - - "$(read_workarea 1 | cut -d' ' -f3)" "$(read_workarea 1 | cut -d' ' -f4)" \
+        "$1: maximize after move-to-monitor"
+    assert_equals "$(get_window_field .is_maximized)" "true" "$1: maximize after move-to-monitor stays"
+
+    # wctl computes the tile on the monitor that the extension reports.
+    local x y width height
+    read -r x y width height <<< "$(read_workarea 1)"
+    read -r x y width height <<< "$(resolve_tile_geometry left "$x" "$y" "$width" "$height")"
+    start_from
+    "$WCTL" activate "$OTHER_ID" >/dev/null
+    settle
+    send "resize 640 480" activate "move-to-monitor 1" "tile left"
+    settle
+    assert_window 1 "$x" "$y" "$width" "$height" "$1: tile after resize, activate and move-to-monitor"
+}
+
 for client in "instant:$INSTANT_ID" "slow:$SLOW_ID"; do
     TEST_WINDOW_ID="${client#*:}"
     echo ""
     echo "--- The ${client%%:*} client ---"
     test_answer_that_changes_nothing "${client%%:*}"
     test_focus_change "${client%%:*}"
+    test_move_to_monitor "${client%%:*}"
 done
 
 echo ""

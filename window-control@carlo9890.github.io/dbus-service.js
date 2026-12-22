@@ -298,7 +298,7 @@ export class WindowControlService {
             win.get_sandboxed_app_id() || '',
             win.has_focus(),
             _workspaceIndex(win),
-            win.get_monitor(),
+            this._placer.monitorOf(win),
             win.get_pid(),
             win.get_window_type(),
         ]);
@@ -337,7 +337,7 @@ export class WindowControlService {
                 is_skip_taskbar: win.is_skip_taskbar(),
                 is_overlay: this.isOverlay(win),
                 workspace_index: _workspaceIndex(win),
-                monitor_index: win.get_monitor(),
+                monitor_index: this._placer.monitorOf(win),
                 pid: win.get_pid(),
                 window_type: windowType,
                 window_type_name: WINDOW_TYPE_NAMES[windowType] || 'unknown',

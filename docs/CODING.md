@@ -42,9 +42,10 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
   `WindowPlacer.place` in `window-helpers.js`, and call the placer's
   `moveResizeFrame`, `move` or `resize` inside it, never `Meta.Window`
   directly. Pass the target monitor as the third argument when the request can
-  change monitor. Two kinds stay outside, as the comments there say: a move
-  to a monitor (`moveToMonitor`), and the rule frame set inside mutter's
+  change monitor. One kind stays outside: the rule frame set inside mutter's
   `configure` signal in `rules.js`.
+- Move a shown window to a monitor with `moveToMonitor` in
+  `window-helpers.js`, never with `Meta.Window` directly.
 - Change the maximize or fullscreen state of a window with the placer's
   `maximize`, `unmaximize`, `fullscreen` or `unfullscreen`, never
   `Meta.Window` directly: a frame request made before the window has answered

@@ -144,19 +144,16 @@ export function targetMonitor(win, { x, y, width, height }) {
     return overlaps ? monitor : win.get_monitor();
 }
 
-// Move the window to monitor `index` at once, outside the placer. The move is
-// the newest request, so a pending placement that puts the window on another
-// monitor is dropped, of every kind; one for monitor `index` still runs. So
-// does a pending size, which puts the window on no monitor.
+// Move the window to monitor `index`, in the state it is in: a maximized
+// window stays maximized. The move is the newest request, so a pending
+// placement that puts the window on another monitor is dropped, of every kind;
+// one for monitor `index` still runs. So does a pending size, which puts the
+// window on no monitor.
 export function moveToMonitor(win, placer, index) {
     const pending = placer.pendingMonitor(win);
     if (pending !== null && pending !== index)
         placer.dropHeldPositions(win);
-    // From mutter 49.1 on, move_to_monitor() puts a hidden window (minimized,
-    // or on another workspace) at the origin of the monitor's workarea, also
-    // when the window is on that monitor already.
-    if (win.get_monitor() !== index || !win.is_hidden())
-        win.move_to_monitor(index);
+    placer.moveToMonitor(win, index);
 }
 
 // How long to wait for an unmaximize to land before placing the frame anyway.
@@ -243,10 +240,11 @@ function heldRequestIsNewest(win, heldFlags) {
 // most one that sets the whole frame, one that sets the position and one that
 // sets the size. A frame replaces all three. A position or a size replaces
 // only the held one that sets the same, so a Move and a Resize held together
-// both run.
+// both run. A move to a monitor is held beside them and runs before them.
 class HeldRequests {
     constructor() {
         this._held = {};                  // 'frame', 'position', 'size' -> { sets, request, monitor }
+        this.moveToMonitor = null;        // the monitor a held move puts the window on
     }
 
     hold(sets, request, monitor) {
@@ -275,10 +273,10 @@ class HeldRequests {
     }
 
     // The monitor the held requests put the window on, or null when none of
-    // them sets a position.
+    // them sets a position or a monitor.
     get monitor() {
         const { frame, position } = this._held;
-        return (position ?? frame)?.monitor ?? null;
+        return (position ?? frame)?.monitor ?? this.moveToMonitor;
     }
 }
 
@@ -286,9 +284,8 @@ class HeldRequests {
 // rule's geometry and the D-Bus geometry methods all place through it, so a
 // window holds its pending requests in one place, and the newest position and
 // the newest size asked for win (see HeldRequests).
-// MoveToMonitor and a rule's `monitor` move the window outside it
-// (moveToMonitor). A frame on another monitor goes there inside it
-// (WindowPlacer.moveResizeFrame).
+// MoveToMonitor and a rule's `monitor` go through moveToMonitor. A frame on
+// another monitor goes there by itself (WindowPlacer.moveResizeFrame).
 //
 // A maximized window is restored first, and its request runs once the
 // restore has landed (see UnmaximizeWait). A request made while that restore
@@ -315,7 +312,7 @@ export class WindowPlacer {
     // window on, null for a size. `sets` is what the request sets: 'frame'
     // for the position and the size, else 'position' or 'size' (see
     // HeldRequests).
-    place(win, request, monitor = win.get_monitor(), sets = 'frame') {
+    place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
         // Held with a pending restore first, also when the window owes an
         // answer: the requests of the restore move to the answer wait when
         // the restore lands, and would replace a newer one held there.
@@ -346,15 +343,36 @@ export class WindowPlacer {
             this._pending.delete(win);
             // A flag set since the restore cleared them is newer than the
             // held requests: place() holds one only while they are clear.
-            if (landed && heldRequestIsNewest(win, 0))
-                this._placeHeld(win, entry.held);
+            if (landed)
+                this._runHeld(win, entry.held, 0);
         });
         this._pending.set(win, entry);
     }
 
-    _placeHeld(win, held) {
+    // Unlike a frame, a held move to a monitor also runs on a window that is
+    // maximized or fullscreen by now.
+    _runHeld(win, held, heldFlags) {
+        if (held.moveToMonitor !== null)
+            this.moveToMonitor(win, held.moveToMonitor);
+        if (!heldRequestIsNewest(win, heldFlags))
+            return;
         for (const { sets, request, monitor } of held.inRunOrder())
             this.place(win, request, monitor, sets);
+    }
+
+    // Move the window to monitor `index` now, or once it has answered: the
+    // answer sets the position of an older request, and would undo the move.
+    moveToMonitor(win, index) {
+        const waiting = this._pending.get(win) ?? this._answers.get(win);
+        if (waiting)
+            waiting.held.moveToMonitor = index;
+        else if (win.get_monitor() !== index)
+            this._change(win, () => win.move_to_monitor(index), null);
+        // From mutter 49.1 on, move_to_monitor() puts a hidden window
+        // (minimized, or on another workspace) at the origin of the monitor's
+        // workarea, also when the window is on that monitor already.
+        else if (!win.is_hidden())
+            win.move_to_monitor(index);
     }
 
     // Request a frame as the program, not as the user. For a user operation,
@@ -482,13 +500,11 @@ export class WindowPlacer {
     _endAnswerWait(win, unanswered) {
         const { held, heldFlags } = this._answers.get(win);
         this._dropAnswer(win);
-        if (!heldRequestIsNewest(win, heldFlags))
-            return;
         // A position or a size held behind a frame still waits for the answer
         // to that frame, which would undo it.
         this._unanswered = unanswered && !held.frameIsFollowed ? win : null;
         try {
-            this._placeHeld(win, held);
+            this._runHeld(win, held, heldFlags);
         } finally {
             this._unanswered = null;
         }
@@ -509,6 +525,11 @@ export class WindowPlacer {
     // not taken. Its frame changes again when the answer comes.
     awaitsAnswer(win) {
         return this._pending.has(win) || this._answers.has(win);
+    }
+
+    // The monitor the window is on once its held requests have run.
+    monitorOf(win) {
+        return this.pendingMonitor(win) ?? win.get_monitor();
     }
 
     // The monitor the window's held requests put it on, or null for none.
