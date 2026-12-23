@@ -452,7 +452,7 @@ export class RulesEditor {
     _statusSubtitle(modified, edited) {
         if (!modified)
             return '';
-        if (this._missing && !edited)
+        if (this._missing && this._loadedText === EXAMPLE && !edited)
             return `Example only. ${RULES_FILE} does not exist. Save to create it.`;
         return 'Not saved';
     }
