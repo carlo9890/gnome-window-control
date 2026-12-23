@@ -206,17 +206,15 @@ class HeldRequests {
         // to the window and not answered; null when none names a monitor.
         this.monitor = null;
         this.workspace = null;            // a held change of workspace: { index, append }
-        this.maximize = false;
-        this.fullscreen = false;
-        // The held requests are for a maximized window, so they restore it.
-        this.restores = false;
-        // The maximize flags when the newest request was held. Other flags later
-        // are the user's work, and newer.
-        this.flags = 0;
+        // A held maximize and a held fullscreen, each as { flags }: the maximize
+        // flags of the window then. With other flags later, the user has tiled,
+        // maximized or restored it, which is newer.
+        this.maximize = null;
+        this.fullscreen = null;
     }
 
     hold(sets, request, monitor) {
-        this.maximize = false;
+        this.maximize = null;
         if (sets === 'frame')
             this._held = {};
         this._held[sets] = { sets, request, monitor };
@@ -281,6 +279,9 @@ export class WindowPlacer {
         // Meta.Window -> its maximized frame, from the start of the first wait
         // of a maximized window to the end of a wait that finds another frame.
         this._maximizedFrames = new WeakMap();
+        // Meta.Window -> { target, frame }: the last frame asked for, and the
+        // one the window took for it.
+        this._lastFrames = new WeakMap();
         this._lateWorkspaces = new Map(); // Meta.Window -> { index, append, enteredId, signalIds, idleId }
         this._sources = new SourceSet();
     }
@@ -295,50 +296,38 @@ export class WindowPlacer {
             return;
         if (monitor !== null && monitor !== global.display.get_primary_monitor())
             this._dropLateWorkspace(win);
-        const held = this._answers.get(win)?.held;
-        // Mutter up to 48 restores a window on its way to another monitor to a
-        // wrong frame, so the restore waits until the window is there.
-        if (held && maximizeFlags(win) !== 0 && this.monitorOf(win) !== win.get_monitor()) {
-            held.restores = true;
-            this._restoreAfter(win, UNMAXIMIZE_SETTLE_MS);
-        } else if (maximizeFlags(win) !== 0) {
+        if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win), { waitMs: UNMAXIMIZE_SETTLE_MS });
-        }
         const waiting = this._answers.get(win);
-        if (waiting) {
+        if (waiting)
             waiting.held.hold(sets, request, monitor);
-            waiting.held.flags = maximizeFlags(win);
-        } else {
+        else
             request();
-        }
     }
 
     _runHeld(win, held) {
-        const isNewest = maximizeFlags(win) === held.flags;
+        const flags = maximizeFlags(win);
         if (held.moveToMonitor !== null)
             this.moveToMonitor(win, held.moveToMonitor);
-        if (held.restores && isNewest)
-            this.unmaximize(win);
         // place() holds a request only for a window it restores, so a maximize,
         // a tile or a fullscreen the window has now is newer than the rest. It
         // is no newer place for the window than the monitor above.
-        if (!win.is_fullscreen() && maximizeFlags(win) === 0) {
+        if (!win.is_fullscreen() && flags === 0) {
             for (const { sets, request, monitor } of held.inRunOrder())
                 this.place(win, request, monitor, sets);
         } else if (held.moveToMonitor === null && held.inRunOrder().some(({ monitor }) => monitor !== null)) {
             // The request that names the monitor does not run.
             held.monitor = null;
         }
-        if (held.maximize && isNewest)
+        if (held.maximize?.flags === flags)
             this.maximize(win);
-        if (held.fullscreen)
+        if (held.fullscreen?.flags === flags)
             this.fullscreen(win);
         if (!held.workspace)
             return;
         // The workspace waits for the last answer: a request above can be the
-        // one that takes the window to its monitor, a restore can take it back
-        // to its old monitor first, and a window that a workspace hides can
-        // answer a new size with a wrong one.
+        // one that takes the window to its monitor, and a window that a
+        // workspace hides can answer a new size with a wrong one.
         const next = this._answers.get(win);
         if (next) {
             next.held.workspace = held.workspace;
@@ -502,7 +491,7 @@ export class WindowPlacer {
         if (this.isMaximized(win))
             return;
         if (this._waitsForFrame(win))
-            this._answers.get(win).held.maximize = true;
+            this._answers.get(win).held.maximize = { flags: maximizeFlags(win) };
         else
             this._change(win, () => maximizeWindow(win), { changesFrame: true });
     }
@@ -510,7 +499,7 @@ export class WindowPlacer {
     unmaximize(win) {
         const held = this._answers.get(win)?.held;
         if (held)
-            held.maximize = false;
+            held.maximize = null;
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win));
     }
@@ -519,30 +508,21 @@ export class WindowPlacer {
         if (this.isFullscreen(win))
             return;
         if (this._waitsForFrame(win))
-            this._answers.get(win).held.fullscreen = true;
+            this._answers.get(win).held.fullscreen = { flags: maximizeFlags(win) };
         else
             this._change(win, () => win.make_fullscreen());
     }
 
-    // Whether the window has a new frame to answer or one held for it. When
-    // only a maximize or a fullscreen waits for the answer, that wait is short:
-    // a window that keeps its size, such as a terminal that is tiled already,
-    // gives none, and the user sees the delay.
+    // Whether the window has a new frame to answer, or one held for it.
     _waitsForFrame(win) {
         const waiting = this._answers.get(win);
-        const holdsFrame = waiting?.held.inRunOrder().length > 0;
-        if (!waiting?.changesFrame && !holdsFrame)
-            return false;
-        waiting.held.flags = maximizeFlags(win);
-        if (!holdsFrame && waiting.held.moveToMonitor === null)
-            this._startAnswerTimer(win, waiting, NEXT_ANSWER_WAIT_MS, false);
-        return true;
+        return Boolean(waiting && (waiting.changesFrame || waiting.held.inRunOrder().length > 0));
     }
 
     unfullscreen(win) {
         const held = this._answers.get(win)?.held;
         if (held)
-            held.fullscreen = false;
+            held.fullscreen = null;
         if (win.is_fullscreen())
             this._change(win, () => win.unmake_fullscreen());
     }
@@ -557,13 +537,19 @@ export class WindowPlacer {
     } = {}) {
         const before = win.get_frame_rect();
         const wasMaximized = maximizeFlags(win) !== 0;
+        // A window that keeps to a grid takes another frame than asked, and does
+        // not answer the same request again: a terminal that is tiled already.
+        const last = this._lastFrames.get(win);
+        const isRepeated = target && last?.frame && sameRect(target, last.target) && sameRect(before, last.frame);
         change();
         // After a wait that ended without an answer, the window is not
         // expected to answer this one either: waiting again would only add
         // another ANSWER_WAIT_MS.
         if (win === this._unanswered || win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
-            !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)))
+            !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)) || isRepeated)
             return;
+        if (target)
+            this._lastFrames.set(win, { target, frame: null });
         // A window answers its changes one by one, in the order they were
         // made. A change made before an older answer joins that wait: what
         // the window holds runs after the last answer, or when no answer comes
@@ -583,23 +569,6 @@ export class WindowPlacer {
         // A window whose restored size is its maximized one does not answer the
         // restore, but it answers the next change.
         this._startAnswerTimer(win, entry, waitMs, waitMs === ANSWER_WAIT_MS);
-    }
-
-    // Send the restore that waits for the window to reach its monitor after
-    // `ms` anyway, in the same wait: the window then has both to answer.
-    _restoreAfter(win, ms) {
-        const entry = this._answers.get(win);
-        this._sources.remove(entry.timeoutId);
-        entry.timeoutId = this._sources.addTimeout(ms, () => {
-            entry.timeoutId = 0;
-            if (maximizeFlags(win) !== entry.held.flags) {
-                this._endAnswerWait(win, false);
-                return;
-            }
-            entry.held.restores = false;
-            this._change(win, () => unmaximizeWindow(win));
-            entry.held.flags = 0;
-        });
     }
 
     _startAnswerTimer(win, entry, ms, unanswered) {
@@ -659,6 +628,9 @@ export class WindowPlacer {
         this._dropAnswer(win);
         if (!this.isUnrestored(win))
             this._maximizedFrames.delete(win);
+        const last = this._lastFrames.get(win);
+        if (last)
+            last.frame ??= win.get_frame_rect();
         // A position or a size held behind a frame still waits for the answer
         // to that frame, which would undo it.
         this._unanswered = unanswered && !held.frameIsFollowed ? win : null;
@@ -686,16 +658,8 @@ export class WindowPlacer {
         return this._answers.has(win);
     }
 
-    // The maximize flags of the window once its held requests have run.
-    maximizeFlagsOf(win) {
-        const held = this._answers.get(win)?.held;
-        if (held?.maximize)
-            return Meta.MaximizeFlags.BOTH;
-        return held?.restores ? 0 : maximizeFlags(win);
-    }
-
     isMaximized(win) {
-        return this.maximizeFlagsOf(win) === Meta.MaximizeFlags.BOTH;
+        return maximizeFlags(win) === Meta.MaximizeFlags.BOTH || Boolean(this._answers.get(win)?.held.maximize);
     }
 
     isFullscreen(win) {

@@ -1833,13 +1833,43 @@ export class PopupSeparatorMenuItem {
             unanswered.maximizeFlags === Meta.MaximizeFlags.BOTH &&
             JSON.stringify(unanswered.moves) === '[[10,10,800,600],[200,200]]', show(unanswered));
 
-        const silent = slowWindow();
-        service.MoveResizeAsync([silent.id, 0, 0, 480, 540], invocation());
-        service.Fullscreen(silent.id);
-        keybindings.tileWindow('tile-right', silent);
-        await sleep(NEXT_ANSWER_WAIT_MS + 100);
-        check('a Fullscreen does not wait 2 s for a window that keeps its size, and a tile shortcut skips it',
-            silent.fullscreen && JSON.stringify(silent.moves) === '[[0,0,480,540]]', show(silent));
+        // A terminal takes whole cells. Asked for the same tile again, it has
+        // nothing to answer.
+        const grid = slowWindow();
+        service.MoveResizeAsync([grid.id, 0, 0, 480, 540], invocation());
+        grid.frame = { x: 0, y: 0, width: 475, height: 530 };
+        grid.emit('size-changed');
+        await sleep(50);
+        const waited = [];
+        for (let i = 0; i < 2; i++) {
+            service.MoveResizeAsync([grid.id, 0, 0, 480, 540], invocation());
+            service.Fullscreen(grid.id);
+            waited.push(!grid.fullscreen);
+            service.Unfullscreen(grid.id);
+            await sleep(ANSWER_WAIT_MS + 100);   // no answer: the frame stays
+        }
+        check('a Fullscreen does not wait for a window that has its tile already, also the second time',
+            JSON.stringify(waited) === '[false,false]', JSON.stringify(waited));
+
+        const tiledTooLate = slowWindow();
+        service.ResizeAsync([tiledTooLate.id, 800, 600], invocation());
+        service.Fullscreen(tiledTooLate.id);
+        keybindings.tileWindow('tile-left', tiledTooLate);
+        tiledTooLate.answer();
+        await sleep(50);
+        check('a tile shortcut skips a window whose Fullscreen waits',
+            tiledTooLate.fullscreen && JSON.stringify(tiledTooLate.moves) === '[[10,10,800,600]]', show(tiledTooLate));
+
+        const fullscreenLast = slowWindow();
+        service.ResizeAsync([fullscreenLast.id, 800, 600], invocation());
+        service.Maximize(fullscreenLast.id);
+        fullscreenLast.maximizeFlags = Meta.MaximizeFlags.VERTICAL;
+        service.Fullscreen(fullscreenLast.id);
+        fullscreenLast.answer();
+        await sleep(50);
+        check('a Fullscreen after a tile by the user does not bring back the older Maximize',
+            fullscreenLast.fullscreen && fullscreenLast.maximizeFlags === Meta.MaximizeFlags.VERTICAL,
+            show(fullscreenLast));
 
         const tiledByUser = slowWindow();
         service.ResizeAsync([tiledByUser.id, 800, 600], invocation());
@@ -1857,17 +1887,6 @@ export class PopupSeparatorMenuItem {
         twice.emit('size-changed');
         await sleep(50);
         check('a second Maximize does not undo a restore by the user', twice.maximizeFlags === 0, show(twice));
-
-        const leaving = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
-        leaving.map();
-        leaving.move_to_monitor = () => {};
-        service.MoveToMonitor(leaving.id, 1);
-        keybindings.tileWindow('tile-left', leaving);
-        const accepted = invocation();
-        service.MoveAsync([leaving.id, 2000, 50], accepted);
-        const listed = JSON.parse(service.ListDetailed()).find(({ id }) => id === leaving.id);
-        check('a Move is accepted while a maximized window waits for its restore on another monitor',
-            !showReply(accepted).includes('Refused') && !listed.is_maximized, showReply(accepted));
 
         monitors.pop();
         service.unexport();
@@ -2065,6 +2084,7 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(win.moves) === '[[0,0,480,1080]]' &&
             !placer.awaitsAnswer(win), `flags ${win.maximizeFlags}, ${JSON.stringify(win.moves)}`);
 
+        win.frame = { x: 0, y: 0, width: 1920, height: 1080 };
         keybindings.tileWindow('tile-left', win);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         service.MoveAsync([140, 5, 6], invocation());
@@ -2107,7 +2127,9 @@ export class PopupSeparatorMenuItem {
             win.monitor = 0;
             win.monitorMoves = undefined;
             win.moves.length = 0;
-            win.frame = { x: 10, y: 10, width: 400, height: 300 };
+            // Another frame each time: the window answers no request twice for
+            // a frame it has kept since.
+            win.frame = { x: 10, y: 10, width: 400, height: win.frame.height + 1 };
         };
 
         service.Unmaximize(130);
@@ -4076,28 +4098,10 @@ export class PopupSeparatorMenuItem {
         await sleep(1200);
         check('a center on another monitor waits for a window that is not restored yet', moves(slowElsewhere) === '[]',
             moves(slowElsewhere));
-        // The answer to the move, which the restore waits for.
-        slowElsewhere.monitor = 1;
-        slowElsewhere.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
-        slowElsewhere.emit('size-changed');
-        await sleep(50);
         restore(slowElsewhere);
         await sleep(50);
         check('a center on another monitor places the window once it is restored',
             moves(slowElsewhere) === '[[2680,390,400,300]]', moves(slowElsewhere));
-        // The client answers the move and the restore after 2.5 s.
-        FakeWindow.prototype.move_to_monitor = () => {};
-        const verySlow = applyTo(139, '"center":"both","monitor":1');
-        FakeWindow.prototype.move_to_monitor = moveAtOnce;
-        await sleep(2500);
-        verySlow.monitor = 1;
-        verySlow.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
-        verySlow.emit('size-changed');
-        await sleep(50);
-        restore(verySlow);
-        await sleep(50);
-        check('a center on another monitor waits up to 3 s for the answers to the move and the restore',
-            moves(verySlow) === '[[2680,390,400,300]]', moves(verySlow));
         monitors.pop();
 
         const again = applyTo(133, '"center":"both"');
