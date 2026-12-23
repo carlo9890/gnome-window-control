@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
+    SourceSet, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
     skipNextEffect, watchFirstShow,
 } from './window-helpers.js';
 
@@ -171,12 +171,11 @@ export class WindowControlService {
     // tiled window reports only MAXIMIZE_VERTICAL and GJS has no tiled
     // predicate, so any maximize flag refuses.
     _frameRefusal(win) {
-        if (win.is_fullscreen())
+        if (this._placer.isFullscreen(win))
             return 'the window is fullscreen; unfullscreen it first';
-        const flags = maximizeFlags(win);
-        if (flags === Meta.MaximizeFlags.BOTH)
+        if (this._placer.isMaximized(win))
             return 'the window is maximized; unmaximize it first';
-        if (flags !== 0)
+        if (maximizeFlags(win) !== 0)
             return 'the window is tiled or maximized on one axis; unmaximize it first';
         return null;
     }
@@ -300,8 +299,8 @@ export class WindowControlService {
                 appears_focused: win.appears_focused,
                 is_hidden: win.is_hidden(),
                 is_minimized: win.minimized,
-                is_maximized: isFullyMaximized(win),
-                is_fullscreen: win.is_fullscreen(),
+                is_maximized: this._placer.isMaximized(win),
+                is_fullscreen: this._placer.isFullscreen(win),
                 is_above: win.is_above(),
                 is_on_all_workspaces: win.is_on_all_workspaces(),
                 // Mutter's own state: an overlay is out of Alt+Tab and the

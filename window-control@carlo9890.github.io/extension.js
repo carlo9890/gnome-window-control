@@ -143,7 +143,7 @@ export default class WindowControlExtension extends Extension {
                     if (isOpen(win))
                         this._keybindings.tileWindow(key, win);
                 },
-                canTile: tileable,
+                canTile: win => tileable(win, this._placer),
             });
             this._indicator.setFailedFiles(this._rules.failedFiles);
         } else if (!show && this._indicator) {
@@ -157,7 +157,7 @@ export default class WindowControlExtension extends Extension {
     // fullscreen: a place rule cannot make a window fullscreen.
     _ruleFor(win) {
         const wmClass = win?.get_wm_class();
-        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL || win.is_fullscreen() ||
+        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL || this._placer.isFullscreen(win) ||
             !this._settings.settings_schema.has_key(PENDING_RULE_KEY))
             return null;
         return windowRuleText(wmClass, win.get_frame_rect());

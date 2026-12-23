@@ -24,8 +24,8 @@ const GLOBAL_FLAGS = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT;
 // Only NORMAL windows, the same set the D-Bus surface exposes, and not a
 // fullscreen one: mutter drops a frame requested there (see _frameRefusal in
 // dbus-service.js). The top-bar menu offers its tiles on the same windows.
-export function tileable(win) {
-    return !!win && win.get_window_type() === Meta.WindowType.NORMAL && !win.is_fullscreen();
+export function tileable(win, placer) {
+    return !!win && win.get_window_type() === Meta.WindowType.NORMAL && !placer.isFullscreen(win);
 }
 
 export class WindowKeybindings {
@@ -84,7 +84,7 @@ export class WindowKeybindings {
     // a held request puts it on: a maximized window is placed only once its
     // restore has landed (see WindowPlacer), and a later press replaces this one.
     tileWindow(name, win) {
-        if (!tileable(win)) {
+        if (!tileable(win, this._placer)) {
             console.debug(win ? `[Window Control] ${name} -> ${win.get_id()}: not a normal window, or fullscreen; skipped`
                 : `[Window Control] ${name}: no window focused`);
             return;

@@ -214,8 +214,9 @@ EXAMPLES:
     wctl workarea --json              # Usable area of the primary monitor
     wctl workarea 1                   # Usable area of monitor 1
     wctl move-to-monitor focused 1    # Move the focused window to monitor 1
-    kitty & wctl wait -c kitty        # Start kitty, print its window ID once it exists
+    kitty & wctl wait -p $!           # Start kitty, print the ID of its window once it exists
     wctl tile "$(wctl wait -p $!)" right   # Wait for a child process's window, then tile it
+    wctl wait -c kitty                # Any kitty window: one that is open, else the next one
     wctl maximize 12345               # Maximize window
     wctl above 12345 on               # Set always-on-top
     wctl close 12345                  # Close window

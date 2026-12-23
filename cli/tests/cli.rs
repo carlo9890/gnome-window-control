@@ -1126,6 +1126,57 @@ fn rules_add_and_remove_write_through_a_symbolic_link() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Of two commands at a time the second reads what the first wrote, also for a
+/// file named without its folder.
+#[test]
+fn rules_add_keeps_the_rules_of_every_command_that_runs_at_the_same_time() {
+    let dir = scratch_dir("rules-parallel");
+    // This folder does not exist yet: the first writer makes it.
+    for name in ["new/rules.json", "bare.json"] {
+        let children: Vec<_> = (0..20)
+            .map(|index| {
+                Command::new(WCTL)
+                    .args(add_args(name, &format!("-c app{index} tile left")))
+                    .current_dir(&dir)
+                    .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .expect("wctl runs")
+            })
+            .collect();
+        for mut child in children {
+            assert!(child.wait().expect("wctl ends").success());
+        }
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        for index in 0..20 {
+            assert!(
+                text.contains(&format!("\"app{index}\"")),
+                "app{index} in {name}: {text}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn rules_add_gives_up_on_a_lock_that_another_program_keeps() {
+    let dir = scratch_dir("rules-locked");
+    let file = dir.join("rules.json");
+    std::fs::write(&file, "[]\n").expect("write");
+    let folder = std::fs::File::open(&dir).expect("open");
+    folder.lock().expect("lock");
+
+    let path = file.to_str().unwrap();
+    expect_ok(&add_args(path, "-c kitty tile left --dry-run"));
+    expect_die(
+        "another program holds the lock",
+        &add_args(path, "-c kitty tile left"),
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
+    drop(folder);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// add and remove write a new file; it keeps the mode of the one it replaces.
 #[test]
 fn rules_add_keeps_the_file_mode() {

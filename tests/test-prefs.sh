@@ -210,6 +210,44 @@ fi
 drive click Apply
 assert_label "No open window matches a rule" "the result of Apply is reported"
 
+echo ""
+echo "--- The Rules page says what is on disk ---"
+# Replace rules.json as an editor does. Usage: write_rules <TEXT>
+write_rules() {
+    printf '%s' "$1" >"$RULES.new"
+    mv -f "$RULES.new" "$RULES"
+}
+write_rules '[{"match": {"class": "a"}, "tile": "left"}]'
+assert_label "Valid, 1 rule" "a new file on disk is shown"
+printf '[]' >"$RULES.new"
+chmod 000 "$RULES.new"
+mv -f "$RULES.new" "$RULES"
+wait_for_label "Cannot read rules.json" || true
+sleep 6  # the message of the change times out after 5 s
+assert_label "Cannot read rules.json" "a file that cannot be read is an error, not valid rules"
+write_rules '[{"match": {"class": "a"}, "tile": "left"}]'
+assert_label "Valid, 1 rule" "the file is shown when it can be read again"
+
+focus rules.json
+press KEY_SPACE
+require_label "Not saved"
+write_rules '[]'
+assert_label "$DISK_MESSAGE" "a change on disk under an edit is reported again"
+write_rules '[{"match": {"class": "a"}, "tile": "left"}]'
+wait_for_change
+wait_for_change
+assert_not_contains "$(drive labels)" "$DISK_MESSAGE" "no change is reported when the file is what it was"
+drive click Revert
+
+rm "$RULES"
+assert_label "does not exist" "a file that was deleted is reported"
+write_rules ""
+wait_for_change
+wait_for_change
+assert_not_contains "$(drive labels)" "does not exist" "an empty file exists"
+write_rules '[]'
+require_label "Valid, 0 rules"
+
 drive click Close
 
 echo ""

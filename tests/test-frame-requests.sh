@@ -203,6 +203,40 @@ test_move_to_monitor() {
 }
 
 # ============================================================================
+# Mutter restores a window to the frame it had at the maximize or the
+# fullscreen. A new frame asked for just before counts, answered or not.
+# ============================================================================
+
+# Usage: assert_restored <LABEL> <X> <Y> <WIDTH> <HEIGHT> <END> <COMMAND...>
+# Sends the COMMANDs, ends the state with END and asserts the frame.
+assert_restored() {
+    local label="$1" monitor=0
+    (( $2 < 1920 )) || monitor=1
+    start_from
+    send "${@:7}"
+    settle
+    send "$6"
+    settle
+    assert_window "$monitor" "$2" "$3" "$4" "$5" "$label"
+}
+
+test_frame_before_a_state() {
+    local x y width height
+    read -r x y width height <<< "$(resolve_tile_geometry left "$wa_x" "$wa_y" "$wa_w" "$wa_h")"
+    assert_restored "$1: tile, fullscreen, unfullscreen" "$x" "$y" "$width" "$height" \
+        unfullscreen "tile left" fullscreen
+    assert_restored "$1: tile, maximize, unmaximize" "$x" "$y" "$width" "$height" unmaximize "tile left" maximize
+    assert_restored "$1: tile, fullscreen and unfullscreen at once" "$x" "$y" "$width" "$height" \
+        activate "tile left" fullscreen unfullscreen
+    if (( MONITORS < 2 )); then
+        skip "$1: a place on another monitor before a fullscreen needs a second monitor"
+        return
+    fi
+    assert_restored "$1: place on the other monitor, fullscreen, unfullscreen" 2100 100 700 500 \
+        unfullscreen "move-resize 2100 100 700 500" fullscreen
+}
+
+# ============================================================================
 # A tile shortcut restores a maximized window. That restore and the changes the
 # commands ask for count in one order, so the last request wins.
 # ============================================================================
@@ -249,6 +283,7 @@ test_shortcut_on_x11_window() {
     assert_within "$(get_window_field .frame_rect.height)" "$TILE_HEIGHT" 30 "a tile shortcut on an X11 window: height"
 }
 
+read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea 0)"
 for client in "instant:$INSTANT_ID" "slow:$SLOW_ID"; do
     TEST_WINDOW_ID="${client#*:}"
     echo ""
@@ -256,6 +291,7 @@ for client in "instant:$INSTANT_ID" "slow:$SLOW_ID"; do
     test_answer_that_changes_nothing "${client%%:*}"
     test_focus_change "${client%%:*}"
     test_move_to_monitor "${client%%:*}"
+    test_frame_before_a_state "${client%%:*}"
 done
 
 echo ""
@@ -264,7 +300,6 @@ test_change_just_before_an_answer
 
 echo ""
 echo "--- Tile shortcuts ---"
-read -r wa_x wa_y wa_w wa_h <<< "$(read_workarea 0)"
 read -r TILE_X TILE_Y TILE_WIDTH TILE_HEIGHT <<< "$(resolve_tile_geometry left "$wa_x" "$wa_y" "$wa_w" "$wa_h")"
 test_shortcut_between_maximizes
 test_shortcut_on_x11_window

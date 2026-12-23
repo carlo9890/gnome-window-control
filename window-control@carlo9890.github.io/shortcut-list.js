@@ -85,6 +85,18 @@ export function storedAccelerator(accelerator) {
     return renameKey(accelerator, NUMPAD_KEYS);
 }
 
+// The symbol of each key whose name is a word: what GTK shows for it on the
+// Shortcuts page. On the numpad, GTK puts KP before it.
+const KEY_SYMBOLS = {
+    exclam: '!', quotedbl: '"', numbersign: '#', dollar: '$', percent: '%', ampersand: '&', apostrophe: "'",
+    parenleft: '(', parenright: ')', asterisk: '*', plus: '+', comma: ',', minus: '-', period: '.', slash: '/',
+    colon: ':', semicolon: ';', less: '<', equal: '=', greater: '>', question: '?', at: '@', bracketleft: '[',
+    bracketright: ']', asciicircum: '^', underscore: '_', grave: '`', braceleft: '{', bar: '|', braceright: '}',
+    asciitilde: '~',
+    KP_Add: 'KP +', KP_Subtract: 'KP -', KP_Multiply: 'KP *', KP_Divide: 'KP /', KP_Decimal: 'KP .',
+    KP_Separator: 'KP ,', KP_Equal: 'KP =',
+};
+
 const MODIFIER_LABELS = {
     super: 'Super',
     control: 'Ctrl',
@@ -104,7 +116,7 @@ export function acceleratorLabel(accelerator) {
     const keyStart = accelerator.lastIndexOf('>') + 1;
     const modifiers = [...accelerator.slice(0, keyStart).matchAll(/<([^>]+)>/g)]
         .map(([, name]) => MODIFIER_LABELS[name.toLowerCase()] ?? name);
-    const keyName = displayAccelerator(accelerator.slice(keyStart)).replaceAll('_', ' ');
-    const key = keyName.length === 1 ? keyName.toUpperCase() : keyName;
+    const keyName = displayAccelerator(accelerator.slice(keyStart));
+    const key = KEY_SYMBOLS[keyName] ?? (keyName.length === 1 ? keyName.toUpperCase() : keyName.replaceAll('_', ' '));
     return [...modifiers, key].join('+');
 }
