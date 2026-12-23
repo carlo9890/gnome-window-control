@@ -17,7 +17,9 @@
 //! the flat dispatch inventory in main.rs stays flat and the cross-checks
 //! against the help text and both completion scripts keep working unchanged.
 
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -33,7 +35,11 @@ pub const RULES_CAPABILITY: &str = "rules";
 /// The file is already written when it runs, so a shell that does not answer
 /// must cost a moment and no more: `rules add` runs from keybindings, and the
 /// 25 s a real call is entitled to would read as a hang.
-const CAPABILITY_PROBE: std::time::Duration = std::time::Duration::from_secs(1);
+const CAPABILITY_PROBE: Duration = Duration::from_secs(1);
+
+/// How long `add` and `remove` wait for the lock of the rules folder. Another
+/// one holds it for a few milliseconds.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The capability an extension reports when it serves ApplyRules.
 const APPLY_CAPABILITY: &str = "rules-apply";
@@ -586,14 +592,39 @@ fn pretty(document: &[Value]) -> Result<String> {
 ///
 /// The lock is on the folder: the file itself is another one after each write.
 /// It ends when the returned handle is dropped. A file system without locks
-/// gives none, and the command goes on as it would alone.
-fn lock_folder_of(path: &Path) -> Option<std::fs::File> {
-    let folder = std::fs::File::open(path.parent().unwrap_or(Path::new("."))).ok()?;
-    folder.lock().is_ok().then_some(folder)
+/// gives none, and the command goes on as it would alone. A lock that another
+/// program keeps is an error: a wait without an end would say nothing.
+fn lock_folder_of(path: &Path) -> Result<Option<std::fs::File>> {
+    let Ok(folder) = std::fs::File::open(folder_of(path)) else {
+        return Ok(None);
+    };
+    let give_up = Instant::now() + LOCK_TIMEOUT;
+    loop {
+        match folder.try_lock() {
+            Ok(()) => return Ok(Some(folder)),
+            Err(TryLockError::Error(_)) => return Ok(None),
+            Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(Fail::error(format!(
+                    "Cannot change {}: another program holds the lock of its folder",
+                    path.display()
+                )))
+            }
+        }
+    }
+}
+
+/// The folder of `path`. A bare file name has an empty parent.
+fn folder_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 fn create_folder_of(path: &Path) -> Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
+    let folder = folder_of(path);
     std::fs::create_dir_all(folder)
         .map_err(|e| Fail::error(format!("Cannot create {}: {e}", folder.display())))
 }
@@ -668,7 +699,7 @@ fn replace_file(path: &Path, text: &str, links: Links) -> Result<()> {
         )));
     }
     create_folder_of(path)?;
-    let directory = path.parent().unwrap_or(Path::new("."));
+    let directory = folder_of(path);
 
     let temporary = directory.join(temporary_name(path, ""));
     // Synced before the rename: some file systems commit the rename before
@@ -1210,10 +1241,12 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // `--file` earns neither them nor the bus call they cost.
     let target = Target::of(file.as_deref());
     let path = rules_path(file)?;
-    if !dry_run {
+    let lock = if dry_run {
+        None
+    } else {
         create_folder_of(&path)?;
-    }
-    let lock = lock_folder_of(&path);
+        lock_folder_of(&path)?
+    };
     let mut raw = load_to_rewrite(&path)?;
 
     let position = match options.at {
@@ -1260,7 +1293,11 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let target = Target::of(file.as_deref());
     let path = rules_path(file)?;
-    let lock = lock_folder_of(&path);
+    let lock = if dry_run {
+        None
+    } else {
+        lock_folder_of(&path)?
+    };
     let mut raw = load_to_rewrite(&path)?;
     // A number too large for usize is past the end like any other.
     let Some(index) = index.parse().ok().filter(|index| *index < raw.len()) else {
