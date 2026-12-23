@@ -49,9 +49,9 @@ gdbus call --session \
 | `MinimizeNoAnimation` | `(t) -> b` | `Minimize` without the animation |
 | `UnminimizeNoAnimation` | `(t) -> b` | `Unminimize` without the animation |
 | `ActivateNoAnimation` | `(t) -> b` | `Activate`; restores a minimized window without the animation |
-| `Maximize` | `(t) -> b` | Maximize window |
+| `Maximize` | `(t) -> b` | Maximize window. The call returns at once. After a new frame asked for just before, the window is maximized once it has answered that frame, so that it goes back to it later; `ListDetailed` reports `is_maximized` at once |
 | `Unmaximize` | `(t) -> b` | Restore maximized window |
-| `Fullscreen` | `(t) -> b` | Make window fullscreen. Like `Maximize`, it waits until the window has answered a new frame asked for just before; `ListDetailed` reports the state at once |
+| `Fullscreen` | `(t) -> b` | Make window fullscreen. It can take effect later, as `Maximize` can |
 | `Unfullscreen` | `(t) -> b` | Exit fullscreen |
 | `SetAbove` | `(tb) -> b` | Set or unset always-on-top |
 | `SetSticky` | `(tb) -> b` | Set or unset on all workspaces; `false` when the window is not in the requested state after the call |

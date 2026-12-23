@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
 import {
-    SourceSet, isFullyMaximized, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
+    SourceSet, looksUnmapped, mayBeVisible, minimizeWindow,
     skipNextEffect, watchFirstShow,
 } from './window-helpers.js';
 
@@ -175,7 +175,7 @@ export class WindowControlService {
             return 'the window is fullscreen; unfullscreen it first';
         if (this._placer.isMaximized(win))
             return 'the window is maximized; unmaximize it first';
-        if (maximizeFlags(win) !== 0)
+        if (this._placer.maximizeFlagsOf(win) !== 0)
             return 'the window is tiled or maximized on one axis; unmaximize it first';
         return null;
     }

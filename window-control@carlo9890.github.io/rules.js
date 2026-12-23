@@ -471,7 +471,7 @@ export class WindowRules {
             logRule(rule, win, 'applied');
             return;
         }
-        if (win.is_fullscreen()) {
+        if (this._placer.isFullscreen(win)) {
             logRule(rule, win, 'fullscreen, geometry skipped');
             return;
         }

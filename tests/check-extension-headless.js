@@ -1711,9 +1711,10 @@ export class PopupSeparatorMenuItem {
 
     // -- WindowPlacer: a maximize or fullscreen newer than a held request -------
     //
-    // A request held for the window's answer or for its restore does not run
-    // when the window was maximized, tiled or made fullscreen after it was
-    // held: that change is the newest request. A request held while the window
+    // A Maximize or a Fullscreen waits for the answer to a new frame and runs
+    // after the held requests, so that the window goes back to that frame. A
+    // window that the user maximized, tiled or restored meanwhile keeps that
+    // state: it is newer than all that is held. A request held while the window
     // was maximized already is newer than that maximize, so it still restores
     // the window and lands.
 
@@ -1807,8 +1808,9 @@ export class PopupSeparatorMenuItem {
         service.Fullscreen(restoring.id);
         restoring.emit('size-changed');
         await sleep(50);
-        check('a window made fullscreen while its restore is pending gets no frame request',
-            restorePending && restoring.moves.length === 0, show(restoring));
+        check('a Fullscreen while the restore of a tile is pending runs after the tile',
+            restorePending && restoring.fullscreen && JSON.stringify(restoring.moves) === '[[0,0,480,1080]]',
+            show(restoring));
 
         const newer = slowWindow();
         service.ResizeAsync([newer.id, 800, 600], invocation());
@@ -1830,6 +1832,42 @@ export class PopupSeparatorMenuItem {
         check('a Maximize after a held Move runs when no answer comes',
             unanswered.maximizeFlags === Meta.MaximizeFlags.BOTH &&
             JSON.stringify(unanswered.moves) === '[[10,10,800,600],[200,200]]', show(unanswered));
+
+        const silent = slowWindow();
+        service.MoveResizeAsync([silent.id, 0, 0, 480, 540], invocation());
+        service.Fullscreen(silent.id);
+        keybindings.tileWindow('tile-right', silent);
+        await sleep(NEXT_ANSWER_WAIT_MS + 100);
+        check('a Fullscreen does not wait 2 s for a window that keeps its size, and a tile shortcut skips it',
+            silent.fullscreen && JSON.stringify(silent.moves) === '[[0,0,480,540]]', show(silent));
+
+        const tiledByUser = slowWindow();
+        service.ResizeAsync([tiledByUser.id, 800, 600], invocation());
+        service.Maximize(tiledByUser.id);
+        tiledByUser.maximizeFlags = Meta.MaximizeFlags.VERTICAL;
+        tiledByUser.answer();
+        await sleep(50);
+        check('a window that the user tiled while a Maximize waited stays tiled',
+            tiledByUser.maximizeFlags === Meta.MaximizeFlags.VERTICAL, show(tiledByUser));
+
+        const twice = slowWindow();
+        service.Maximize(twice.id);
+        service.Maximize(twice.id);
+        twice.maximizeFlags = 0;
+        twice.emit('size-changed');
+        await sleep(50);
+        check('a second Maximize does not undo a restore by the user', twice.maximizeFlags === 0, show(twice));
+
+        const leaving = createWindow({ id: nextId++, wmClass: 'slow', maximizeFlags: Meta.MaximizeFlags.BOTH });
+        leaving.map();
+        leaving.move_to_monitor = () => {};
+        service.MoveToMonitor(leaving.id, 1);
+        keybindings.tileWindow('tile-left', leaving);
+        const accepted = invocation();
+        service.MoveAsync([leaving.id, 2000, 50], accepted);
+        const listed = JSON.parse(service.ListDetailed()).find(({ id }) => id === leaving.id);
+        check('a Move is accepted while a maximized window waits for its restore on another monitor',
+            !showReply(accepted).includes('Refused') && !listed.is_maximized, showReply(accepted));
 
         monitors.pop();
         service.unexport();
@@ -4047,6 +4085,19 @@ export class PopupSeparatorMenuItem {
         await sleep(50);
         check('a center on another monitor places the window once it is restored',
             moves(slowElsewhere) === '[[2680,390,400,300]]', moves(slowElsewhere));
+        // The client answers the move and the restore after 2.5 s.
+        FakeWindow.prototype.move_to_monitor = () => {};
+        const verySlow = applyTo(139, '"center":"both","monitor":1');
+        FakeWindow.prototype.move_to_monitor = moveAtOnce;
+        await sleep(2500);
+        verySlow.monitor = 1;
+        verySlow.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
+        verySlow.emit('size-changed');
+        await sleep(50);
+        restore(verySlow);
+        await sleep(50);
+        check('a center on another monitor waits up to 3 s for the answers to the move and the restore',
+            moves(verySlow) === '[[2680,390,400,300]]', moves(verySlow));
         monitors.pop();
 
         const again = applyTo(133, '"center":"both"');
