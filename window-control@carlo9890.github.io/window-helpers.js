@@ -319,6 +319,8 @@ export class WindowPlacer {
             // The request that names the monitor does not run.
             held.monitor = null;
         }
+        // These two are answered also by a window that kept its size before.
+        this._unanswered = null;
         if (held.maximize?.flags === flags)
             this.maximize(win);
         if (held.fullscreen?.flags === flags)
@@ -488,7 +490,7 @@ export class WindowPlacer {
     // answered. So these two wait for the answer, and count as done until then
     // (isMaximized, isFullscreen). The two that end a state never wait.
     maximize(win) {
-        if (this.isMaximized(win))
+        if (maximizeFlags(win) === Meta.MaximizeFlags.BOTH)
             return;
         if (this._waitsForFrame(win))
             this._answers.get(win).held.maximize = { flags: maximizeFlags(win) };
@@ -502,10 +504,12 @@ export class WindowPlacer {
             held.maximize = null;
         if (maximizeFlags(win) !== 0)
             this._change(win, () => unmaximizeWindow(win));
+        if (held?.fullscreen)
+            held.fullscreen.flags = maximizeFlags(win);
     }
 
     fullscreen(win) {
-        if (this.isFullscreen(win))
+        if (win.is_fullscreen())
             return;
         if (this._waitsForFrame(win))
             this._answers.get(win).held.fullscreen = { flags: maximizeFlags(win) };
@@ -537,8 +541,9 @@ export class WindowPlacer {
     } = {}) {
         const before = win.get_frame_rect();
         const wasMaximized = maximizeFlags(win) !== 0;
-        // A window that keeps to a grid takes another frame than asked, and does
-        // not answer the same request again: a terminal that is tiled already.
+        // A window that keeps to a grid takes another frame than asked, and can
+        // give no answer to the same request again: a terminal that is tiled
+        // already. A maximize or a fullscreen has no new frame to wait for then.
         const last = this._lastFrames.get(win);
         const isRepeated = target && last?.frame && sameRect(target, last.target) && sameRect(before, last.frame);
         change();
@@ -546,9 +551,9 @@ export class WindowPlacer {
         // expected to answer this one either: waiting again would only add
         // another ANSWER_WAIT_MS.
         if (win === this._unanswered || win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
-            !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)) || isRepeated)
+            !sameRect(win.get_frame_rect(), before) || (target && sameRect(target, before)))
             return;
-        if (target)
+        if (target && !isRepeated)
             this._lastFrames.set(win, { target, frame: null });
         // A window answers its changes one by one, in the order they were
         // made. A change made before an older answer joins that wait: what
@@ -564,7 +569,7 @@ export class WindowPlacer {
                 this._maximizedFrames.set(win, before);
         }
         entry.changeTimes.push(nowMs());
-        entry.changesFrame ||= changesFrame;
+        entry.changesFrame ||= changesFrame && !isRepeated;
         entry.held.monitor = monitor ?? entry.held.monitor;
         // A window whose restored size is its maximized one does not answer the
         // restore, but it answers the next change.

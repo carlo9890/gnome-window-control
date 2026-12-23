@@ -1860,6 +1860,35 @@ export class PopupSeparatorMenuItem {
         check('a tile shortcut skips a window whose Fullscreen waits',
             tiledTooLate.fullscreen && JSON.stringify(tiledTooLate.moves) === '[[10,10,800,600]]', show(tiledTooLate));
 
+        // The client can answer the repeated tile, so a Move waits for that.
+        service.MoveResizeAsync([grid.id, 0, 0, 480, 540], invocation());
+        service.MoveAsync([grid.id, 300, 200], invocation());
+        const held = JSON.stringify(grid.moves.at(-1)) === '[0,0,480,540]';
+        grid.emit('position-changed');
+        await sleep(50);
+        check('a Move after a tile that the window has already waits for an answer',
+            held && JSON.stringify(grid.moves.at(-1)) === '[300,200]', show(grid));
+
+        const kept = slowWindow();
+        service.Maximize(kept.id);
+        service.Fullscreen(kept.id);
+        service.Unmaximize(kept.id);
+        for (let answers = 0; answers < 3; answers++) {
+            kept.emit('size-changed');
+            await sleep(50);
+        }
+        check('a Fullscreen that waits stays when an Unmaximize follows it',
+            kept.fullscreen && kept.maximizeFlags === 0, show(kept));
+
+        const asked = slowWindow();
+        service.ResizeAsync([asked.id, 800, 600], invocation());
+        service.Fullscreen(asked.id);
+        asked.maximizeFlags = Meta.MaximizeFlags.VERTICAL;
+        service.Fullscreen(asked.id);
+        asked.answer();
+        await sleep(50);
+        check('a second Fullscreen after a tile by the user runs', asked.fullscreen, show(asked));
+
         const fullscreenLast = slowWindow();
         service.ResizeAsync([fullscreenLast.id, 800, 600], invocation());
         service.Maximize(fullscreenLast.id);
