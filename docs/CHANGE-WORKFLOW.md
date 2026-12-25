@@ -29,8 +29,8 @@ Call the Skill tool with `commit-commands:commit` for the standard flow.
   plan names each check run and each check skipped.
 - A change under `window-control@carlo9890.github.io/` passes the
   [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review).
-- A user-facing change updates its page in `docs/user-guide/`, and `README.md`
-  where the change alters what it shows.
+- A user-facing change follows the **User guide** rule of
+  [REVIEWING.md](REVIEWING.md#quality-rules).
 
 ## Pull requests
 

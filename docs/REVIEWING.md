@@ -60,6 +60,9 @@ Check each rule below on the diff.
   or a `wm_class`, that `wctl` prints outside `--json` goes through
   `table::sanitize` in `cli/src/table.rs`; `table::render` already does. Flag a
   field printed another way: a raw newline in it forges a row.
+- **User guide**: a user-facing change updates its page in `docs/user-guide/`,
+  and `README.md` where the change alters what it shows, in the same PR. Flag a
+  change that leaves either one stale.
 - **Doc text**: a new, changed or moved Markdown file anywhere in this
   repository meets the `instruction-writing:writing-project-docs` standard.
   Call the Skill tool with it and an argument that says the review only reads
