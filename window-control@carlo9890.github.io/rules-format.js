@@ -4,20 +4,6 @@
 // predicate, the validation that turns a parsed document into rules, and the
 // message for a run of the rules. It imports nothing, so plain `gjs` can load it without the mutter typelib.
 // The format contract is docs/specs/RULES-JSON.md.
-//
-// A change to the format changes all of these together:
-// - docs/specs/RULES-JSON.md, where it alters what an implementation must do.
-// - Here: RULE_KEYS and compileRule for a rule key, MATCH_KINDS and
-//   matchPredicate for a match key. rules.js applies a rule key.
-// - cli/src/rules.rs: RULE_KEYS, compile_rule and Rule::resolve for a rule key;
-//   MATCH_KEYS and Rule::matches_window for a match key, and shadows in
-//   cli/src/commands/rules.rs.
-// - tests/vectors/rules-spec.json: a case for each new value and message.
-// - For a new key: its capability name in CAPABILITIES in dbus-service.js and
-//   in NEWER_MATCH_KEYS or NEWER_RULE_KEYS in cli/src/commands/rules.rs, its
-//   line in the key table of docs/user-guide/rules.md and its row in "Keys that
-//   need a newer extension". A new flag of `wctl rules add` is also in
-//   cli/src/help.rs and cli/completions/.
 
 // rules.json match key -> matchPredicate() kind.
 const MATCH_KINDS = {

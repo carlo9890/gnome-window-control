@@ -21,6 +21,21 @@
 //! The action tokens are NOT revalidated here: `geometry::resolve_place_rect`
 //! and `geometry::tile_cells` already own that grammar for `wctl place` and
 //! `wctl tile`, and a rule must accept exactly what those accept.
+//!
+//! A change to the format changes all of these together:
+//! - `docs/specs/RULES-JSON.md`, where it alters what an implementation must do.
+//! - Here: `RULE_KEYS`, `compile_rule` and `Rule::resolve` for a rule key;
+//!   `MATCH_KEYS` and `Rule::matches_window` for a match key, and `shadows` in
+//!   `commands/rules.rs`.
+//! - `rules-format.js`: `RULE_KEYS` and `compileRule` for a rule key,
+//!   `MATCH_KINDS` and `matchPredicate` for a match key. `rules.js` applies a
+//!   rule key.
+//! - `tests/vectors/rules-spec.json`: a case for each new value and message.
+//! - For a new key: its capability name in `CAPABILITIES` in `dbus-service.js`
+//!   and in `NEWER_MATCH_KEYS` or `NEWER_RULE_KEYS` in `commands/rules.rs`, its
+//!   line in the key table of `docs/user-guide/rules.md` and its row in "Keys
+//!   that need a newer extension". A new flag of `wctl rules add` is also in
+//!   `help.rs` and `cli/completions/`.
 
 use serde_json::{Map, Value};
 
@@ -39,7 +54,7 @@ pub const PROBE_WORKAREA: Rect = Rect {
 
 /// Every key a rule object may carry, in the order the message lists them.
 ///
-/// The header of rules-format.js lists what a new key changes.
+/// The header of this file lists what a new key changes.
 pub const RULE_KEYS: [&str; 7] = [
     "match",
     "place",

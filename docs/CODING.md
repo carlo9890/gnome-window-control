@@ -112,5 +112,5 @@ the headers of both scripts say.
 ## Change the rules format
 
 Read [docs/specs/RULES-JSON.md](specs/RULES-JSON.md) and the header of
-`rules-format.js` first. Land the specification, both implementations and the
+`cli/src/rules.rs` first. Land the specification, both implementations and the
 vectors in one commit.
