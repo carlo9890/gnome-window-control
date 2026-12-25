@@ -179,7 +179,8 @@ const UNMAXIMIZE_SETTLE_MS = 1000;
 // answer comes. It is shorter than the 3 s wait of `wctl center` and
 // `--settled`, so they see it end. A window that answers within it lands as
 // asked; a later answer can undo what ran after it.
-// SETTLE_TIMEOUT_MS in cli/src/commands/geometry.rs quotes this value.
+// docs/user-guide/wctl.md and SETTLE_TIMEOUT_MS in
+// cli/src/commands/geometry.rs quote this value.
 export const ANSWER_WAIT_MS = 2000;
 
 // How long the WindowPlacer waits for the next answer after one, when the
