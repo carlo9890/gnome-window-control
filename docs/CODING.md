@@ -81,7 +81,7 @@ the headers of both scripts say.
   Only the maintainer raises that baseline.
 - Change no output string, usage text or exit code without the suite that pins
   it. Write argument parsing, help and completions by hand
-  ([0009](decisions/0009-wctl-parses-its-arguments-by-hand.md)).
+  ([0009](decisions/0009-the-wctl-argument-parser-and-completion-scripts-are-written-by-hand.md)).
 - Give a limit that the extension enforces too (a range, a keyword set, a
   message) one value, in a file under `tests/vectors/`, read by both sides
   ([0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md)).
