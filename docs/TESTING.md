@@ -94,7 +94,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
 ## Offline run of install-wctl.sh and release.sh
 
 CI does not run either script end to end. After a change to one, run it with
-stubs as the header of `scripts/release.sh` says. Put no stub of `mise` on
+stubs as the headers of both scripts say. Set `HOME` to a scratch directory for
+`install-wctl.sh`: it installs to `$HOME/.local/bin`. Put no stub of `mise` on
 `PATH` unless `MISE_DATA_DIR`, `MISE_CACHE_DIR` and `MISE_STATE_DIR` point to a
 scratch directory: it breaks every mise tool on the machine.
 

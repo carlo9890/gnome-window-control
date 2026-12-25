@@ -27,7 +27,8 @@
 #   --json assets -q '.assets | length'.
 # - "gh api repos/{owner}/{repo}/commits/tags/<tag> -q .sha" prints the HEAD
 #   commit, or this script stops before the build.
-# - The header of install-wctl.sh has what its own run needs.
+# - For install-wctl.sh, set HOME to a scratch directory: it replaces
+#   $HOME/.local/bin/wctl. Its header has the rest of what its run needs.
 #
 
 set -euo pipefail

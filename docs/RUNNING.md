@@ -28,8 +28,9 @@ The project supports Wayland only.
    only for behaviour that needs a compositor.
 6. **Ask the user's consent before any run of an `install-wctl.sh`**, local or
    downloaded, that installs into the real `HOME`: it replaces the user's
-   `~/.local/bin/wctl`. Name the command and wait. The offline run in
-   the header of `scripts/release.sh` and `--help` need none. To run a local build, use `cli/target/release/wctl`.
+   `~/.local/bin/wctl`. Name the command and wait. `--help` and the
+   offline run in the header of the script, with `HOME` set to a scratch
+   directory, need none. To run a local build, use `cli/target/release/wctl`.
 
 ## Reload after a code change (required)
 

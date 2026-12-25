@@ -10,7 +10,7 @@ mise run ci                   # the crate gate; see TESTING.md
 Run `./scripts/build.sh validate` after every change to a `.js` file.
 
 After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
-the header of `scripts/release.sh` says.
+the headers of both scripts say.
 
 ## The extension
 
