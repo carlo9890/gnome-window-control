@@ -39,7 +39,7 @@ pub const PROBE_WORKAREA: Rect = Rect {
 
 /// Every key a rule object may carry, in the order the message lists them.
 ///
-/// A new key follows the "Change the rules format" steps in docs/CODING.md.
+/// The header of rules-format.js lists what a new key changes.
 pub const RULE_KEYS: [&str; 7] = [
     "match",
     "place",

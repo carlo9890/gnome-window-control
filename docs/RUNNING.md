@@ -28,9 +28,8 @@ The project supports Wayland only.
    only for behaviour that needs a compositor.
 6. **Ask the user's consent before any run of an `install-wctl.sh`**, local or
    downloaded, that installs into the real `HOME`: it replaces the user's
-   `~/.local/bin/wctl`. Name the command and wait. The offline drive of
-   [TESTING.md](TESTING.md#driving-install-wctlsh-and-releasesh-offline) and
-   `--help` need none. To run a local build, use `cli/target/release/wctl`.
+   `~/.local/bin/wctl`. Name the command and wait. The offline run in
+   the header of `scripts/release.sh` and `--help` need none. To run a local build, use `cli/target/release/wctl`.
 
 ## Reload after a code change (required)
 
@@ -139,43 +138,8 @@ WCTL_TEST_SETTLE=1.0 ./tests/run-all-modification-tests.sh
 
 ## Record the demo GIFs
 
-Run `scripts/demo/record.sh` only in a throwaway VM guest's desktop session.
-
-Prepare the guest as above, without the reboot for the suites, then:
-
-- Install the tools the header of `record.sh` names (fonts:
-  `fonts-jetbrains-mono`, `fonts-inter`), the extension zip, and `wctl` on `PATH`.
-- Give the desktop the look of the GIFs, then reboot once:
-
-  ```bash
-  gnome-extensions enable window-control@carlo9890.github.io   # the guest's own dconf
-  gsettings set org.gnome.shell disabled-extensions "['ubuntu-dock@ubuntu.com', 'ding@rastersoft.com']"
-  gsettings set org.gnome.desktop.interface color-scheme prefer-dark
-  gsettings set org.gnome.desktop.interface accent-color purple
-  gsettings set org.gnome.desktop.background picture-uri-dark "file://$HOME/gnome-window-control/scripts/demo/wallpaper.svg"
-  gsettings set org.gnome.desktop.background picture-options zoom
-  gsettings set org.gnome.desktop.notifications show-banners false
-  ```
-
-- Stop the SPICE agent, which resets the screen size to the host viewer's:
-  `sudo systemctl stop spice-vdagentd.service spice-vdagentd.socket; pkill -x spice-vdagent`.
-- Set the screen to 1920x1080 at scale 1.5. The guest offers no 1280x720 mode.
-  `<SERIAL>` is the first value `GetCurrentState` on the same object returns:
-
-  ```bash
-  gdbus call --session --dest org.gnome.Mutter.DisplayConfig \
-    --object-path /org/gnome/Mutter/DisplayConfig \
-    --method org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig <SERIAL> 1 \
-    "[(0, 0, 1.5, 0, true, [('Virtual-1', '1920x1080@60.000', @a{sv} {})])]" "@a{sv} {}"
-  ```
-
-Then, on the guest's session bus as for the suites:
-
-```bash
-for scene in wctl keyboard rules overlay; do ./scripts/demo/record.sh --real-session-ok "$scene"; done
-```
-
-Copy the GIFs back and look at a few frames of each before you commit them.
+Run `scripts/demo/record.sh` only in the desktop session of a throwaway VM
+guest, as its header says.
 
 ## Drive it
 

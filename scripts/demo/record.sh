@@ -8,13 +8,39 @@
 # opens kitty windows, moves them, presses the shortcuts with
 # tests/inject-keys.js and replaces rules.json for the time of the scene, so it
 # refuses to run without --real-session-ok. The screen must be one monitor at
-# 1920x1080, scale 1.5, with the desktop look docs/RUNNING.md sets.
+# 1920x1080, scale 1.5, with the desktop look set below.
 #
 # Needs: kitty, ffmpeg, gjs, the JetBrains Mono and Inter fonts, and wctl on
 # PATH. Every window takes its look from kitty/kitty.conf. A scene types its
 # commands into a terminal on screen (typist.sh). A bar under the screen names
 # the scene and shows each shortcut it presses as key caps, which a GIF cannot
 # show. The GIF wipes back to its first frame, so its loop has no jump.
+#
+# Prepare the guest as "Real session in a VM guest" in docs/RUNNING.md says,
+# without the reboot for the suites, then:
+#
+# 1. Install the tools above (fonts: fonts-jetbrains-mono, fonts-inter), the
+#    extension zip, and wctl on PATH.
+# 2. Give the desktop the look of the GIFs, then reboot once:
+#      gnome-extensions enable window-control@carlo9890.github.io   # the guest's own dconf
+#      gsettings set org.gnome.shell disabled-extensions "['ubuntu-dock@ubuntu.com', 'ding@rastersoft.com']"
+#      gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+#      gsettings set org.gnome.desktop.interface accent-color purple
+#      gsettings set org.gnome.desktop.background picture-uri-dark "file://$HOME/gnome-window-control/scripts/demo/wallpaper.svg"
+#      gsettings set org.gnome.desktop.background picture-options zoom
+#      gsettings set org.gnome.desktop.notifications show-banners false
+# 3. Stop the SPICE agent, which resets the screen size to the host viewer's:
+#      sudo systemctl stop spice-vdagentd.service spice-vdagentd.socket; pkill -x spice-vdagent
+# 4. Set the screen to 1920x1080 at scale 1.5; the guest offers no 1280x720
+#    mode. <SERIAL> is the first value GetCurrentState on the same object returns:
+#      gdbus call --session --dest org.gnome.Mutter.DisplayConfig \
+#        --object-path /org/gnome/Mutter/DisplayConfig \
+#        --method org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig <SERIAL> 1 \
+#        "[(0, 0, 1.5, 0, true, [('Virtual-1', '1920x1080@60.000', @a{sv} {})])]" "@a{sv} {}"
+# 5. On the guest's session bus, as for the suites:
+#      for scene in wctl keyboard rules overlay; do ./scripts/demo/record.sh --real-session-ok "$scene"; done
+#
+# Copy the GIFs back and look at a few frames of each before you commit them.
 
 set -euo pipefail
 # EPOCHREALTIME takes the locale's decimal point, and awk reads only a dot.

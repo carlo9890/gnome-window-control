@@ -8,10 +8,9 @@ mise run ci                   # the crate gate; see TESTING.md
 ```
 
 Run `./scripts/build.sh validate` after every change to a `.js` file.
-Do not commit while it fails: CI runs the same check as a gate.
 
 After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
-[TESTING.md](TESTING.md#driving-install-wctlsh-and-releasesh-offline) says.
+the header of `scripts/release.sh` says.
 
 ## The extension
 
@@ -33,26 +32,21 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
   source: it checks only those it is told about.
 - In `extension.js` and its imports, start every timeout and idle in the
   owning class's own `SourceSet` from `window-helpers.js`, never with `GLib`
-  directly.
-- End a source early with its set's `remove`.
-- Call the set's `clear()` in the owning class's teardown.
+  directly. End one early with the set's `remove`, and call its `clear()` in
+  the class's teardown.
 - End no source that another class started: the extensions.gnome.org best
   practice "Avoid Spaghetti Cleanup".
-- Send every frame request (a position or a size) for a shown window through
-  `WindowPlacer.place` in `window-helpers.js`, and call the placer's
-  `moveResizeFrame`, `move` or `resize` inside it, never `Meta.Window`
-  directly. Pass the target monitor as the third argument when the request can
-  change monitor. One kind stays outside: the rule frame set inside mutter's
-  `configure` signal in `rules.js`.
-- Move a shown window to a monitor with the placer's `moveToMonitor`, never with
-  `Meta.Window` directly. Read the monitor it goes to from the placer's
-  `monitorOf`: `get_monitor()` follows only when the window has answered.
-- Change the workspace of a window with the placer's `changeWorkspace`, never with
-  `Meta.Window` directly.
-- Change the maximize or fullscreen state of a window with the placer's
-  `maximize`, `unmaximize`, `fullscreen` or `unfullscreen`, never
-  `Meta.Window` directly: a frame request made before the window has answered
-  the change then waits for it.
+- Change the frame, monitor, workspace, maximize or fullscreen state of a shown
+  window only through `WindowPlacer` in `window-helpers.js`, never through
+  `Meta.Window`. Make a frame request inside its `place`, with the target
+  monitor as the third argument when the request can change monitor. Read the
+  window's monitor from its `monitorOf`: `get_monitor()` follows only when the
+  window has answered.
+- Call no `eval()` or `Function()`, and start no process (`GLib.spawn*`,
+  `Gio.Subprocess`, `Util.spawn*`, a `Gio.AppInfo` launch or any other way).
+  Do the work in-process through Meta and Gio; work that needs a process goes
+  in `wctl`. Ship no generated code in the zip. `openPreferences()` is
+  allowed. This is stricter than the extensions.gnome.org guidelines on purpose.
 
 ## D-Bus handlers
 
@@ -94,41 +88,29 @@ After a change to `install-wctl.sh` or `scripts/release.sh`, run it offline as
 
 ## Add a D-Bus method
 
-1. Add the method to the interface XML in `dbus-interface.js`.
-2. Add the handler to `WindowControlService` in `dbus-service.js`. For an
+1. Ask the maintainer before you build an addition that
+   [Scope](REVIEWING.md#project-specific-rules) lists.
+2. Add the method to the interface XML in `dbus-interface.js`.
+3. Add the handler to `WindowControlService` in `dbus-service.js`. For an
    action on one window that returns a boolean, copy the form of `Close`.
-3. Add its capability name to `CAPABILITIES` in `dbus-service.js` in the same
+4. Add its capability name to `CAPABILITIES` in `dbus-service.js` in the same
    commit.
-4. For a method that raises named errors, write a `<Method>Async` handler as
+5. For a method that raises named errors, write a `<Method>Async` handler as
    [D-Bus handlers](#d-bus-handlers) says. Call it from Rust with `call_unit`,
    not `call_bool`.
-5. Add the command. A window-only boolean action needs no new function: add a
+6. Add the command. A window-only boolean action needs no new function: add a
    match arm in `cli/src/main.rs` that calls `state::simple`, as `close` does.
    Otherwise write the function in the module of its group in
    `cli/src/commands/`.
-6. Add the command to `COMMANDS` in `cli/src/main.rs`, to `cli/src/help.rs`,
+7. Add the command to `COMMANDS` in `cli/src/main.rs`, to `cli/src/help.rs`,
    and to both scripts in `cli/completions/`. The inventory tests fail
    `cargo test` when one is missing.
-7. Add the method's row to the method table in `docs/user-guide/dbus.md`, and
+8. Add the method's row to the method table in `docs/user-guide/dbus.md`, and
    the command's line to `docs/user-guide/wctl.md`.
-8. Run the checks in [TESTING.md](TESTING.md#minimum-checks-before-a-pr).
+9. Run the checks in [TESTING.md](TESTING.md#minimum-checks-before-a-pr).
 
 ## Change the rules format
 
-Change all of these in one commit:
-
-1. [docs/specs/RULES-JSON.md](specs/RULES-JSON.md): read it first; change it
-   where the change alters what an implementation MUST do.
-2. `rules-format.js`: `RULE_KEYS` and `compileRule` for a rule key,
-   `MATCH_KINDS` and `matchPredicate` for a match key. How a rule key is
-   applied is in `rules.js`.
-3. `cli/src/rules.rs`: `RULE_KEYS` and `compile_rule`, or `MATCH_KEYS` and
-   `Rule::matches_window`; a rule key also in `Rule::resolve`; a match key
-   also in `shadows` in `cli/src/commands/rules.rs`.
-4. `tests/vectors/rules-spec.json`: a case for each new value and each new
-   message.
-5. For a new key: its capability name in `CAPABILITIES` in `dbus-service.js`
-   and in `NEWER_MATCH_KEYS` or `NEWER_RULE_KEYS` in
-   `cli/src/commands/rules.rs`; a `wctl rules add` flag also in `help.rs` and
-   `cli/completions/`; its line in the key table of `docs/user-guide/rules.md`
-   and its row in "Keys that need a newer extension".
+Read [docs/specs/RULES-JSON.md](specs/RULES-JSON.md) and the header of
+`rules-format.js` first. Land the specification, both implementations and the
+vectors in one commit.

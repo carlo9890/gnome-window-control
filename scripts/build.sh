@@ -79,7 +79,7 @@ validate() {
         exit 1
     fi
 
-    # Syntax-check every JS source. docs/CODING.md makes this a gate; run it here
+    # Syntax-check every JS source. docs/TESTING.md makes this a gate; run it here
     # so `build.sh all` (and therefore CI) fails on a syntax error before packaging.
     if ! command -v node >/dev/null 2>&1; then
         log_error "node not found: the JavaScript syntax check needs it"

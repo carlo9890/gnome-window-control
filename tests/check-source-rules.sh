@@ -109,9 +109,9 @@ scan "log with console, not with the GJS globals: docs/REVIEWING.md#quality-rule
     '(?<![.\w])(log|logError|print|printerr)\s*(\?\.)?\(' ''
 
 # Allowed: nothing.
-scan "no dynamic code: docs/REVIEWING.md#quality-rules" \
+scan "no dynamic code: docs/CODING.md#the-extension" \
     '\beval\b|\bFunction\s*(\?\.)?\(' ''
-scan "no processes: docs/REVIEWING.md#quality-rules" \
+scan "no processes: docs/CODING.md#the-extension" \
     '\bspawn_|\bUtil(\?)?\.(spawn|trySpawn)|\bopen_new_window\b|\bshow_uri|\bSubprocess|\bmisc/util\.js|\.launch(_action|_uris|_default_for_uri)?(_async|_as_manager\w*)?\s*(\?\.)?\(' ''
 
 while IFS= read -r file; do

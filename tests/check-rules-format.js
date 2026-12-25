@@ -14,6 +14,10 @@
 //
 //     env -u GI_TYPELIB_PATH gjs -m tests/check-rules-format.js
 //
+// cli/src/rules.rs reads every group too, except two: the `pid` match cases
+// (rules.json has no `pid` key) and `match.no_predicate` (the CLI builds no
+// predicate from a bare kind).
+//
 // Exits 0 when every vector passes, 1 when any fails.
 
 import GLib from 'gi://GLib';

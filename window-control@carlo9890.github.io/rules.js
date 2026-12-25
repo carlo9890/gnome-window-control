@@ -362,7 +362,8 @@ export class WindowRules {
     //
     // Only a head start: the client may commit another size, its identity may
     // not have arrived, and `center` needs a size the window does not have
-    // yet, so the rule is still applied in full once shown.
+    // yet, so the rule is still applied in full once shown. The frame goes
+    // straight into the configuration: WindowPlacer is for shown windows.
     _preplace(win, config) {
         // Wayland clients only: for an X11 window mutter reads the frame
         // back as the client's size hints, and one with server-side

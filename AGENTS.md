@@ -29,8 +29,9 @@ the GJS code.
 **MUST read the records in [docs/decisions/](docs/decisions/) that bear on the
 change before editing a file under `window-control@carlo9890.github.io/`,
 `cli/` or `tests/`, or `scripts/release.sh`, `scripts/check-static.sh`,
-`.mise.toml` or `.github/workflows/build.yml`.** A change against a record is
-the user's call: name the record and ask.
+`.mise.toml` or `.github/workflows/build.yml`, and call the Skill tool with
+`instruction-writing:writing-project-docs` before creating or replacing a
+record.** A change against a record is the user's call: name the record and ask.
 
 ### Writing docs
 

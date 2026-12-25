@@ -30,15 +30,17 @@ the checks it makes.
 1. On a branch, set the [version](#version-format) in `metadata.json` and
    `cli/Cargo.toml`, then refresh the lock, or CI and the release build refuse
    it: `(cd cli && cargo update -p wctl)`.
-2. Commit `chore: bump version to vN`, open the PR, and stop there: the merge
-   is the user's ([CHANGE-WORKFLOW.md](CHANGE-WORKFLOW.md#pull-requests)). Go
-   on with step 3 once the PR is merged.
+2. Before the push, run the release checks of
+   [TESTING.md](TESTING.md#ci-gate). Commit `chore: bump version to vN`, open
+   the PR, and stop there: the merge is the user's
+   ([CHANGE-WORKFLOW.md](CHANGE-WORKFLOW.md#pull-requests)). Go on with step 3
+   once the PR is merged.
 3. On the merged `main` commit, run the
    [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review). Fix
    each violation through a PR, then start this step again on the new `main`.
-4. On the same commit, run every check the "Before release" row of
-   [TESTING.md](TESTING.md#minimum-checks-before-a-pr) requires, in a headless
-   shell or a VM guest, never in the real session
+4. On the same commit, run every check
+   [TESTING.md](TESTING.md#minimum-checks-before-a-pr) requires before a
+   release, in a headless shell or a VM guest, never in the real session
    (ask before each start as [RUNNING.md](RUNNING.md#hard-rules) says; a
    throwaway VM is the exception). Do not tag until all pass.
 5. Tag that commit and push the tag: `git tag vN && git push origin vN`.

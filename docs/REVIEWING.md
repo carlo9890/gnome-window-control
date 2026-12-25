@@ -31,7 +31,7 @@ queue.
    a code comment, existing code and a test. A test that pins a rejected
    pattern changes with the code.
 6. Each guideline violation, and each shexli finding that
-   [Out of scope](#out-of-scope--non-blocking) does not list, blocks the merge.
+   `tests/shexli-allowlist.txt` does not accept, blocks the merge.
    Fix it in the same PR. A follow-up, a "not applied" outcome or a prepared
    answer for the reviewer leaves it open.
 
@@ -42,10 +42,8 @@ and find nothing to reject.
 
 Check each rule below on the diff.
 
-- **SPDX header**: a new `.js` or `.rs` file starts with
-  `// SPDX-FileCopyrightText: 2026 hko9890` and
-  `// SPDX-License-Identifier: MIT`. `tests/check-source-rules.sh` checks it
-  in the extension and in `cli/`; flag another new file without them.
+- **SPDX header**: a new `.js` or `.rs` file outside the extension and `cli/`
+  starts with the two lines `tests/check-source-rules.sh` requires.
 - **Log levels**: a per-call handler logs with `console.debug()`.
   `console.log()` is for the enable/disable lifecycle only, because it is
   visible by default and a per-call line outlives the session
@@ -58,12 +56,6 @@ Check each rule below on the diff.
   such as `WaitForWindow`'s `kind`, may be logged once it has been validated;
   flag one logged before that, because any process on the session bus could
   write text into the journal.
-- **No dynamic code or processes**: extension code calls no `eval()` or
-  `Function()` and starts no process (`GLib.spawn*`, `Gio.Subprocess`,
-  `Util.spawn*`, a `Gio.AppInfo` launch or any other way), and the zip ships no
-  generated code. `openPreferences()` is allowed. The correct form does the
-  work in-process through Meta and Gio; work that needs a process goes in
-  `wctl`. This is stricter than the extensions.gnome.org guidelines on purpose.
 - **Client text in plain output**: a window field a client sets, such as a title
   or a `wm_class`, that `wctl` prints outside `--json` goes through
   `table::sanitize` in `cli/src/table.rs`; `table::render` already does. Flag a
@@ -73,7 +65,9 @@ Check each rule below on the diff.
   Call the Skill tool with it and an argument that says the review only reads
   its standard, even where it loaded earlier in this session, and apply every
   rule of the files it names as its standard to the lines the change wrote and
-  to the name and place of each doc it creates or moves.
+  to the name and place of each doc it creates or moves. Read
+  [DOCUMENTING.md](DOCUMENTING.md) too: its local rules and recorded decisions
+  win over the standard.
 
 ## Project-specific rules
 
@@ -91,9 +85,8 @@ Check each rule below on the diff.
   The correct forms: `wctl tile` and `wctl center` compose a layout from
   `Move`, `MoveResize` and `GetWorkarea`; rules and shortcuts take their
   rectangles from `rules-format.js`; `Close` uses `Meta.Window.delete`.
-- [Out of scope](#out-of-scope--non-blocking) and its copy
-  `tests/shexli-allowlist.txt` belong to the maintainer. Flag a change that adds
-  an entry to either, or raises or removes a `highest-shell-version`.
+- `tests/shexli-allowlist.txt` belongs to the maintainer. Flag a change that
+  adds an entry, or raises or removes a `highest-shell-version`.
 - A row in the method table of `docs/user-guide/dbus.md` gives the signature
   and the description of the interface XML. `tests/check-dbus-doc-table.sh`
   checks the method names only.
@@ -103,14 +96,8 @@ Check each rule below on the diff.
 
 ## Out of scope / non-blocking
 
-- shexli `EGO-C49-003` and `EGO-C49-004` (removed-on-49 API) are no defect; do
-  not "fix" them. Answer the extensions.gnome.org reviewer: every call to
-  `get_maximized()`, and every `maximize()` or `unmaximize()` with a flags
-  argument, sits behind the feature test in `window-helpers.js` and does not run
-  on GNOME 49; the `Meta.MaximizeFlags` enum still exists on 49 and later as the
-  type `get_maximize_flags()` returns
-  ([0006](decisions/0006-one-extension-serves-every-gnome-shell-version-from-45.md)).
-- shexli `EGO-M-004` for the `shell-version` entry 51 is no defect while 51 is
-  the highest entry: GNOME 51 is released, and shexli 0.2.1 takes every major
-  above 50 as a future release. An entry above 51 blocks until the maintainer
-  approves it here, and an invalid entry always blocks.
+- A finding that `tests/shexli-allowlist.txt` accepts is no defect: do not "fix"
+  it ([0006](decisions/0006-one-extension-serves-every-gnome-shell-version-from-45.md)).
+  The file holds the reason and the answer for the extensions.gnome.org reviewer.
+- A `shell-version` entry above the file's `highest-shell-version` blocks until
+  the maintainer approves it there.
