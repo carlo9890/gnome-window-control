@@ -99,11 +99,11 @@ stubs as the headers of both scripts say. Set `HOME` to a scratch directory for
 `PATH` unless `MISE_DATA_DIR`, `MISE_CACHE_DIR` and `MISE_STATE_DIR` point to a
 scratch directory: it breaks every mise tool on the machine.
 
-## Minimum checks before a PR
+## Minimum checks before a push
 
-Before commit or push, run each check that the change brings in. The
-modification suites are optional then. Before a release, every check of this
-list MUST pass, the modification suites included.
+Before each push, run each check that the change brings in. The modification
+suites are optional then. Before a release, every check of this list MUST pass,
+the modification suites included.
 
 - `mise run ci`: a file under `cli/` or `tests/vectors/`, or `.mise.toml`.
 - Source scan (`./tests/check-source-rules.sh`): a `.js` or `.rs` file under

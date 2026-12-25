@@ -107,7 +107,7 @@ the headers of both scripts say.
    `cargo test` when one is missing.
 8. Add the method's row to the method table in `docs/user-guide/dbus.md`, and
    the command's line to `docs/user-guide/wctl.md`.
-9. Run the checks in [TESTING.md](TESTING.md#minimum-checks-before-a-pr).
+9. Run the checks in [TESTING.md](TESTING.md#minimum-checks-before-a-push).
 
 ## Change the rules format
 
