@@ -20,7 +20,7 @@ module's header comment says what it holds.
 | `…/indicator.js` | The top-bar icon and its menu. |
 | `…/shortcut-list.js` | The shortcuts in numpad order with their names, and their accelerator text. Imports nothing, so GNOME Shell and the preferences process load it. |
 | `…/prefs.js`, `…/prefs/` | The preferences window. It runs in its own process, not in GNOME Shell. |
-| `cli/src/main.rs` | `wctl` dispatch, argument parsing, `COMMANDS`, `MIN_EXTENSION_VERSION`. [0009](decisions/0009-wctl-parses-its-arguments-by-hand.md) |
+| `cli/src/main.rs` | `wctl` dispatch, argument parsing, `COMMANDS`, `MIN_EXTENSION_VERSION`. [0009](decisions/0009-the-wctl-argument-parser-and-completion-scripts-are-written-by-hand.md) |
 | `cli/src/dbus.rs` | The D-Bus client and the map from a D-Bus error to a message and an exit code. [0005](decisions/0005-the-geometry-methods-applyrules-and-the-wait-methods-raise-named-d-bus-errors.md) |
 | `cli/src/selector.rs` | The window selector: parse without the bus, then look up. |
 | `cli/src/rules.rs` | The rules grammar, second implementation. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |

@@ -22,15 +22,15 @@ Call the Skill tool with `commit-commands:commit` for the standard flow.
 - Branch from `main`. Commit nothing directly to `main`, a release version bump
   included.
 - Prefix: `feat/`, `fix/`, `docs/`, `test/`, `build/`, `refactor/`, `chore/`.
+- Push only after the [minimum checks](TESTING.md#minimum-checks-before-a-push).
 
 ## Before opening a PR
 
-- Run the [minimum checks](TESTING.md#minimum-checks-before-a-pr). The PR's test
-  plan names each check run and each check skipped.
+- The PR's test plan names each check run and each check skipped.
 - A change under `window-control@carlo9890.github.io/` passes the
   [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review).
-- A user-facing change updates its page in `docs/user-guide/`, and `README.md`
-  where the change alters what it shows.
+- A user-facing change follows the **User guide** rule of
+  [REVIEWING.md](REVIEWING.md#quality-rules).
 
 ## Pull requests
 

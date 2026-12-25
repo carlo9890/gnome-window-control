@@ -89,7 +89,7 @@ each step and restates none.
 - `./scripts/build-site.sh` builds the Pages site and fails on a link that
   leaves the paths it accepts. The script holds that set, `LICENSE` and
   `CONTRIBUTING.md` included.
-  [TESTING.md](TESTING.md#minimum-checks-before-a-pr) says when to run it.
+  [TESTING.md](TESTING.md#minimum-checks-before-a-push) says when to run it.
 - Source comments cite docs by path, such as `docs/specs/RULES-JSON.md`. When
   you rename or remove a heading, `grep -rn` the old anchor and the file name
   across the tree.

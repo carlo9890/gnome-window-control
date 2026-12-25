@@ -39,7 +39,7 @@ the checks it makes.
    [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review). Fix
    each violation through a PR, then start this step again on the new `main`.
 4. On the same commit, run every check
-   [TESTING.md](TESTING.md#minimum-checks-before-a-pr) requires before a
+   [TESTING.md](TESTING.md#minimum-checks-before-a-push) requires before a
    release, in a headless shell or a VM guest, never in the real session
    (ask before each start as [RUNNING.md](RUNNING.md#hard-rules) says; a
    throwaway VM is the exception). Do not tag until all pass.

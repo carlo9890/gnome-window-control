@@ -13,9 +13,9 @@ becomes skippable because the task looks small.
 
 ### Research and planning
 
-**MUST read [docs/OVERVIEW.md](docs/OVERVIEW.md) before your first search or
-file Read in this repository.** One method spans the D-Bus XML, its handler and
-its `wctl` command, and no name links the three.
+**MUST read [docs/OVERVIEW.md](docs/OVERVIEW.md) before you first search
+or read a file in this repository.** One method spans the D-Bus XML, its
+handler and its `wctl` command, and no name links the three.
 
 ### Coding
 
@@ -54,7 +54,7 @@ a change as verified.** Some suites move windows and press keys.
 ### Git
 
 **MUST read [docs/CHANGE-WORKFLOW.md](docs/CHANGE-WORKFLOW.md) before ANY git
-command that writes, and before `gh pr create` or `gh pr merge`.** It sets the test bar for a commit,
+command that writes, and before `gh pr create` or `gh pr merge`.** It links the checks a push needs,
 and an agent merges only on the user's request.
 
 ### Reviewing
