@@ -6,6 +6,30 @@
 # IMPORTANT: All releases MUST be created using this script
 # to ensure all required assets are included.
 #
+# Offline run, after a change to this script or to install-wctl.sh: put stubs of
+# gh, mise and curl first on PATH, and keep git, sha256sum and the other local
+# tools real.
+#
+# - Point MISE_DATA_DIR, MISE_CACHE_DIR and MISE_STATE_DIR to a scratch directory
+#   before mise install, mise reshim or this script runs with a stub or a wrapper
+#   of mise on PATH: this script calls mise install, which relinks every shim in
+#   ~/.local/share/mise/shims to the first mise on PATH, and that breaks every
+#   mise tool on the machine. If the shims point to a stub, run
+#   mise reshim --force from a shell that has no stub on PATH.
+# - The mise stub never calls the real mise. For "run build:musl" it runs the
+#   cargo and check-static.sh lines of the task itself, and for "install" it
+#   exits 0. The static-linkage check of the real task then never runs.
+# - Run release.sh --notes-file <file> only in a throwaway clone, on branch main
+#   with a clean tree and tag v<metadata.json version-name> on HEAD (git tag -f):
+#   it checks the tag, and writes dist/ and cli/target/ there.
+# - "gh release view <tag>" exits non-zero before "gh release create" (exit 0
+#   makes this script prompt on stdin), and exits 0 after it, printing 4 for
+#   --json assets -q '.assets | length'.
+# - "gh api repos/{owner}/{repo}/commits/tags/<tag> -q .sha" prints the HEAD
+#   commit, or this script stops before the build.
+# - For install-wctl.sh, set HOME to a scratch directory: it replaces
+#   $HOME/.local/bin/wctl. Its header has the rest of what its run needs.
+#
 
 set -euo pipefail
 

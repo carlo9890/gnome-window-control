@@ -14,7 +14,8 @@ edge cases both MUST produce.
   `^[A-Za-z0-9][A-Za-z0-9._-]*\.json$`. Any other entry MUST be skipped with
   no message: a dot-name, a `~` backup, a `.off` file.
 - A writer MUST write a drop-in to a dot-name in `rules.d/`, then rename it.
-- An absent file or folder adds no rules. The extension writes no file.
+- An absent file or folder adds no rules. The part of the
+  extension that runs in GNOME Shell writes no file.
 
 ## Order
 
@@ -105,7 +106,7 @@ divided by 4 and by 2, floored. Columns and rows count from 0.
 
 - Only a `NORMAL` window matches. The first matching rule in [order](#order)
   wins; the later ones do nothing.
-- A rule applies once to a new window, after mutter shows it. A window that
+- A rule applies once to a new window. A window that
   matched nothing is evaluated again when its class, title or type changes
   during a short grace period after it is shown (rules.js holds the length). `ApplyRules` applies the loaded rules to the open windows again.
 - The actions run in this order: `overlay`, `monitor`, `workspace`, geometry.

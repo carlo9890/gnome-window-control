@@ -16,6 +16,11 @@
 // gi://Clutter, ui/panelMenu.js, ui/popupMenu.js, misc/config.js) are
 // pointed at stubs written next to them. Every other line is the shipped code.
 //
+// Stub a Meta function only in a case that runs an older mutter's path, as the
+// below-50 min_width section does. For the current path, take the API away for
+// the case, as hideIsWayland() does: a stub hides a call that throws on the real
+// shell.
+//
 // Exits 0 when every check passes, 1 when any fails.
 
 import Gio from 'gi://Gio';

@@ -25,8 +25,7 @@ Call the Skill tool with `commit-commands:commit` for the standard flow.
 
 ## Before opening a PR
 
-- Run the checks of the
-  [minimum-checks table](TESTING.md#minimum-checks-before-a-pr). The PR's test
+- Run the [minimum checks](TESTING.md#minimum-checks-before-a-pr). The PR's test
   plan names each check run and each check skipped.
 - A change under `window-control@carlo9890.github.io/` passes the
   [extensions.gnome.org review](REVIEWING.md#extensionsgnomeorg-review).
@@ -45,8 +44,5 @@ Call the Skill tool with `commit-commands:commit` for the standard flow.
 
 ## CI
 
-[TESTING.md](TESTING.md#ci-gate) has what CI runs and how to run it locally.
-A PR that touches no path in the `on.pull_request.paths` filter of `.github/workflows/build.yml`,
-a docs-only PR for example, reports only the check of `.github/workflows/docs.yml`, and the
-`build` check of `.github/workflows/pages.yml` where it touches a path in the `paths` filter of that workflow. No branch protection is set, so
-it can still merge: a missing tick is not a passed check.
+Path filters skip workflows, and no branch protection is set: a missing tick is
+not a passed check. [TESTING.md](TESTING.md#ci-gate) has what CI runs.

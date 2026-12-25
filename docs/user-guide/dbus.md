@@ -23,9 +23,16 @@ gdbus call --session \
 
 ## Methods
 
+This command prints the argument names of each method:
+
+```bash
+gdbus introspect --session --dest org.gnome.Shell \
+  --object-path /org/gnome/Shell/Extensions/WindowControl
+```
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `List` | `() -> a(tssssbiiii)` | List all windows. The monitor index follows the rule of `monitor_index` in `ListDetailed` |
+| `List` | `() -> a(tssssbiiii)` | List all windows. The fields are the ID, title, `wm_class`, `wm_class_instance`, `sandboxed_app_id`, whether it is focused, the workspace index (-1 when it is on all), the monitor index, the process ID and the `Meta.WindowType` number. The monitor index follows the rule of `monitor_index` in `ListDetailed` |
 | `ListDetailed` | `() -> s` | List windows as JSON with full details. `client_type` is `x11` for an XWayland window, else `wayland`. While a move to another monitor waits for an answer of the window, `monitor_index` already names that monitor, and `frame_rect` follows |
 | `ListMonitors` | `() -> s` | List monitors as JSON |
 | `Activate` | `(t) -> b` | Hide the overview, activate window by ID |
@@ -49,7 +56,7 @@ gdbus call --session \
 | `MinimizeNoAnimation` | `(t) -> b` | `Minimize` without the animation |
 | `UnminimizeNoAnimation` | `(t) -> b` | `Unminimize` without the animation |
 | `ActivateNoAnimation` | `(t) -> b` | `Activate`; restores a minimized window without the animation |
-| `Maximize` | `(t) -> b` | Maximize window. The call returns at once. After a new frame asked for just before, the window is maximized once it has answered that frame, so that it goes back to it later; `ListDetailed` reports `is_maximized` at once |
+| `Maximize` | `(t) -> b` | Maximize window. It can take effect after the call returns; `ListDetailed` reports `is_maximized` at once |
 | `Unmaximize` | `(t) -> b` | Restore maximized window |
 | `Fullscreen` | `(t) -> b` | Make window fullscreen. It can take effect later, as `Maximize` can |
 | `Unfullscreen` | `(t) -> b` | Exit fullscreen |
@@ -57,10 +64,10 @@ gdbus call --session \
 | `SetSticky` | `(tb) -> b` | Set or unset on all workspaces; `false` when the window is not in the requested state after the call |
 | `ListWorkspaces` | `() -> s` | List workspaces as JSON (`index`, `name`, `is_active`, `window_count`) |
 | `ActivateWorkspace` | `(i) -> b` | Hide the overview, switch to a workspace; `false` when that workspace is not active after the call |
-| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace; `false` when the window is on all workspaces and stays there. Right after a `MoveToMonitor` to the primary monitor it can wait for the window: it then returns `true`, and the workspace changes when the window arrives, unless a newer request moves it elsewhere |
+| `MoveToWorkspace` | `(ti) -> b` | Move window to a workspace; `false` when the window is on all workspaces and stays there. Right after a `MoveToMonitor` to the primary monitor, `true` can come before the workspace changes |
 | `MoveToMonitor` | `(ti) -> b` | Move window to a monitor |
 | `WaitForWindow` | `(ssi) -> t` | Wait up to `timeout_ms` until a window that matches `kind` (`class`, `title`, `substring`, `pid`) and `value` is shown. Returns its ID, or 0 on timeout. The shell does not block |
-| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the new size or restore that a geometry method, `Maximize`, `Unmaximize`, `Fullscreen`, `Unfullscreen`, `MoveToMonitor`, a rule or a shortcut asked of it (at most 2 s, or 1 s for the restore that a rule or a shortcut starts, and 3 s for the one before a `center` rule), then return it. The shell does not block |
+| `WaitForGeometry` | `(tii) -> (iiii)` | Wait up to `timeout_ms` until the frame of the window has not changed for `quiet_ms` and the window has answered the last request, or a short limit for that answer has passed, then return the frame. The shell does not block |
 
 ## Errors
 

@@ -26,7 +26,7 @@ dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) 
 | Query | `tests/run-all-query-tests.sh` | Yes |
 | Modification | `tests/run-all-modification-tests.sh`, `tests/test-keybindings.sh` included | Yes, in a headless shell or a VM guest |
 
-Coverage is not measured. The minimum-checks table below is the whole bar.
+Coverage is not measured. The minimum checks below are the whole bar.
 
 ## CI gate
 
@@ -75,19 +75,11 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
   `cli/tests/cli.rs`: it runs the binary against a bus that does not exist.
 - Read every group of `tests/vectors/rules-spec.json` from both sides,
   `tests/check-rules-format.js` and `cli/src/rules.rs`, and give a new group a
-  reader on each side in the same commit. The two exceptions are read by the
-  GJS check only: the `pid` match cases (`rules.json` has no `pid` key) and
-  `match.no_predicate` (the CLI builds no predicate from a bare kind).
+  reader on each side in the same commit.
 - Add a case to `tests/check-extension-headless.js` for extension logic a fake
   window can drive. Each section opens with a comment that says what it pins.
-- In the fake-windows check, stub a `Meta` function only in a case that runs an
-  older mutter's path, as the below-50 `min_width` section does. For the
-  current path, take the API away for the case, as `hideIsWayland()` does: a
-  stub hides a call that throws on the real shell.
-- Reuse the assertions and the window scaffolding of `tests/test-helper.sh`
-  (`wait_for_window_field` included), and the tile geometry and
-  `read_workarea` of `tests/geometry-helper.sh`. `assert_tile_frame` is an
-  oracle independent of the crate, whose unit tests pin the same pixels by hand.
+- Reuse the assertions and the window scaffolding of `tests/test-helper.sh`, and
+  the tile geometry of `tests/geometry-helper.sh`.
 
 ### Add a shell suite
 
@@ -99,77 +91,41 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
    `tests/runner-lib.sh`, or it runs in the read-only gate. Both runners read
    that list.
 
-## Driving install-wctl.sh and release.sh offline
+## Offline run of install-wctl.sh and release.sh
 
 CI does not run either script end to end. After a change to one, run it with
-stubs for `gh`, `mise` and `curl` first on `PATH`, and keep `git`, `sha256sum`
-and the other local tools real.
-
-- Set `HOME` to a scratch directory for `install-wctl.sh`: it installs to
-  `$HOME/.local/bin`.
-- Run `release.sh --notes-file <file>` only in a throwaway clone, on branch
-  `main` with a clean tree and tag `v<metadata.json version-name>` on `HEAD`
-  (`git tag -f`) first: it checks the tag, and writes `dist/` and
-  `cli/target/` there.
-- Write the `mise` stub so that it never calls the real `mise`: for
-  `run build:musl` it runs the task's `cargo` and `check-static.sh` lines
-  itself, and for `install` it exits 0.
-- Never run `mise install`, `mise reshim` or `release.sh` with a stub or a
-  wrapper of `mise` on `PATH`, unless `MISE_DATA_DIR`, `MISE_CACHE_DIR` and
-  `MISE_STATE_DIR` point to a scratch directory: `release.sh` calls
-  `mise install`, which relinks every shim in `~/.local/share/mise/shims` to
-  the first `mise` on `PATH`, and that breaks every mise tool on the machine.
-- If the shims point to a stub, run `mise reshim --force` from a shell that has
-  no stub on `PATH`.
-- With `mise` stubbed, the static-linkage check of `mise run build:musl`
-  never runs.
-- `install-wctl.sh` calls `wget` only when no `curl` is on `PATH`: to test that
-  path, stub `wget` and leave `curl` off `PATH`.
-
-These stub answers are not obvious from the scripts:
-
-- `gh release view <tag>` exits non-zero before `gh release create` (exit 0
-  makes `release.sh` prompt on stdin), and exits 0 after it, printing `4` for
-  `--json assets -q '.assets | length'`.
-- `gh api repos/{owner}/{repo}/commits/tags/<tag> -q .sha` prints the `HEAD`
-  commit, or `release.sh` stops before the build.
-- `curl`, or `wget` with `-O -`, for `install-wctl.sh --download`: print a
-  runnable `wctl` for the `wctl` URL and its `sha256sum` line for the
-  `wctl.sha256` URL. To stand in for the snap `curl`, exit 23 when `-o` names
-  a file.
+stubs as the headers of both scripts say. Set `HOME` to a scratch directory for
+`install-wctl.sh`: it installs to `$HOME/.local/bin`. Put no stub of `mise` on
+`PATH` unless `MISE_DATA_DIR`, `MISE_CACHE_DIR` and `MISE_STATE_DIR` point to a
+scratch directory: it breaks every mise tool on the machine.
 
 ## Minimum checks before a PR
 
-| Action | `mise run ci` | Source scan | Rules grammar | Preferences | Fake windows | Query | Reload-and-run | Modification | Markdown links |
-|---|---|---|---|---|---|---|---|---|---|
-| Before commit or push | MUST | MUST | MUST | MUST | MUST | MUST | MUST¹ | Optional | MUST |
-| Before release | MUST | MUST | MUST | MUST | MUST | MUST | MUST | MUST | MUST |
-
-¹ MUST pass, or record the skip in the PR when the user gives no consent for a
-shell ([RUNNING.md](RUNNING.md#hard-rules)).
-
-Which change brings in which column:
+Before commit or push, run each check that the change brings in. The
+modification suites are optional then. Before a release, every check of this
+list MUST pass, the modification suites included.
 
 - `mise run ci`: a file under `cli/` or `tests/vectors/`, or `.mise.toml`.
 - Source scan (`./tests/check-source-rules.sh`): a `.js` or `.rs` file under
   `window-control@carlo9890.github.io/` or `cli/`, or the script itself.
 - Rules grammar: `rules-format.js`, `cli/src/rules.rs`, `tests/vectors/`.
-- Preferences: `prefs.js`, `prefs/`, `rules-files.js`, the schema.
-- Fake windows: `extension.js`, `dbus-service.js`, `rules.js`,
-  `rules-files.js`, `overlay.js`, `keybindings.js`, `indicator.js`,
-  `window-helpers.js`.
+- Preferences: `prefs.js`, `prefs/`, the schema and every module they import.
+- Fake windows: any `.js` file of the extension outside `prefs.js` and `prefs/`.
 - Query: anything under `window-control@carlo9890.github.io/`, `cli/` or
   `tests/`. It reads the extension of the real session, which holds the old
   JavaScript until the user logs out and in.
 - Reload-and-run: a JavaScript change. Reload it in a nested or headless shell
-  or a VM guest ([RUNNING.md](RUNNING.md)) and run the query suite there.
+  or a VM guest ([RUNNING.md](RUNNING.md)) and run the query suite there. When
+  the user gives no consent for a shell ([RUNNING.md](RUNNING.md#hard-rules)),
+  record the skip in the PR.
+- Modification suites: `./tests/run-all-modification-tests.sh`.
 - Markdown links (`./tests/check-markdown-links.py`): a `*.md` file, a renamed
   or removed file, a source comment that cites a decision record, or the script
   itself.
 
-Checks outside the table:
+Checks outside this list, each for its own files:
 
-- A JavaScript change: the `node --check` gate in [CODING.md](CODING.md).
+- A JavaScript change: `./scripts/build.sh validate`. CI runs it as a gate.
 - `dbus-interface.js` or `docs/user-guide/dbus.md`:
   `./tests/check-dbus-doc-table.sh`.
 - A file that `./tests/check-name-copies.sh` names at its top: that script.

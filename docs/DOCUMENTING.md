@@ -80,14 +80,15 @@ each step and restates none.
 - `docs/images/overview.svg` and `icon.svg`: edit and run
   `docs/images/generate.py`, as its header says, when a fact they show changes.
 - `docs/images/demo-*.gif`: record them again after a change a GIF shows, as
-  [RUNNING.md](RUNNING.md#record-the-demo-gifs) says.
+  the header of `scripts/demo/record.sh` says.
 
 ## Checks
 
 - `tests/check-markdown-links.py` checks relative links, anchors and record
   citations. Check external URLs by hand.
 - `./scripts/build-site.sh` builds the Pages site and fails on a link that
-  leaves `README.md`, `docs/user-guide/` and `docs/images/`.
+  leaves the paths it accepts. The script holds that set, `LICENSE` and
+  `CONTRIBUTING.md` included.
   [TESTING.md](TESTING.md#minimum-checks-before-a-pr) says when to run it.
 - Source comments cite docs by path, such as `docs/specs/RULES-JSON.md`. When
   you rename or remove a heading, `grep -rn` the old anchor and the file name

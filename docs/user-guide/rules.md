@@ -213,7 +213,9 @@ run.
 capability they need; see
 [Keys that need a newer extension](#keys-that-need-a-newer-extension).
 
-They leave out any other file that the extension does not use, with a warning.
+They leave out a file that the extension does not load, with a warning, and use
+the other files. When `rules.json` is the only file the extension reads, a
+`rules.json` that it does not load stops them, and no window moves.
 
 ## Resetting windows to their rules
 
@@ -231,5 +233,5 @@ without the file check, and show the count on the screen.
 
 A window that no rule matches does not move.
 
-It prints how many windows a rule matched. It first checks the files, as
-`wctl rules check` does, and reads a change you saved just before.
+It prints how many windows a rule matched, and reads a change you saved just
+before.

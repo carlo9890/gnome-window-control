@@ -2,6 +2,13 @@
 #
 # install-wctl.sh - Install wctl to ~/.local/bin. Run with --help for usage.
 #
+# Offline run, after a change to this script: use the stubs that the header of
+# scripts/release.sh describes, and set HOME to a scratch directory. For
+# --download, the curl stub (or wget with -O -) prints a runnable wctl for the
+# wctl URL and its sha256sum line for the wctl.sha256 URL. To stand in for the
+# snap curl, exit 23 when -o names a file. wget is called only when no curl is
+# on PATH: to test that path, stub wget and leave curl off PATH.
+#
 
 # One brace group around the whole script: bash parses all of it before it runs
 # a line, so a download that curl ... | bash cuts short is a syntax error, not a
