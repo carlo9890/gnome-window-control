@@ -338,12 +338,9 @@ export const DBUS_INTERFACE_XML = `
 
     <!--
       Replies with the frame once size-changed and position-changed have been
-      silent for quiet_ms (> 0) and the window has answered the new size or
-      the restore that a geometry method, Maximize, Unmaximize, Fullscreen,
-      Unfullscreen, MoveToMonitor, a rule or a shortcut asked of it (the
-      extension waits at most 2 s, or 1 s for the restore that a rule or a
-      shortcut starts, and 3 s for the one before a center rule); timeout_ms
-      (>= quiet_ms) is when to give up.
+      silent for quiet_ms (> 0) and the window has answered the last request,
+      or a short limit for that answer has passed; timeout_ms (>= quiet_ms) is
+      when to give up.
       A client outside the shell cannot do this: move_resize_frame() is
       asynchronous and get_frame_rect() read straight after it still returns
       the old rect. The quiet period is not a promise: a client can resize

@@ -170,8 +170,7 @@ export function workareaOf(win, monitor = win.get_monitor()) {
 
 // How long to wait for an unmaximize to land before placing the frame anyway.
 // A client whose restored size equals its maximized one never reports a
-// size change, so the wait has to be bounded. docs/user-guide/dbus.md and the
-// WaitForGeometry doc in dbus-interface.js quote this value.
+// size change, so the wait has to be bounded.
 const UNMAXIMIZE_SETTLE_MS = 1000;
 
 // How long the WindowPlacer waits for a Wayland window to answer a new size.
@@ -180,8 +179,7 @@ const UNMAXIMIZE_SETTLE_MS = 1000;
 // answer comes. It is shorter than the 3 s wait of `wctl center` and
 // `--settled`, so they see it end. A window that answers within it lands as
 // asked; a later answer can undo what ran after it.
-// docs/user-guide/dbus.md, the WaitForGeometry doc in dbus-interface.js and
-// SETTLE_TIMEOUT_MS in cli/src/commands/geometry.rs quote this value.
+// SETTLE_TIMEOUT_MS in cli/src/commands/geometry.rs quotes this value.
 export const ANSWER_WAIT_MS = 2000;
 
 // How long the WindowPlacer waits for the next answer after one, when the
