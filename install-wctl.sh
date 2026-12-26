@@ -102,14 +102,14 @@ fi
 # .mise.toml, so the build goes through mise.
 build_local() {
     if [[ ! -f "$SCRIPT_DIR/cli/Cargo.toml" ]]; then
-        echo -e "${RED}Error:${RESET} no wctl source at $SCRIPT_DIR/cli"
-        echo "Run this script from a checkout of the repository, or use --download."
+        echo -e "${RED}Error:${RESET} no wctl source at $SCRIPT_DIR/cli" >&2
+        echo "Run this script from a checkout of the repository, or use --download." >&2
         exit 1
     fi
 
     if ! command -v mise &> /dev/null; then
-        echo -e "${RED}Error:${RESET} mise is not installed; it provides the pinned Rust toolchain."
-        echo "Install it from https://mise.jdx.dev, or use --download."
+        echo -e "${RED}Error:${RESET} mise is not installed; it provides the pinned Rust toolchain." >&2
+        echo "Install it from https://mise.jdx.dev, or use --download." >&2
         exit 1
     fi
 
@@ -129,14 +129,14 @@ fetch() {
 
 if [[ "$MODE" == "local" ]]; then
     if [[ -z "$SCRIPT_DIR" ]]; then
-        echo -e "${RED}Error:${RESET} --local needs the script run from a checkout, not piped into bash."
+        echo -e "${RED}Error:${RESET} --local needs the script run from a checkout, not piped into bash." >&2
         exit 1
     fi
     [[ -f "$LOCAL_BINARY" ]] || build_local
     if [[ -f "$LOCAL_BINARY" ]]; then
         WCTL_SOURCE="$LOCAL_BINARY"
     else
-        echo -e "${RED}Error:${RESET} wctl not found at $LOCAL_BINARY after building"
+        echo -e "${RED}Error:${RESET} wctl not found at $LOCAL_BINARY after building" >&2
         exit 1
     fi
 elif [[ "$MODE" == "download" ]]; then
@@ -153,13 +153,13 @@ if [[ "$WCTL_SOURCE" == "download" ]]; then
     # The published asset is a static x86_64 binary; nothing else is built yet.
     arch=$(uname -m)
     if [[ "$arch" != "x86_64" ]]; then
-        echo -e "${RED}Error:${RESET} no published wctl binary for $arch (x86_64 only)."
-        echo "Build it from a checkout instead: ./install-wctl.sh --local"
+        echo -e "${RED}Error:${RESET} no published wctl binary for $arch (x86_64 only)." >&2
+        echo "Build it from a checkout instead: ./install-wctl.sh --local" >&2
         exit 1
     fi
 
     if ! command -v curl &> /dev/null && ! command -v wget &> /dev/null; then
-        echo -e "${RED}Error:${RESET} Neither curl nor wget found. Please install one of them."
+        echo -e "${RED}Error:${RESET} Neither curl nor wget found. Please install one of them." >&2
         exit 1
     fi
 
@@ -171,13 +171,13 @@ if [[ "$WCTL_SOURCE" == "download" ]]; then
     trap 'rm -f "$tmp"' EXIT
 
     if ! fetch "$RELEASE_URL/wctl" > "$tmp"; then
-        echo -e "${RED}Error:${RESET} Failed to download wctl from $RELEASE_URL"
-        echo "Check your internet connection or try: curl -fsSL $RELEASE_URL/wctl"
+        echo -e "${RED}Error:${RESET} Failed to download wctl from $RELEASE_URL" >&2
+        echo "Check your internet connection or try: curl -fsSL $RELEASE_URL/wctl" >&2
         exit 1
     fi
     if ! checksum=$(fetch "$RELEASE_URL/wctl.sha256"); then
-        echo -e "${RED}Error:${RESET} Failed to download $RELEASE_URL/wctl.sha256"
-        echo "Releases up to v16 have no wctl.sha256; set WCTL_VERSION to a later one."
+        echo -e "${RED}Error:${RESET} Failed to download $RELEASE_URL/wctl.sha256" >&2
+        echo "Releases up to v16 have no wctl.sha256; set WCTL_VERSION to a later one." >&2
         exit 1
     fi
 
@@ -185,15 +185,15 @@ if [[ "$WCTL_SOURCE" == "download" ]]; then
     actual=$(sha256sum "$tmp")
     actual=${actual%% *}
     if [[ "$actual" != "$expected" ]]; then
-        echo -e "${RED}Error:${RESET} the downloaded wctl does not match $RELEASE_URL/wctl.sha256"
-        echo "  expected: $expected"
-        echo "  got:      $actual"
+        echo -e "${RED}Error:${RESET} the downloaded wctl does not match $RELEASE_URL/wctl.sha256" >&2
+        echo "  expected: $expected" >&2
+        echo "  got:      $actual" >&2
         exit 1
     fi
 
     chmod 755 "$tmp"
     if ! "$tmp" --version > /dev/null; then
-        echo -e "${RED}Error:${RESET} the downloaded wctl does not run"
+        echo -e "${RED}Error:${RESET} the downloaded wctl does not run" >&2
         exit 1
     fi
 
