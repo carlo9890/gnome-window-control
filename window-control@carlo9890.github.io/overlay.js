@@ -5,7 +5,8 @@
 // rules.js decides which windows are overlays.
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { SourceSet, minimizeWindow } from './window-helpers.js';
+import { SourceSet } from './source-set.js';
+import { minimizeWindow } from './window-helpers.js';
 
 // A focus change away from an overlay hides it only when the change still
 // holds this long after: wl-copy and wl-paste map a surface that takes the

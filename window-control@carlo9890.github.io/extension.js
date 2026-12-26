@@ -11,7 +11,7 @@ import { DBUS_OBJECT_PATH, WindowControlService } from './dbus-service.js';
 import { WindowRules } from './rules.js';
 import { WindowKeybindings, tileable } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
-import { WindowPlacer } from './window-helpers.js';
+import { WindowPlacer } from './window-placer.js';
 import { appliedMessage, windowRuleText } from './rules-format.js';
 
 const SHOW_INDICATOR_KEY = 'show-indicator';

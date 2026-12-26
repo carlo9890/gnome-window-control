@@ -11,9 +11,8 @@ import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
-import {
-    SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
-} from './window-helpers.js';
+import { SourceSet } from './source-set.js';
+import { looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
 // shown, so a shown window that matched nothing yet stays under evaluation this

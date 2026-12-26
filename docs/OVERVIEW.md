@@ -14,7 +14,8 @@ module's header comment says what it holds.
 | `…/rules.js` | `WindowRules`: places each new window by the rules files; `ApplyRules` calls it. [0001](decisions/0001-the-d-bus-interface-offers-geometry-primitives-and-no-layout.md) |
 | `…/rules-files.js` | Reads `rules.json` and the `rules.d` drop-ins. |
 | `…/rules-format.js` | The rules grammar and the tile grid. Imports nothing, so plain `gjs` and the preferences process load it. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |
-| `…/window-helpers.js` | `WindowPlacer`, the one path for a frame request; the helpers shared by the modules above. |
+| `…/window-placer.js` | `WindowPlacer`, the one path for a frame request. |
+| `…/window-helpers.js`, `…/source-set.js` | The window helpers and the timeout sources that the modules above share. |
 | `…/keybindings.js` | `WindowKeybindings`: the shortcuts. The keys are in `schemas/`. |
 | `…/overlay.js` | `WindowOverlays`: the windows a rule makes overlays. |
 | `…/indicator.js` | The top-bar icon and its menu. |

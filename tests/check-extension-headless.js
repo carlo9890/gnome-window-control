@@ -67,10 +67,9 @@ try {
     const { WindowRules } = await import(`file://${EXT}/rules.js`);
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
-    const {
-        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
-    } = await import(`file://${EXT}/window-helpers.js`);
-    const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
+    const { SourceSet } = await import(`file://${EXT}/source-set.js`);
+    const { ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, WindowPlacer } = await import(`file://${EXT}/window-placer.js`);
+    const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-placer.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
 
     // An exported service, on a fake export: nothing here may reach a bus.
@@ -2105,7 +2104,7 @@ try {
         check('a key the schema lacks serves no shortcut', !keybindings.registered);
     }
 
-    // -- SourceSet in window-helpers.js -------------------------------------------
+    // -- SourceSet in source-set.js -------------------------------------------
     //
     // Each class starts its timeouts and idles in its own SourceSet and clears
     // it in its own teardown.

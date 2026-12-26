@@ -8,8 +8,9 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, SELECTOR_KINDS, matchPredicate } from './rules-format.js';
+import { SourceSet } from './source-set.js';
 import {
-    SourceSet, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
+    looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
     skipNextEffect, watchFirstShow,
 } from './window-helpers.js';
 

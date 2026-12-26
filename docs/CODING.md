@@ -21,8 +21,8 @@ the headers of both scripts say.
 - Keep each module in its process. `extension.js` and its imports run in GNOME
   Shell and never import `Gtk`, `Gdk` or `Adw`. `prefs.js` and `prefs/` run in
   the preferences process and never import `Meta`, `St`, `Clutter` or `Shell`.
-  `rules-files.js`, `rules-format.js` and `shortcut-list.js` load in both; the
-  last two import nothing.
+  `rules-files.js`, `rules-format.js`, `shortcut-list.js` and `source-set.js`
+  load in both; `rules-format.js` and `shortcut-list.js` import nothing.
   List a new module that loads in both in `SHARED` in
   `tests/check-source-rules.sh`. Put a module that only
   `prefs.js` loads in `prefs/`.
@@ -32,13 +32,13 @@ the headers of both scripts say.
   Add a case to `tests/check-extension-headless.js` for each new handler or
   source: it checks only those it is told about.
 - In `extension.js` and its imports, start every timeout and idle in the
-  owning class's own `SourceSet` from `window-helpers.js`, never with `GLib`
+  owning class's own `SourceSet` from `source-set.js`, never with `GLib`
   directly. End one early with the set's `remove`, and call its `clear()` in
   the class's teardown.
 - End no source that another class started: the extensions.gnome.org best
   practice "Avoid Spaghetti Cleanup".
 - Change the frame, monitor, workspace, maximize or fullscreen state of a shown
-  window only through `WindowPlacer` in `window-helpers.js`, never through
+  window only through `WindowPlacer` in `window-placer.js`, never through
   `Meta.Window`. Make a frame request inside its `place`, with the target
   monitor as the third argument when the request can change monitor. Read the
   window's monitor from its `monitorOf`: `get_monitor()` follows only when the
