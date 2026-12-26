@@ -20,7 +20,10 @@
 # scripts/start-headless.sh starts a headless shell with the same env line;
 # change the two together.
 
-set -e
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Newer shells have no --nested (observed on 50.1). Matched in bash on the
 # whole help text, for the reason given at SM_DISABLE below.
@@ -34,7 +37,7 @@ echo ""
 
 # One log per run, never reused: the log of the run that logged the user out was
 # destroyed by the next run redirecting over it.
-OUTPUT_FILE="nested-$(date +%Y%m%d-%H%M%S).log"
+OUTPUT_FILE="$PROJECT_ROOT/nested-$(date +%Y%m%d-%H%M%S).log"
 
 # Matched in bash on the whole help text: `grep -q` on a pipe exits at the
 # match, and under pipefail gnome-shell's SIGPIPE would then read as "not listed".
@@ -61,13 +64,13 @@ for _ in {1..30}; do
     WAYLAND_DISP=$(grep -oP "Using Wayland display name '\K[^']+" "$OUTPUT_FILE" 2>/dev/null || true)
     X_DISP=$(grep -oP "Using public X11 display \K[^,]+" "$OUTPUT_FILE" 2>/dev/null || true)
 
-    if ! kill -0 $RUNNER_PID 2>/dev/null; then
-        echo "ERROR: Nested GNOME Shell failed to start"
-        cat "$OUTPUT_FILE"
+    if ! kill -0 "$RUNNER_PID" 2>/dev/null; then
+        echo "ERROR: Nested GNOME Shell failed to start" >&2
+        cat "$OUTPUT_FILE" >&2
         exit 1
     fi
     
-    if [ -n "$WAYLAND_DISP" ]; then
+    if [[ -n "$WAYLAND_DISP" ]]; then
         break
     fi
 done
@@ -75,12 +78,12 @@ done
 # The shell, not the runner: killing dbus-run-session leaves the shell alive
 # (observed on GNOME 46), while the shell exiting takes the runner with it.
 SHELL_PID="$(pgrep -P "$RUNNER_PID" -x gnome-shell || true)"
-if [ -z "$SHELL_PID" ]; then
-    echo "ERROR: no gnome-shell under dbus-run-session (PID $RUNNER_PID); see $OUTPUT_FILE"
+if [[ -z "$SHELL_PID" ]]; then
+    echo "ERROR: no gnome-shell under dbus-run-session (PID $RUNNER_PID); see $OUTPUT_FILE" >&2
     exit 1
 fi
-if [ -z "$WAYLAND_DISP" ]; then
-    echo "ERROR: no Wayland display in $OUTPUT_FILE"
+if [[ -z "$WAYLAND_DISP" ]]; then
+    echo "ERROR: no Wayland display in $OUTPUT_FILE" >&2
     kill "$SHELL_PID"
     exit 1
 fi
@@ -98,7 +101,7 @@ echo ""
 echo "In another terminal, run these commands:"
 echo ""
 echo "  export WAYLAND_DISPLAY=$WAYLAND_DISP"
-[ -n "$X_DISP" ] && echo "  export DISPLAY=$X_DISP"
+[[ -n "$X_DISP" ]] && echo "  export DISPLAY=$X_DISP"
 echo "  export DBUS_SESSION_BUS_ADDRESS='$BUS'"
 echo ""
 echo "  # Launch a test window in the nested session"
@@ -134,4 +137,4 @@ echo "Log: $OUTPUT_FILE"
 echo "=========================================="
 echo ""
 
-wait $RUNNER_PID 2>/dev/null || true
+wait "$RUNNER_PID" 2>/dev/null || true

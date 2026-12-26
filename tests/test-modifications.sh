@@ -451,14 +451,10 @@ overview_active() {
         --method org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive 2>/dev/null |
         grep -oE 'true|false'
 }
-set_overview_active() {
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-        --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null 2>&1
-}
 for command in activate focus; do
     info "Testing: $command from the overview"
     unfocus_test_window
-    set_overview_active true || true
+    set_overview_active true 2>/dev/null || true
     wait_for_change
     if [[ "$(overview_active)" == "true" ]]; then
         run_wctl "$command" "$TEST_WINDOW_ID"
@@ -468,7 +464,7 @@ for command in activate focus; do
     else
         skip "$command from the overview: the shell did not open the overview"
     fi
-    set_overview_active false || true
+    set_overview_active false 2>/dev/null || true
     wait_for_change
 done
 

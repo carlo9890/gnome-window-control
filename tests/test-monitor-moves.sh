@@ -85,10 +85,6 @@ echo ""
 echo "--- MoveToWorkspace right after MoveToMonitor ---"
 
 # The D-Bus methods, because wctl waits between the two.
-call_method() {
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Extensions/WindowControl \
-        --method "org.gnome.Shell.Extensions.WindowControl.$1" "${@:2}"
-}
 info "Testing: unmaximize on monitor 1, MoveToMonitor 0, MoveToWorkspace 1"
 owe_an_answer 1
 if [[ "$(get_window_field '.is_on_all_workspaces')" == true ]]; then

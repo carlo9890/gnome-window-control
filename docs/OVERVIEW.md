@@ -22,16 +22,19 @@ module's header comment says what it holds.
 | `…/prefs.js`, `…/prefs/` | The preferences window. It runs in its own process, not in GNOME Shell. |
 | `cli/src/main.rs` | `wctl` dispatch, argument parsing, `COMMANDS`, `MIN_EXTENSION_VERSION`. [0009](decisions/0009-the-wctl-argument-parser-and-completion-scripts-are-written-by-hand.md) |
 | `cli/src/dbus.rs` | The D-Bus client and the map from a D-Bus error to a message and an exit code. [0005](decisions/0005-the-geometry-methods-applyrules-and-the-wait-methods-raise-named-d-bus-errors.md) |
+| `cli/src/model.rs`, `cli/src/fail.rs` | The window document and the per-command context; a failure with its stream and its `EXIT_*` code. |
+| `cli/src/geometry.rs`, `cli/src/table.rs` | The placement tokens and the tile grid; the plain-text tables. |
 | `cli/src/selector.rs` | The window selector: parse without the bus, then look up. |
-| `cli/src/rules.rs` | The rules grammar, second implementation. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |
+| `cli/src/rules.rs` | The rules grammar, second implementation, and which rule shadows which. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |
+| `cli/src/rules_files.rs` | The rules files on disk: load order, folder lock, write. |
 | `cli/src/commands/` | One module per command group, with its capability gates. [0008](decisions/0008-a-client-learns-what-the-extension-supports-from-a-capability-name.md) |
 | `cli/src/help.rs`, `cli/completions/` | The help text and the bash and zsh completions, written by hand. |
-| `cli/tests/cli.rs` | The argument-guard tests. |
+| `cli/tests/` | The tests that run the `wctl` binary, one file per subject. |
 | `scripts/` | Build, release, version checks, the nested and headless shell starts. `demo/` records the guide's GIFs. |
 | `tests/` | The test suites. `vectors/rules-spec.json` pins the rules grammar for both implementations. `runner-lib.sh` holds the logic and the suite list that the two runners share. |
 | [`docs/specs/RULES-JSON.md`](specs/RULES-JSON.md) | The rules file format. |
 | `docs/user-guide/` | The user guide. `README.md` is the product page that links it. |
-| `docs/images/` | The guide images, the demo GIFs and the listing icon. |
+| `docs/images/` | The guide images, the demo GIFs and the listing icon. `generate.py` writes the SVGs and `render.js` renders one to a PNG. |
 | `mkdocs.yml`, `site/`, `scripts/build-site.sh` | The GitHub Pages site, built from `README.md` and `docs/user-guide/`. `site/` holds its stylesheet and the home page hero. |
 | `install-wctl.sh` | The `wctl` installer. |
 

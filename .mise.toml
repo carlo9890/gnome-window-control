@@ -38,7 +38,7 @@ dir = "{{config_root}}/cli"
 run = "cargo clippy --locked --all-targets -- -D warnings"
 
 [tasks.test]
-description = "Unit and argument-guard tests (no extension needed)"
+description = "Crate tests (no extension needed)"
 depends = ["components"]
 dir = "{{config_root}}/cli"
 run = "cargo test --locked"

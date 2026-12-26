@@ -15,6 +15,10 @@ const MATCH_KINDS = {
     class_prefix: 'class_prefix',
 };
 
+// The match kinds the D-Bus methods take. The other kinds of MATCH_KINDS stay
+// out of that interface.
+export const SELECTOR_KINDS = ['class', 'title', 'substring', 'pid'];
+
 const MATCH_KEY_NAMES = Object.keys(MATCH_KINDS).join(', ');
 
 // The match key that is a condition on the monitor the rule resolves
@@ -69,7 +73,7 @@ const PROBE_WORKAREA = { x: 0, y: 0, width: 1000, height: 1000 };
 // Shared by WaitForWindow, ActivateBy* and rules.json, so they agree on which
 // window a value names. Returns null for an unknown kind, a value that would
 // match every window (an empty substring, prefix, suffix or class prefix), or
-// a pid that is not a positive integer: get_pid() is 0 for an unknown client
+// a pid that is not a positive int32: get_pid() is 0 for an unknown client
 // pid. The window is duck-typed, which keeps this file free of gi://Meta.
 export function matchPredicate(kind, value) {
     if (value === '' && kind !== 'class' && kind !== 'title')
@@ -91,7 +95,7 @@ export function matchPredicate(kind, value) {
         if (!/^[0-9]+$/.test(value))
             return null;
         const pid = Number(value);
-        if (!Number.isSafeInteger(pid) || pid <= 0)
+        if (pid <= 0 || pid > INT32_MAX)
             return null;
         return w => w.get_pid() === pid;
     }
@@ -110,9 +114,9 @@ export function fitsMonitor(minWidth, monitorWidth) {
 // The same arithmetic as cli/src/geometry.rs, integer and truncating, so a
 // rule lands on the pixels `wctl place` and `wctl tile` would produce.
 
-// An index, a min_width and the number of a percentage are bounded to a signed
-// 32-bit integer: the type mutter takes an index as, and the bound
-// cli/src/rules.rs and cli/src/geometry.rs apply.
+// An index, a PID, a min_width and the number of a percentage are bounded to a
+// signed 32-bit integer: the type mutter takes an index as, and the bound
+// cli/src/rules.rs, cli/src/selector.rs and cli/src/geometry.rs apply.
 const INT32_MAX = 2147483647;
 
 // The largest position and the largest size of a frame request, in pixels: a

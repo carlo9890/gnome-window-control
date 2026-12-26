@@ -35,7 +35,7 @@ log_warn() {
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${RESET} $1"
+    echo -e "${RED}[ERROR]${RESET} $1" >&2
 }
 
 # The settings schema is load-bearing for enable(), so a missing compiler is a
@@ -258,7 +258,7 @@ main() {
             ;;
         *)
             log_error "Unknown command: $command"
-            usage
+            usage >&2
             exit 1
             ;;
     esac

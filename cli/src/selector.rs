@@ -247,6 +247,69 @@ mod tests {
     use crate::fail::EXIT_ERROR;
     use serde_json::Value;
 
+    /// The `match` group of the vectors that tests/check-rules-format.js reads
+    /// for the extension.
+    fn match_vectors() -> Value {
+        let vectors: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/vectors/rules-spec.json"
+        )))
+        .unwrap();
+        vectors["match"].clone()
+    }
+
+    fn selector_kinds() -> Vec<Kind> {
+        ["-c", "-t", "-s", "-p"]
+            .into_iter()
+            .filter_map(kind_for_option)
+            .collect()
+    }
+
+    fn selector_kind(case: &Value) -> Option<Kind> {
+        selector_kinds()
+            .into_iter()
+            .find(|kind| case["kind"] == kind.name())
+    }
+
+    #[test]
+    fn selector_kind_vectors() {
+        let names: Vec<&str> = selector_kinds().into_iter().map(Kind::name).collect();
+        assert_eq!(match_vectors()["selector_kinds"], serde_json::json!(names));
+    }
+
+    #[test]
+    fn selector_match_vectors() {
+        for case in match_vectors()["cases"].as_array().unwrap() {
+            let Some(kind) = selector_kind(case) else {
+                continue;
+            };
+            let name = &case["name"];
+            let value = case["value"].as_str().unwrap();
+            assert!(validate_value(kind, value).is_ok(), "{name}");
+            assert_eq!(
+                matches(&case["window"], kind, value),
+                case["matches"].as_bool().unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn refused_selector_value_vectors() {
+        let vectors = match_vectors();
+        let refused: Vec<(Kind, &Value)> = vectors["no_predicate"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|case| Some((selector_kind(case)?, case)))
+            .collect();
+        assert!(refused.len() >= 5, "the vector file looks truncated");
+        for (kind, case) in refused {
+            let value = case["value"].as_str().unwrap();
+            assert!(validate_value(kind, value).is_err(), "{}", case["name"]);
+        }
+    }
+
     // Fixture: three windows; id 3 is sticky (workspace_index -1, on all
     // workspaces).
     const WINDOWS: &str = r#"[

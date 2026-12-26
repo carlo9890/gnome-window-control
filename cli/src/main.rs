@@ -6,7 +6,7 @@
 //! one an argument-parser library models: the `<WINDOW>` slot is either a
 //! positional or an option pair (`-c kitty`) that shifts every later positional,
 //! and the help text, usage strings and error wording are a frozen contract
-//! that the live suites assert. A generated parser would have to be overridden
+//! that the tests assert. A generated parser would have to be overridden
 //! at each of those points, so there is nothing left for it to do.
 
 mod commands;
@@ -16,13 +16,14 @@ mod geometry;
 mod help;
 mod model;
 mod rules;
+mod rules_files;
 mod selector;
 mod table;
 
 use std::time::Duration;
 
 use commands::{completion, geometry as geom, query, rules as rules_cmd, state, wait, wsmon};
-use dbus::DEFAULT_TIMEOUT_SECONDS;
+use dbus::timeout_seconds;
 use fail::{Fail, Result};
 use model::Ctx;
 
@@ -116,35 +117,6 @@ fn main() {
     }
 }
 
-/// Parse a whole number of seconds for the reply timeout.
-///
-/// `wait` has its own parser: its value feeds a millisecond D-Bus argument, so
-/// it carries an overflow bound this one does not need.
-fn timeout_seconds(token: &str, source: &str) -> Result<Duration> {
-    let seconds = if geometry::is_positive_integer(token) {
-        token.parse().ok()
-    } else {
-        None
-    };
-    seconds
-        .map(Duration::from_secs)
-        .ok_or_else(|| Fail::error(format!("{source} must be a positive number of seconds")))
-}
-
-/// The reply timeout from the environment, or the default.
-///
-/// An unset or empty `WCTL_TIMEOUT` means "use the default"; anything else is
-/// parsed and a bad value is an error, one that is not UTF-8 included. Falling
-/// back to the default for a typo would leave a script silently waiting 25 s on
-/// the path where the whole point of setting it was not to.
-fn timeout_from_env() -> Result<Duration> {
-    let value = std::env::var_os("WCTL_TIMEOUT").unwrap_or_default();
-    if value.is_empty() {
-        return Ok(Duration::from_secs(DEFAULT_TIMEOUT_SECONDS));
-    }
-    timeout_seconds(&value.to_string_lossy(), "WCTL_TIMEOUT")
-}
-
 /// Take the options that must be settled before a bus connection exists, and
 /// return them with the arguments that are left.
 ///
@@ -153,7 +125,8 @@ fn timeout_from_env() -> Result<Duration> {
 /// to be stripped by each command's own parser.
 ///
 /// The FLAG is validated here, because a bad one the user typed is a usage
-/// error whatever the command. `WCTL_TIMEOUT` is not: see `reply_timeout`.
+/// error whatever the command. `WCTL_TIMEOUT` is not: see
+/// `dbus::reply_timeout`.
 fn global_options(args: &[String]) -> Result<(Option<Duration>, &[String])> {
     if args.first().map(String::as_str) == Some("--timeout") {
         let Some(value) = args.get(1) else {
@@ -162,19 +135,6 @@ fn global_options(args: &[String]) -> Result<(Option<Duration>, &[String])> {
         return Ok((Some(timeout_seconds(value, "--timeout")?), &args[2..]));
     }
     Ok((None, args))
-}
-
-/// The reply timeout for a command that opens a bus connection.
-///
-/// `Bus` calls this when it opens a connection, not before dispatch, so a
-/// stale or mistyped value cannot break a command that never opens one: the
-/// `rules` subcommands that only read or write the file, and every usage
-/// error, are reported as if the variable were unset. That
-/// matters most for `wctl completion bash`: it is run from a shell rc file,
-/// usually as `eval "$(wctl completion bash)"`, where an error would reach
-/// every new shell and install no completion at all.
-fn reply_timeout(flag: Option<Duration>) -> Result<Duration> {
-    flag.map_or_else(timeout_from_env, Ok)
 }
 
 fn run(args: &[String]) -> Result<()> {

@@ -38,11 +38,11 @@ if ! extension_reports keybindings; then
     # An extension of wctl's own version has the shortcuts, so a missing
     # capability there means their registration failed.
     if "$WCTL" version --json 2>/dev/null | jq -e '.compatible' >/dev/null 2>&1; then
-        echo -e "${RED}FAIL${RESET}: the loaded extension is current but did not register the shortcuts"
-        exit 1
+        fail "the loaded extension is current but did not register the shortcuts"
+        summary
     fi
-    echo -e "${YELLOW}SKIP${RESET}: the loaded extension does not report the keybindings capability"
-    exit 0
+    skip "the loaded extension does not report the keybindings capability"
+    summary
 fi
 
 spawn_test_window "$TEST_WINDOW_TITLE"
@@ -58,8 +58,7 @@ if [[ "$focused" != "$TEST_WINDOW_ID" ]]; then
 fi
 
 monitor=$(get_window_field .monitor_index)
-wa=$("$WCTL" workarea "$monitor" --json 2>/dev/null \
-    | jq -r '"\(.x) \(.y) \(.width) \(.height)"' || true)
+wa=$(read_workarea "$monitor")
 if [[ -z "$wa" ]]; then
     echo -e "${RED}ERROR${RESET}: cannot read the workarea of monitor '$monitor'"
     exit 1

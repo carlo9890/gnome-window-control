@@ -73,7 +73,7 @@ log_warn() {
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${RESET} $1"
+    echo -e "${RED}[ERROR]${RESET} $1" >&2
 }
 
 log_step() {
@@ -148,7 +148,7 @@ check_clean_workdir() {
     if ! git -C "$PROJECT_ROOT" diff --quiet || ! git -C "$PROJECT_ROOT" diff --cached --quiet; then
         log_error "Working directory has uncommitted changes."
         log_error "Commit or stash changes before releasing."
-        git -C "$PROJECT_ROOT" status --short
+        git -C "$PROJECT_ROOT" status --short >&2
         exit 1
     fi
     
@@ -454,8 +454,8 @@ parse_args() {
                 ;;
             *)
                 log_error "Unknown option: $1"
-                echo ""
-                usage
+                echo "" >&2
+                usage >&2
                 exit 1
                 ;;
         esac

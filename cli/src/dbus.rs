@@ -14,6 +14,7 @@ use zbus::connection::Builder;
 use zbus::{block_on, Connection, DBusError, DynamicType, OwnedVariant, Proxy};
 
 use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_NO_EXTENSION, EXIT_REFUSED, EXIT_TIMEOUT};
+use crate::geometry::is_positive_integer;
 
 pub const DEST: &str = "org.gnome.Shell";
 pub const PATH: &str = "/org/gnome/Shell/Extensions/WindowControl";
@@ -42,7 +43,49 @@ const ERROR_SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 /// main loop is wedged would hang wctl forever. 25 s, the default of gdbus and
 /// busctl, is right for a batch script and far too long for a keybinding, so
 /// `--timeout`/`WCTL_TIMEOUT` overrides it (see `main::global_options`).
-pub const DEFAULT_TIMEOUT_SECONDS: u64 = 25;
+const DEFAULT_TIMEOUT_SECONDS: u64 = 25;
+
+/// Parse a whole number of seconds for the reply timeout.
+///
+/// `wait` has its own parser: its value feeds a millisecond D-Bus argument, so
+/// it carries an overflow bound this one does not need.
+pub fn timeout_seconds(token: &str, source: &str) -> Result<Duration> {
+    let seconds = if is_positive_integer(token) {
+        token.parse().ok()
+    } else {
+        None
+    };
+    seconds
+        .map(Duration::from_secs)
+        .ok_or_else(|| Fail::error(format!("{source} must be a positive number of seconds")))
+}
+
+/// The reply timeout from the environment, or the default.
+///
+/// An unset or empty `WCTL_TIMEOUT` means "use the default"; anything else is
+/// parsed and a bad value is an error, one that is not UTF-8 included. Falling
+/// back to the default for a typo would leave a script silently waiting 25 s on
+/// the path where the whole point of setting it was not to.
+fn timeout_from_env() -> Result<Duration> {
+    let value = std::env::var_os("WCTL_TIMEOUT").unwrap_or_default();
+    if value.is_empty() {
+        return Ok(Duration::from_secs(DEFAULT_TIMEOUT_SECONDS));
+    }
+    timeout_seconds(&value.to_string_lossy(), "WCTL_TIMEOUT")
+}
+
+/// The reply timeout for a command that opens a bus connection.
+///
+/// `Bus` calls this when it opens a connection, not before dispatch, so a
+/// stale or mistyped value cannot break a command that never opens one: the
+/// `rules` subcommands that only read or write the file, and every usage
+/// error, are reported as if the variable were unset. That
+/// matters most for `wctl completion bash`: it is run from a shell rc file,
+/// usually as `eval "$(wctl completion bash)"`, where an error would reach
+/// every new shell and install no completion at all.
+fn reply_timeout(flag: Option<Duration>) -> Result<Duration> {
+    flag.map_or_else(timeout_from_env, Ok)
+}
 
 /// The name and the detail of a D-Bus error reply, or `None` for a failure
 /// that is not a reply.
@@ -260,14 +303,14 @@ impl Bus {
 
     /// The reply timeout that `--timeout` or `WCTL_TIMEOUT` sets.
     pub fn reply_timeout(&self) -> Result<Duration> {
-        crate::reply_timeout(self.timeout_flag)
+        reply_timeout(self.timeout_flag)
     }
 
     fn conn(&self) -> Result<&Connection> {
         if let Some(conn) = self.conn.get() {
             return Ok(conn);
         }
-        let conn = session_connection(crate::reply_timeout(self.timeout_flag)?)?;
+        let conn = session_connection(reply_timeout(self.timeout_flag)?)?;
         // set() cannot fail: get() above returned None and we are single threaded.
         let _ = self.conn.set(conn);
         Ok(self.conn.get().expect("connection was just stored"))
@@ -324,7 +367,7 @@ impl Bus {
     {
         // The variable does not set this bound, but a bad one is still an
         // error for every command that opens a connection.
-        crate::reply_timeout(self.timeout_flag)?;
+        reply_timeout(self.timeout_flag)?;
         let conn = session_connection(client_bound)?;
         block_on(proxy(&conn)?.call(method, body))
             .map_err(|err| map_bounded_err(err, || serves_object(&conn)))

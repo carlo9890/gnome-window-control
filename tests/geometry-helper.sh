@@ -29,11 +29,7 @@ parse_workarea_rect() {
 # Usage: read_workarea <MONITOR>
 read_workarea() {
     local raw
-    raw=$(gdbus call --session \
-        --dest org.gnome.Shell \
-        --object-path /org/gnome/Shell/Extensions/WindowControl \
-        --method org.gnome.Shell.Extensions.WindowControl.GetWorkarea \
-        "$1") || return 0
+    raw=$(call_method GetWorkarea "$1") || return 0
     parse_workarea_rect "$raw" || true
 }
 

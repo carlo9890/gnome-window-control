@@ -8,10 +8,8 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { nextWidePosition, tileRect } from './rules-format.js';
-import { SHORTCUT_GROUPS, tilePosition } from './shortcut-list.js';
+import { APPLY_RULES_KEY, SHORTCUT_GROUPS, tilePosition } from './shortcut-list.js';
 import { workareaOf } from './window-helpers.js';
-
-const APPLY_RULES_BINDING = 'apply-rules';
 
 // PER_WINDOW: mutter hands the focused window to the handler and does not call
 // it when there is none -- the flags its own window shortcuts (maximize,
@@ -41,7 +39,7 @@ export class WindowKeybindings {
         const handlers = [
             ...SHORTCUT_GROUPS[0].keys.map(([name]) =>
                 [name, WINDOW_FLAGS, (display, win) => this.tileWindow(name, win)]),
-            [APPLY_RULES_BINDING, GLOBAL_FLAGS, () => this._applyRules()],
+            [APPLY_RULES_KEY, GLOBAL_FLAGS, () => this._applyRules()],
         ];
         for (const [name, flags, handler] of handlers) {
             if (!this._add(name, settings, flags, handler)) {
