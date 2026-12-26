@@ -73,7 +73,6 @@ try {
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-placer.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
 
-    // An exported service, on a fake export: nothing here may reach a bus.
     // The rules with a record of the shown windows, which the extension starts
     // before them and stops after them. A service for the same windows takes it.
     function newRules(placer = new WindowPlacer(), Rules = WindowRules) {
@@ -98,6 +97,7 @@ try {
         });
     }
 
+    // An exported service, on a fake export: nothing here may reach a bus.
     function startService(placer = new WindowPlacer(), rules = null) {
         const shownWindows = rules?._shownWindows ?? new ShownWindows();
         const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, shownWindows,
@@ -297,6 +297,22 @@ try {
             .map(doc => [doc.id, doc.window_type, doc.window_type_name]));
         check('ListDetailed lists normal windows only, with their type',
             listed === '[[16,0,"normal"],[17,0,"normal"]]', listed);
+        service.unexport();
+        windows.length = 0;
+    }
+
+    // -- ListDetailed: has_parent -------------------------------------------------
+    //
+    // `wctl rules test` reads this key to skip the windows that the rules skip.
+
+    {
+        const app = createWindow({ id: 16, wmClass: 'P' });
+        const dialog = createWindow({ id: 17, wmClass: 'P' });
+        dialog.transientFor = app;
+        const service = startService();
+        const listed = JSON.stringify(JSON.parse(service.ListDetailed())
+            .map(doc => [doc.id, doc.has_parent]));
+        check('ListDetailed reports which window has a parent', listed === '[[16,false],[17,true]]', listed);
         service.unexport();
         windows.length = 0;
     }
