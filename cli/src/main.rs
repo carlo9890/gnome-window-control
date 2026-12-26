@@ -6,7 +6,7 @@
 //! one an argument-parser library models: the `<WINDOW>` slot is either a
 //! positional or an option pair (`-c kitty`) that shifts every later positional,
 //! and the help text, usage strings and error wording are a frozen contract
-//! that the live suites assert. A generated parser would have to be overridden
+//! that the tests assert. A generated parser would have to be overridden
 //! at each of those points, so there is nothing left for it to do.
 
 mod commands;
