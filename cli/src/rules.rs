@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-//! The rules.json document format: parsing, validation and the resolved shape
-//! of one rule.
+//! The rules.json document format: parsing, validation, the resolved shape of
+//! one rule, and which rule shadows which.
 //!
 //! This is a SECOND implementation of a grammar the extension already has in
 //! `window-control@carlo9890.github.io/rules-format.js`. That is deliberate --
@@ -25,8 +25,8 @@
 //! A change to the format changes all of these together:
 //! - `docs/specs/RULES-JSON.md`, where it alters what an implementation must do.
 //! - Here: `RULE_KEYS`, `compile_rule` and `Rule::resolve` for a rule key;
-//!   `MATCH_KEYS` and `Rule::matches_window` for a match key, and `shadows` in
-//!   `commands/rules.rs`.
+//!   `MatchKey` for a match key. The compiler then names each match that lacks
+//!   it, but not `MatchKey::ALL`.
 //! - `rules-format.js`: `RULE_KEYS` and `compileRule` for a rule key,
 //!   `MATCH_KINDS` and `matchPredicate` for a match key. `rules.js` applies a
 //!   rule key.
@@ -65,16 +65,48 @@ pub const RULE_KEYS: [&str; 7] = [
     "overlay",
 ];
 
-/// Every `match` key that is a window predicate, in the order the messages
-/// list them.
-const MATCH_KEYS: [&str; 6] = [
-    "class",
-    "title",
-    "substr",
-    "title_prefix",
-    "title_suffix",
-    "class_prefix",
-];
+/// A `match` key that is a window predicate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchKey {
+    Class,
+    Title,
+    Substr,
+    TitlePrefix,
+    TitleSuffix,
+    ClassPrefix,
+}
+
+impl MatchKey {
+    /// Every key, in the order the messages list them.
+    const ALL: [MatchKey; 6] = [
+        MatchKey::Class,
+        MatchKey::Title,
+        MatchKey::Substr,
+        MatchKey::TitlePrefix,
+        MatchKey::TitleSuffix,
+        MatchKey::ClassPrefix,
+    ];
+
+    /// The key as a rules file spells it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            MatchKey::Class => "class",
+            MatchKey::Title => "title",
+            MatchKey::Substr => "substr",
+            MatchKey::TitlePrefix => "title_prefix",
+            MatchKey::TitleSuffix => "title_suffix",
+            MatchKey::ClassPrefix => "class_prefix",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.name() == name)
+    }
+
+    fn list() -> String {
+        Self::ALL.map(Self::name).join(", ")
+    }
+}
 
 /// The `match` key that is a condition on the monitor rather than a window
 /// predicate.
@@ -126,11 +158,10 @@ pub fn is_drop_in_name(name: &str) -> bool {
 
 pub const CENTER_AXES: [&str; 3] = ["horizontal", "vertical", "both"];
 
-/// One `match` predicate: a key of `MATCH_KEYS` and the value it compares
-/// against.
+/// One `match` predicate: a key and the value it compares against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Match {
-    pub key: String,
+    pub key: MatchKey,
     pub value: String,
 }
 
@@ -158,14 +189,13 @@ impl Rule {
     /// Does every predicate hold for this window? An empty match list is
     /// impossible -- validation refuses it -- so this is never vacuously true.
     pub fn matches_window(&self, wm_class: &str, title: &str) -> bool {
-        self.matches.iter().all(|m| match m.key.as_str() {
-            "class" => wm_class == m.value,
-            "title" => title == m.value,
-            "substr" => title.contains(&m.value),
-            "title_prefix" => title.starts_with(&m.value),
-            "title_suffix" => title.ends_with(&m.value),
-            "class_prefix" => wm_class.starts_with(&m.value),
-            key => unreachable!("compile_rule refuses the match key {key}"),
+        self.matches.iter().all(|m| match m.key {
+            MatchKey::Class => wm_class == m.value,
+            MatchKey::Title => title == m.value,
+            MatchKey::Substr => title.contains(&m.value),
+            MatchKey::TitlePrefix => title.starts_with(&m.value),
+            MatchKey::TitleSuffix => title.ends_with(&m.value),
+            MatchKey::ClassPrefix => wm_class.starts_with(&m.value),
         })
     }
 
@@ -184,6 +214,86 @@ impl Rule {
             Action::Center(axis) => Some(geometry::center_rect(axis, frame, workarea)),
         }
     }
+}
+
+/// Does `earlier` match every window `later` would?
+///
+/// First match wins, so a new rule under a more general one is dead. Each of
+/// `earlier`'s predicates must be implied by one of `later`'s: an exact class
+/// or title by the same value, a substring by any title predicate whose value
+/// contains it, a prefix or suffix by a title or a like predicate that starts
+/// or ends with it, and a class prefix by a class or a class prefix that
+/// starts with it. An earlier `min_width` must be implied too: by a later one
+/// at least as large, tested against the same monitor.
+pub fn shadows(earlier: &Rule, later: &Rule) -> bool {
+    use MatchKey::{Class, ClassPrefix, Substr, Title, TitlePrefix, TitleSuffix};
+
+    let width_implied = match (earlier.min_width, later.min_width) {
+        (None, _) => true,
+        (Some(general), Some(specific)) => specific >= general && earlier.monitor == later.monitor,
+        (Some(_), None) => false,
+    };
+    width_implied
+        && earlier.matches.iter().all(|general| {
+            later
+                .matches
+                .iter()
+                .any(|specific| match (general.key, specific.key) {
+                    (Class, Class) | (Title, Title) => general.value == specific.value,
+                    (Substr, Title | Substr | TitlePrefix | TitleSuffix) => {
+                        specific.value.contains(&general.value)
+                    }
+                    (TitlePrefix, Title | TitlePrefix) | (ClassPrefix, Class | ClassPrefix) => {
+                        specific.value.starts_with(&general.value)
+                    }
+                    (TitleSuffix, Title | TitleSuffix) => specific.value.ends_with(&general.value),
+                    (Class, Title | Substr | TitlePrefix | TitleSuffix | ClassPrefix)
+                    | (Title, Class | Substr | TitlePrefix | TitleSuffix | ClassPrefix)
+                    | (Substr, Class | ClassPrefix)
+                    | (TitlePrefix, Class | Substr | TitleSuffix | ClassPrefix)
+                    | (TitleSuffix, Class | Substr | TitlePrefix | ClassPrefix)
+                    | (ClassPrefix, Title | Substr | TitlePrefix | TitleSuffix) => false,
+                })
+        })
+}
+
+/// The rules after `position` that the rule there shadows and that no other
+/// rule before them shadows, in this file or in `earlier_files`: the ones a
+/// rule inserted there turns off.
+pub fn newly_shadowed(earlier_files: &[&Rule], rules: &[Rule], position: usize) -> Vec<usize> {
+    let added = &rules[position];
+    (position + 1..rules.len())
+        .filter(|&later| {
+            shadows(added, &rules[later])
+                && !earlier_files
+                    .iter()
+                    .any(|earlier| shadows(earlier, &rules[later]))
+                && !(0..later)
+                    .any(|earlier| earlier != position && shadows(&rules[earlier], &rules[later]))
+        })
+        .collect()
+}
+
+/// Each rule that a rule of an earlier file shadows, as (earlier label, index,
+/// later label, index), with the first rule that shadows it. `files` holds the
+/// label and the rules of each file, in load order. A rule shadowed within its
+/// own file is left to `rules add`, which warns when it is written.
+pub fn cross_file_shadows<'a>(
+    files: &[(&'a str, &[Rule])],
+) -> Vec<(&'a str, usize, &'a str, usize)> {
+    let mut found = Vec::new();
+    for (position, (later_label, later_rules)) in files.iter().enumerate() {
+        for (later_index, later) in later_rules.iter().enumerate() {
+            let shadowing = files[..position].iter().find_map(|(label, rules)| {
+                let index = rules.iter().position(|earlier| shadows(earlier, later))?;
+                Some((*label, index))
+            });
+            if let Some((label, index)) = shadowing {
+                found.push((label, index, *later_label, later_index));
+            }
+        }
+    }
+    found
 }
 
 /// A `place` token as JavaScript's `String()` would render it.
@@ -291,13 +401,13 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
             );
             continue;
         }
-        if !MATCH_KEYS.contains(&key.as_str()) {
+        let Some(match_key) = MatchKey::from_name(key) else {
             return Err(format!(
                 "{label}.match.{}: unknown key (use {}, {MIN_WIDTH_KEY})",
                 sanitize(key),
-                MATCH_KEYS.join(", ")
+                MatchKey::list()
             ));
-        }
+        };
         let Some(text) = value.as_str() else {
             return Err(format!("{label}.match.{key}: must be a string"));
         };
@@ -305,14 +415,14 @@ pub fn compile_rule(rule: &Value, index: usize) -> Result<Rule, String> {
             return Err(format!("{label}.match.{key}: must not be empty"));
         }
         matches.push(Match {
-            key: key.clone(),
+            key: match_key,
             value: text.to_string(),
         });
     }
     if matches.is_empty() {
         return Err(format!(
             "{label}.match: must name at least one of {}",
-            MATCH_KEYS.join(", ")
+            MatchKey::list()
         ));
     }
 
@@ -397,6 +507,8 @@ pub fn compile_rules(document: &Value) -> Result<Vec<Rule>, String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     /// The shared vectors, read from the repository rather than restated here:
@@ -526,7 +638,7 @@ mod tests {
             };
             let rule = Rule {
                 matches: vec![Match {
-                    key: key.to_string(),
+                    key: MatchKey::from_name(key).unwrap(),
                     value: case["value"].as_str().unwrap().to_string(),
                 }],
                 min_width: None,
@@ -710,5 +822,199 @@ mod tests {
             {"match": {"class": "b"}, "tile": "nowhere"},
         ]);
         assert!(compile_rules(&document).is_err());
+    }
+
+    fn rule(key: &str, value: &str) -> Rule {
+        compile_rule(&json!({"match": {key: value}, "tile": "left"}), 0).expect("a valid rule")
+    }
+
+    /// An earlier min_width is a narrower rule unless the later one has at
+    /// least that min_width on the same monitor.
+    #[test]
+    fn shadows_follows_what_a_min_width_implies() {
+        let with = |min_width: Option<i64>, monitor: Option<i64>| {
+            let mut block = json!({"class": "kitty"});
+            if let Some(width) = min_width {
+                block["min_width"] = json!(width);
+            }
+            let mut rule = json!({"match": block, "tile": "left"});
+            if let Some(monitor) = monitor {
+                rule["monitor"] = json!(monitor);
+            }
+            compile_rule(&rule, 0).expect("a valid rule")
+        };
+        let cases = [
+            (None, None, Some(3000), None, true),
+            (Some(3000), None, None, None, false),
+            (Some(3000), None, Some(3000), None, true),
+            (Some(3000), None, Some(3840), None, true),
+            (Some(3840), None, Some(3000), None, false),
+            (Some(3000), Some(1), Some(3000), None, false),
+            (Some(3000), Some(1), Some(3000), Some(1), true),
+        ];
+        for (earlier_width, earlier_monitor, later_width, later_monitor, expected) in cases {
+            assert_eq!(
+                shadows(
+                    &with(earlier_width, earlier_monitor),
+                    &with(later_width, later_monitor)
+                ),
+                expected,
+                "{earlier_width:?} on {earlier_monitor:?} before {later_width:?} on {later_monitor:?}"
+            );
+        }
+    }
+
+    /// Each title implication `shadows` knows, then the reverse of each: there
+    /// the earlier rule is the narrower one, and a warning would be false.
+    #[test]
+    fn shadows_follows_what_a_title_predicate_implies() {
+        let cases = [
+            ("substr", "port", "title_prefix", "Report", true),
+            ("substr", "port", "title_suffix", "Report", true),
+            ("title_prefix", "Rep", "title", "Report", true),
+            ("title_prefix", "Rep", "title_prefix", "Report", true),
+            ("title_suffix", "ort", "title", "Report", true),
+            ("title_suffix", "ort", "title_suffix", "Report", true),
+            ("title_prefix", "Report", "substr", "port", false),
+            ("title_suffix", "Report", "substr", "port", false),
+            ("title", "Report", "title_prefix", "Rep", false),
+            ("title_prefix", "Report", "title_prefix", "Rep", false),
+            ("title", "Report", "title_suffix", "ort", false),
+            ("title_suffix", "Report", "title_suffix", "ort", false),
+            ("title_prefix", "Rep", "title_suffix", "Rep", false),
+            ("title_suffix", "ort", "title_prefix", "ort", false),
+        ];
+        for (earlier_key, earlier_value, later_key, later_value, expected) in cases {
+            assert_eq!(
+                shadows(
+                    &rule(earlier_key, earlier_value),
+                    &rule(later_key, later_value)
+                ),
+                expected,
+                "{earlier_key}={earlier_value} before {later_key}={later_value}"
+            );
+        }
+    }
+
+    /// The class implications, then their reverse, as for the title above.
+    #[test]
+    fn shadows_follows_what_a_class_prefix_implies() {
+        let cases = [
+            ("class_prefix", "chrome-", "class", "chrome-a-Default", true),
+            (
+                "class_prefix",
+                "chrome-",
+                "class_prefix",
+                "chrome-github",
+                true,
+            ),
+            (
+                "class",
+                "chrome-a-Default",
+                "class_prefix",
+                "chrome-",
+                false,
+            ),
+            (
+                "class_prefix",
+                "chrome-github",
+                "class_prefix",
+                "chrome-",
+                false,
+            ),
+            ("class_prefix", "chrome-", "title_prefix", "chrome-", false),
+            ("title_prefix", "chrome-", "class_prefix", "chrome-", false),
+        ];
+        for (earlier_key, earlier_value, later_key, later_value, expected) in cases {
+            assert_eq!(
+                shadows(
+                    &rule(earlier_key, earlier_value),
+                    &rule(later_key, later_value)
+                ),
+                expected,
+                "{earlier_key}={earlier_value} before {later_key}={later_value}"
+            );
+        }
+    }
+
+    fn compiled(document: Value) -> Vec<Rule> {
+        compile_rules(&document).expect("a valid document")
+    }
+
+    /// `rules add --at` names each later rule of the file that the new rule
+    /// turns off, and none that an earlier rule had turned off already.
+    #[test]
+    fn newly_shadowed_names_the_later_rules_the_inserted_rule_turns_off() {
+        let general_first = compiled(json!([
+            {"match": {"class": "kitty"}, "tile": "left"},
+            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
+            {"match": {"class": "foot"}, "tile": "right"},
+            {"match": {"class": "kitty", "title": "vim"}, "center": "both"},
+        ]));
+        assert_eq!(newly_shadowed(&[], &general_first, 0), vec![1, 3]);
+
+        // Rule 1 shadows rule 2 already, and rule 0 is narrower than rule 1.
+        let already_off = compiled(json!([
+            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
+            {"match": {"class": "kitty"}, "tile": "left"},
+            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
+        ]));
+        assert_eq!(newly_shadowed(&[], &already_off, 0), Vec::<usize>::new());
+
+        let appended = compiled(json!([
+            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
+            {"match": {"class": "kitty"}, "tile": "left"},
+        ]));
+        assert_eq!(newly_shadowed(&[], &appended, 1), Vec::<usize>::new());
+
+        // A rule of an earlier file shadows rule 1 already.
+        let earlier_file = compiled(json!([{"match": {"class": "kitty"}, "tile": "left"}]));
+        let drop_in = compiled(json!([
+            {"match": {"class": "kitty"}, "tile": "right"},
+            {"match": {"class": "kitty", "title": "vim"}, "center": "both"},
+        ]));
+        assert_eq!(
+            newly_shadowed(&[&earlier_file[0]], &drop_in, 0),
+            Vec::<usize>::new()
+        );
+    }
+
+    /// Only a rule of an earlier file counts, and only the first one that
+    /// shadows a rule is named.
+    #[test]
+    fn cross_file_shadows_names_the_first_earlier_file_rule() {
+        let files = [
+            (
+                "rules.json",
+                compiled(json!([{"match": {"class": "kitty"}, "tile": "left"}])),
+            ),
+            (
+                "rules.d/a.json",
+                compiled(json!([
+                    {"match": {"class": "kitty"}, "tile": "right"},
+                    {"match": {"class": "foot"}, "tile": "left"},
+                    {"match": {"class": "foot"}, "tile": "right"},
+                ])),
+            ),
+            (
+                "rules.d/b.json",
+                compiled(json!([
+                    {"match": {"class": "kitty"}, "tile": "center"},
+                    {"match": {"class": "foot"}, "tile": "center"},
+                    {"match": {"class": "mpv"}, "tile": "center"},
+                ])),
+            ),
+        ];
+        let files = files
+            .each_ref()
+            .map(|(label, rules)| (*label, rules.as_slice()));
+        assert_eq!(
+            cross_file_shadows(&files),
+            vec![
+                ("rules.json", 0, "rules.d/a.json", 0),
+                ("rules.json", 0, "rules.d/b.json", 0),
+                ("rules.d/a.json", 1, "rules.d/b.json", 1),
+            ]
+        );
     }
 }

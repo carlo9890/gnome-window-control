@@ -6,13 +6,13 @@
 use serde_json::Value;
 
 use crate::commands::{
-    self, cell, header, parse_json_flag, primary_monitor, take_flag, workarea_of,
+    self, cell, header, parse_json_flag, primary_monitor, print_table, take_flag, workarea_of,
 };
 use crate::fail::{Fail, Result, EXIT_NO_EXTENSION};
 use crate::geometry::Rect;
 use crate::model::{self, Ctx, Window};
 use crate::selector;
-use crate::table::sanitize;
+use crate::table::{sanitize, truncate};
 
 fn workspace_cell(window: &Window) -> String {
     let index = model::number(window, "workspace_index");
@@ -74,14 +74,14 @@ pub fn list(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     for window in &windows {
         rows.push(vec![
             model::id(window).to_string(),
-            crate::table::truncate(model::text(window, "title"), 35),
+            truncate(model::text(window, "title"), 35),
             model::text(window, "wm_class").to_string(),
             workspace_cell(window),
             model::number(window, "monitor_index").to_string(),
             mark(window, "has_focus"),
         ]);
     }
-    super::print_table(&rows);
+    print_table(&rows);
     Ok(())
 }
 
@@ -199,7 +199,7 @@ pub fn workspaces(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             mark(item, "is_active"),
         ]);
     }
-    super::print_table(&rows);
+    print_table(&rows);
     Ok(())
 }
 
@@ -227,7 +227,7 @@ pub fn monitors(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             mark(item, "is_primary"),
         ]);
     }
-    super::print_table(&rows);
+    print_table(&rows);
     Ok(())
 }
 

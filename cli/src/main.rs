@@ -16,6 +16,7 @@ mod geometry;
 mod help;
 mod model;
 mod rules;
+mod rules_files;
 mod selector;
 mod table;
 
