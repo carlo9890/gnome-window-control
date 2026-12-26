@@ -3,7 +3,7 @@
 //! Activation, focus and the window-state commands.
 
 use crate::commands::{refused, report, take_flag};
-use crate::fail::{not_found, Fail, Result, EXIT_NOT_FOUND};
+use crate::fail::{missing_argument, not_found, Fail, Result, EXIT_NOT_FOUND};
 use crate::model::{self, Ctx, Window};
 use crate::selector::{self, Kind};
 
@@ -20,25 +20,15 @@ pub fn activate(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        let what = match arg.as_str() {
-            "-t" => "a title",
-            "-s" => "a substring",
-            "-c" => "a WM class",
-            "-p" => "a PID",
-            other if other.starts_with('-') => {
-                return Err(Fail::error(format!("Unknown option: {other}")))
-            }
-            id => {
-                (kind, value) = (None, id);
-                continue;
-            }
-        };
-        let Some(argument) = args.next() else {
-            return Err(Fail::error(format!(
-                "Option {arg} requires {what} argument"
-            )));
-        };
-        (kind, value) = (selector::kind_for_option(arg), argument);
+        let option = selector::kind_for_option(arg);
+        if option.is_some() {
+            value = args.next().ok_or_else(|| missing_argument(arg))?;
+        } else if arg.starts_with('-') {
+            return Err(Fail::error(format!("Unknown option: {arg}")));
+        } else {
+            value = arg;
+        }
+        kind = option;
     }
 
     if value.is_empty() {

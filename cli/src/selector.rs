@@ -11,7 +11,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::fail::{missing_argument, Fail, Result, EXIT_NOT_FOUND};
 use crate::geometry::is_integer;
 use crate::model::{self, Ctx, Window};
 use crate::table;
@@ -113,7 +113,7 @@ pub fn parse(args: &[String]) -> Result<Selector> {
     let first = args.first().map(String::as_str).unwrap_or("");
     if let Some(kind) = kind_for_option(first) {
         let Some(value) = args.get(1) else {
-            return Err(Fail::error(format!("Option {first} requires an argument")));
+            return Err(missing_argument(first));
         };
         validate_value(kind, value)?;
         return Ok(Selector {

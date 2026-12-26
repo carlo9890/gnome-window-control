@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::commands::{
     self, primary_monitor, rect_json, take_flag, workarea_of, CLIENT_GRACE_SECONDS,
 };
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
+use crate::fail::{missing_argument, Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::geometry::{self, Rect, FRAME_LIMIT, TILE_USAGE};
 use crate::model::{self, Ctx};
 use crate::selector;
@@ -391,7 +391,7 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             "--json" => json_output = true,
             "--monitor" => {
                 let Some(value) = args.next() else {
-                    return Err(Fail::error("Option --monitor requires an argument"));
+                    return Err(missing_argument(arg));
                 };
                 monitor = Some(commands::index(value, "Monitor")?);
             }

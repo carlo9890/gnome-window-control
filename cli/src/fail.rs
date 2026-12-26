@@ -119,6 +119,10 @@ impl fmt::Display for Fail {
 
 pub type Result<T> = std::result::Result<T, Fail>;
 
+pub fn missing_argument(option: &str) -> Fail {
+    Fail::error(format!("Option {option} requires an argument"))
+}
+
 pub fn not_found(id: u64) -> Fail {
     Fail::plain(format!("Window not found: {id}")).with_code(EXIT_NOT_FOUND)
 }
