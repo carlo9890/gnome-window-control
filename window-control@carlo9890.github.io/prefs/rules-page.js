@@ -12,14 +12,14 @@ import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import { appliedMessage, dropInNames } from '../rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
-import { prependRule, checkRules, ruleSummary, rulesLabel } from './rules-check.js';
+import { prependRule, checkRules, ruleSummary } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
+import { RulesState } from './rules-state.js';
 
 const PENDING_RULE_KEY = 'pending-rule';
 const CHECK_DELAY_MS = 300;
 // An editor's save raises several events; read the file once they stop.
 const DISK_DEBOUNCE_MS = 100;
-const EXAMPLE = '[\n  { "match": { "class": "org.gnome.TextEditor" }, "tile": "left" }\n]\n';
 
 function displayPath(file) {
     const home = Gio.File.new_for_path(GLib.get_home_dir());
@@ -38,16 +38,7 @@ export class RulesEditor {
         this._dropInsFailed = false;
         this._fileWatch = new DirectoryWatch();
         this._dropInWatch = new DirectoryWatch();
-        // The text on disk, '' for no file, and the text _load put in the
-        // buffer: the two differ when the file is missing and the buffer
-        // holds EXAMPLE.
-        this._savedText = null;
-        this._loadedText = null;
-        // Whether there was no file at the last read.
-        this._missing = false;
-        this._result = { ok: false, message: '', line: null };
-        // The message of the last failed read of rules.json, or null.
-        this._readError = null;
+        this._state = new RulesState();
         this._checkId = 0;
         this._diskId = 0;
         this._diskToast = null;
@@ -71,7 +62,7 @@ export class RulesEditor {
     // this page shows it. Exact only before an edit. A rules.json that is not
     // UTF-8 counts here, though the extension decodes and loads it.
     get hasErrors() {
-        return this._readError !== null || !this._result.ok || this._dropInsFailed;
+        return this._state.hasErrors || this._dropInsFailed;
     }
 
     // Add the rule the top-bar menu made to the buffer, unsaved: now, and
@@ -88,15 +79,11 @@ export class RulesEditor {
             return;
         this._settings.set_string(PENDING_RULE_KEY, '');
         this._window.visible_page = this.page;
-        if (this._readError !== null) {
-            this._toast(`Cannot read ${RULES_FILE}: ${this._readError}`);
+        if (this._state.readError !== null) {
+            this._toast(`Cannot read ${RULES_FILE}: ${this._state.readError}`);
             return;
         }
-        // The example shown for a missing file is no text of the user's, and
-        // an empty file holds no rule.
-        const current = this._buffer.text;
-        const empty = (current === EXAMPLE && this._savedText === '') || current.trim() === '';
-        const text = prependRule(empty ? '[]' : current, rule);
+        const text = prependRule(this._state.hasNoUserRules ? '[]' : this._buffer.text, rule);
         if (text === null) {
             this._toast(`Fix the errors in ${RULES_FILE}, then add the rule again`);
             return;
@@ -251,32 +238,47 @@ export class RulesEditor {
     }
 
     _load() {
-        this._diskToast?.dismiss();
         let text;
         try {
             text = readText(this._file);
         } catch (e) {
+            this._follow(this._state.loadFailed(e.message));
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
-            this._readError = e.message;
-            // At the first load the buffer is empty and there is nothing
-            // to save: Apply must stay usable for the drop-in rules.
-            this._savedText ??= '';
-            this._loadedText ??= '';
-            this._syncButtons();
             return;
         }
-        this._readError = null;
-        this._missing = text === null;
-        this._savedText = text ?? '';
-        this._loadedText = text ?? EXAMPLE;
-        this._buffer.text = this._loadedText;
-        this._check();
+        this._follow(this._state.loaded(text));
+    }
+
+    // Do what an event of RulesState returned, then show its view.
+    _follow({ notice, bufferText }) {
+        if (notice !== 'keep')
+            this._diskToast?.dismiss();
+        if (notice === 'show')
+            this._showDiskToast();
+        if (bufferText !== null) {
+            this._buffer.text = bufferText;
+            this._check();
+        } else {
+            this._syncView();
+        }
+    }
+
+    _showDiskToast() {
+        this._diskToast = new Adw.Toast({
+            title: `${RULES_FILE} changed on disk`,
+            button_label: 'Reload',
+            timeout: 0,
+        });
+        this._diskToast.connect('button-clicked', () => this._load());
+        this._diskToast.connect('dismissed', () => {
+            this._diskToast = null;
+        });
+        this._window.add_toast(this._diskToast);
     }
 
     _save() {
-        const text = this._buffer.text;
         try {
-            writeText(this._file, text, this._savedText);
+            writeText(this._file, this._buffer.text, this._state.savedText);
         } catch (e) {
             // Changed since the page read it, which the monitor may not
             // report at all.
@@ -286,12 +288,7 @@ export class RulesEditor {
                 this._toast(`Cannot save ${RULES_FILE}: ${e.message}`);
             return;
         }
-        this._diskToast?.dismiss();
-        this._readError = null;
-        this._missing = false;
-        this._savedText = text;
-        this._loadedText = text;
-        this._syncButtons();
+        this._follow(this._state.saved());
         this._toast(`Saved ${RULES_FILE}`);
     }
 
@@ -345,46 +342,19 @@ export class RulesEditor {
 
     _onDiskChange() {
         this._loadDropIns();
-        let onDisk;
+        let text;
         try {
-            onDisk = readText(this._file);
+            text = readText(this._file);
         } catch (e) {
             this._toast(`Cannot read ${RULES_FILE}: ${e.message}`);
-            this._readError = e.message;
-            this._syncButtons();
+            this._follow(this._state.diskReadFailed(e.message));
             return;
         }
-        this._readError = null;
-        const text = onDisk ?? '';
-        const missing = onDisk === null;
-        if (text === this._savedText && missing === this._missing) {
-            this._syncButtons();
-            return;
-        }
-        if (this._buffer.text === this._loadedText) {
-            this._load();
-            return;
-        }
-        this._savedText = text;
-        this._missing = missing;
-        this._syncButtons();
-        this._diskToast?.dismiss();
-        // The file is again what the user started from.
-        if (text === this._loadedText)
-            return;
-        this._diskToast = new Adw.Toast({
-            title: `${RULES_FILE} changed on disk`,
-            button_label: 'Reload',
-            timeout: 0,
-        });
-        this._diskToast.connect('button-clicked', () => this._load());
-        this._diskToast.connect('dismissed', () => {
-            this._diskToast = null;
-        });
-        this._window.add_toast(this._diskToast);
+        this._follow(this._state.diskChanged(text));
     }
 
     _scheduleCheck() {
+        this._state.edited(this._buffer.text);
         if (this._checkId)
             GLib.source_remove(this._checkId);
         this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CHECK_DELAY_MS, () => {
@@ -392,7 +362,7 @@ export class RulesEditor {
             this._check();
             return GLib.SOURCE_REMOVE;
         });
-        this._syncButtons();
+        this._syncView();
     }
 
     _check() {
@@ -402,10 +372,11 @@ export class RulesEditor {
         }
         const [start, end] = this._buffer.get_bounds();
         this._buffer.remove_tag(this._errorTag, start, end);
-        this._result = checkRules(this._buffer.text);
-        if (!this._result.ok && this._result.line)
-            this._markLine(this._result.line);
-        this._syncButtons();
+        const result = checkRules(this._buffer.text);
+        if (!result.ok && result.line)
+            this._markLine(result.line);
+        this._state.checked(result);
+        this._syncView();
     }
 
     _markLine(line) {
@@ -416,45 +387,16 @@ export class RulesEditor {
         this._buffer.apply_tag(this._errorTag, lineStart, lineEnd);
     }
 
-    // Save takes a valid, changed text only: the extension loads no rule at
-    // all from a file with one error. Apply waits for a save only after an
-    // edit: the example shown for a missing file is no change of the user's.
-    _syncButtons() {
-        const modified = this._buffer.text !== this._savedText;
-        const edited = this._buffer.text !== this._loadedText;
-        const checked = this._checkId === 0;
-        this._saveButton.sensitive = modified && checked && this._result.ok;
-        this._revertButton.sensitive = edited;
-        this._applyButton.sensitive = !(modified && edited);
-        this._syncStatus(modified, edited);
-        this._applyRow.subtitle = modified && edited
-            ? 'Save your changes first'
-            : 'Uses the saved rules of all files';
-    }
-
-    _syncStatus(modified, edited) {
-        const error = this._readError !== null || !this._result.ok;
-        this._statusIcon.icon_name = error ? 'dialog-error-symbolic' : 'object-select-symbolic';
-        this._statusIcon.css_classes = [error ? 'error' : 'success'];
-        if (this._readError !== null) {
-            this._statusRow.title = `Cannot read ${RULES_FILE}`;
-            this._statusRow.subtitle = GLib.markup_escape_text(this._readError, -1);
-        } else if (this._result.ok) {
-            this._statusRow.title = `Valid, ${rulesLabel(this._result.count)}`;
-            this._statusRow.subtitle = this._statusSubtitle(modified, edited);
-        } else {
-            const { line, message } = this._result;
-            this._statusRow.title = line ? `Error on line ${line}` : 'Error';
-            this._statusRow.subtitle = GLib.markup_escape_text(message, -1);
-        }
-    }
-
-    _statusSubtitle(modified, edited) {
-        if (!modified)
-            return '';
-        if (this._missing && this._loadedText === EXAMPLE && !edited)
-            return `Example only. ${RULES_FILE} does not exist. Save to create it.`;
-        return 'Not saved';
+    _syncView() {
+        const { canSave, canRevert, canApply, isError, title, subtitle } = this._state.view;
+        this._saveButton.sensitive = canSave;
+        this._revertButton.sensitive = canRevert;
+        this._applyButton.sensitive = canApply;
+        this._applyRow.subtitle = canApply ? 'Uses the saved rules of all files' : 'Save your changes first';
+        this._statusIcon.icon_name = isError ? 'dialog-error-symbolic' : 'object-select-symbolic';
+        this._statusIcon.css_classes = [isError ? 'error' : 'success'];
+        this._statusRow.title = title;
+        this._statusRow.subtitle = GLib.markup_escape_text(subtitle, -1);
     }
 
     _apply() {
