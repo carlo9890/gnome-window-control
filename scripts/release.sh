@@ -189,7 +189,7 @@ check_tag_exists() {
         log_error "Git tag '$TAG' does not exist."
         log_error "Create the tag first:"
         log_error "  git tag $TAG"
-        log_error "  git push --tags"
+        log_error "  git push origin $TAG"
         exit 1
     fi
 

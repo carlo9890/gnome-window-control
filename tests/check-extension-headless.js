@@ -15,6 +15,7 @@
 // shell-only imports (ui/main.js, extensions/extension.js, gi://Shell, gi://St,
 // gi://Clutter, ui/panelMenu.js, ui/popupMenu.js, misc/config.js) are
 // pointed at stubs written next to them. Every other line is the shipped code.
+// It runs on the clock of the checks: see "the clock" below.
 //
 // Stub a Meta function only in a case that runs an older mutter's path, as the
 // below-50 min_width section does. For the current path, take the API away for
@@ -116,15 +117,157 @@ try {
     if (GLib.get_user_config_dir() !== `${SCRATCH}/config`)
         throw new Error(`the config dir is ${GLib.get_user_config_dir()}, not the scratch one`);
 
-    function sleep(ms) {
-        return new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+    function sourceAlive(id) {
+        return id !== 0 && GLib.MainContext.default().find_source_by_id(id) !== null;
+    }
+
+    // -- the clock ---------------------------------------------------------------
+    //
+    // The checks and the extension run on a clock of their own, so that a slow
+    // machine changes no result. It stands still until a check sleeps. sleep()
+    // then finishes all real work first: the file events, the file reads and the
+    // idle callbacks. Only after that it moves to the next timeout that is due,
+    // and it does both again until its own time is over. So a check waits with
+    // sleep(), never for a promise that a timeout of the extension resolves.
+
+    const realTimeoutAdd = GLib.timeout_add;
+    const NEVER_MS = 2 ** 31 - 1;
+    const STUCK_MS = 60000;            // real time: the work never ends
+    const timeouts = new Map();        // source ID -> { due, ms, callback }
+    let clockMs = 1000000;
+    let sleeping = false;
+
+    GLib.get_monotonic_time = () => clockMs * 1000;
+    // The source is a real one, so that its ID, a removal and a removal of an
+    // unknown ID behave as in GNOME Shell. Only the clock fires it.
+    GLib.timeout_add = (priority, ms, callback) => {
+        const id = realTimeoutAdd(priority, NEVER_MS, () => GLib.SOURCE_CONTINUE);
+        timeouts.set(id, { due: clockMs + ms, ms, callback });
+        return id;
+    };
+
+    function fireNextTimeout() {
+        for (const id of timeouts.keys()) {
+            if (!sourceAlive(id))
+                timeouts.delete(id);
+        }
+        // The first of those due at the same time is the oldest one.
+        const [id, timeout] = [...timeouts].reduce((a, b) => (b[1].due < a[1].due ? b : a));
+        clockMs = timeout.due;
+        let again = false;
+        try {
+            again = timeout.callback();
+        } catch (e) {
+            logError(e);
+        }
+        if (again) {
+            timeout.due = clockMs + timeout.ms;
+            return;
+        }
+        timeouts.delete(id);
+        if (sourceAlive(id))
+            GLib.source_remove(id);
+    }
+
+    // The file reads the extension started, counted below its own promises.
+    let pendingReads = 0;
+    let readEnded = () => {};
+    for (const [prototype, method] of [
+        [Gio.File.prototype, 'load_contents_async'],
+        [Gio.File.prototype, 'query_info_async'],
+        [Gio.File.prototype, 'enumerate_children_async'],
+        [Gio.FileEnumerator.prototype, 'next_files_async'],
+        [Gio.FileEnumerator.prototype, 'close_async'],
+    ]) {
+        const start = prototype[method];
+        prototype[method] = function (...args) {
+            const callback = args.pop();
+            start.call(this, ...args, (source, result) => {
+                pendingReads -= 1;
+                readEnded();
+                callback(source, result);
+            });
+            pendingReads += 1;
+        };
+    }
+
+    // Resolves when `start(resolve)` calls back, and throws when it never does.
+    async function realWork(name, start) {
+        let guard = 0;
+        try {
+            await new Promise((resolve, reject) => {
+                guard = realTimeoutAdd(GLib.PRIORITY_DEFAULT, STUCK_MS, () => {
+                    guard = 0;
+                    reject(new Error(`${name} did not end in ${STUCK_MS} ms`));
+                    return GLib.SOURCE_REMOVE;
+                });
+                start(resolve);
+            });
+        } finally {
+            if (guard)
+                GLib.source_remove(guard);
+        }
+    }
+
+    // Runs when no other source of the main loop is ready.
+    function mainLoopIdle() {
+        return realWork('the main loop', resolve => GLib.idle_add(GLib.PRIORITY_LOW * 2, () => {
             resolve();
             return GLib.SOURCE_REMOVE;
         }));
     }
 
-    function sourceAlive(id) {
-        return id !== 0 && GLib.MainContext.default().find_source_by_id(id) !== null;
+    async function realWorkDone() {
+        for (;;) {
+            await mainLoopIdle();
+            if (pendingReads === 0)
+                return;
+            await realWork('a file read', resolve => (readEnded = resolve));
+        }
+    }
+
+    // GLib reads the events of every directory monitor from one queue. So once
+    // the event of a folder made now has come, each earlier one has come too.
+    const EVENTS_DIR = `${SCRATCH}/events`;
+    GLib.mkdir_with_parents(EVENTS_DIR, 0o755);
+    const eventsMonitor = Gio.File.new_for_path(EVENTS_DIR).monitor_directory(Gio.FileMonitorFlags.NONE, null);
+    let eventsMarker = 0;
+
+    async function fileEventsDone() {
+        const marker = `${eventsMarker++}`;
+        let handlerId = 0;
+        try {
+            await realWork('a file event', resolve => {
+                handlerId = eventsMonitor.connect('changed', (_monitor, file) => {
+                    if (file.get_basename() === marker)
+                        resolve();
+                });
+                GLib.mkdir(`${EVENTS_DIR}/${marker}`, 0o755);
+            });
+        } finally {
+            eventsMonitor.disconnect(handlerId);
+        }
+    }
+
+    async function sleep(ms) {
+        let over = false;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            over = true;
+            return GLib.SOURCE_REMOVE;
+        });
+        if (sleeping)
+            throw new Error('two sleeps at the same time');
+        sleeping = true;
+        try {
+            await fileEventsDone();
+            while (!over) {
+                await realWorkDone();
+                fireNextTimeout();
+            }
+            await realWorkDone();
+        } finally {
+            sleeping = false;
+        }
     }
 
     function write(path, text) {
@@ -3286,14 +3429,17 @@ export class PopupSeparatorMenuItem {
         await sleep(200);
         check('a retype to NORMAL after the grace period moves nothing', late.moves.length === 0,
             JSON.stringify(late.moves));
-        // The main loop is blocked past the grace period, so the grace timer
-        // and the apply idle come ready together. GLib dispatches the one
-        // attached first, the grace timer, first.
+        // After a main loop that was blocked past the grace period, the grace
+        // timer and the apply idle are ready together, and GLib dispatches the
+        // one attached first, the grace timer, first. So the next timeout fires
+        // here before the idle runs: the grace timer when the match left it
+        // armed, else the one below.
         const edge = createWindow({ id: 7, wmClass: 'app', type: Meta.WindowType.MODAL_DIALOG });
         edge.map();
-        GLib.usleep(2100 * 1000);   // past LATE_IDENTITY_GRACE_MS
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2100, () => GLib.SOURCE_REMOVE);   // past LATE_IDENTITY_GRACE_MS
         edge.type = Meta.WindowType.NORMAL;
         edge.emit('notify::window-type');
+        fireNextTimeout();
         await sleep(200);
         check('a retype in the iteration the grace timer is due gets the rule',
             JSON.stringify(edge.moves) === '[[0,0,480,1080]]', JSON.stringify(edge.moves));
@@ -4293,8 +4439,7 @@ export class PopupSeparatorMenuItem {
         write(`${SCRATCH}/config/gnome-window-control/rules.json`, JSON.stringify([
             { match: { class: 'term' }, tile: 'right' },
         ]));
-        for (let waited = 0; waited < 1000 && !rules._reloadId; waited += 5)
-            await sleep(5);   // the file event, not yet the debounced reload
+        await sleep(5);   // the file event, not yet the debounced reload
         placed.moves.length = 0;
         const afterSave = invocation();
         service.ApplyRulesAsync([40], afterSave);
@@ -4305,8 +4450,7 @@ export class PopupSeparatorMenuItem {
         write(`${SCRATCH}/config/gnome-window-control/rules.json`, JSON.stringify([
             { match: { class: 'term' }, tile: 'left' },
         ]));
-        for (let waited = 0; waited < 1000 && !rules._reloadId; waited += 5)
-            await sleep(5);
+        await sleep(5);
         placed.moves.length = 0;
         service.applyRulesToAll(() => {});
         check('applyRulesToAll waits for a reload that is due', placed.moves.length === 0,
@@ -4315,8 +4459,7 @@ export class PopupSeparatorMenuItem {
         check('applyRulesToAll applies the rules as saved', JSON.stringify(placed.moves) === LEFT,
             JSON.stringify(placed.moves));
         write(`${SCRATCH}/config/gnome-window-control/rules.json`, '[]');
-        for (let waited = 0; waited < 1000 && !rules._reloadId; waited += 5)
-            await sleep(5);
+        await sleep(5);
         const pending = invocation();
         service.ApplyRulesAsync([0], pending);
         let applies = 0;
@@ -4344,9 +4487,16 @@ export class PopupSeparatorMenuItem {
             null);
         const rule = position => `[{"match":{"class":"app"},"tile":"${position}"}]`;
         const sources = rules => JSON.stringify(rules._rules.map(({ source, geometry }) => [source, geometry.position]));
+        // GLib looks for a folder that is gone on a timer of its own, which the
+        // clock of the checks does not drive.
         const settled = async (rules, expected) => {
-            for (let i = 0; i < 60 && sources(rules) !== expected; i++)
+            for (let i = 0; i < STUCK_MS / 50 && sources(rules) !== expected; i++) {
+                await realWork('a pause', resolve => realTimeoutAdd(GLib.PRIORITY_DEFAULT, 50, () => {
+                    resolve();
+                    return GLib.SOURCE_REMOVE;
+                }));
                 await sleep(100);
+            }
             return sources(rules) === expected;
         };
         write(`${configDir}/rules.json`, rule('left'));
@@ -4460,7 +4610,9 @@ export class PopupSeparatorMenuItem {
         // gets its mode back before the check, so a failure costs no later case.
         GLib.chmod(dropIns, 0);
         rules._load();
-        const unlistableFailed = await new Promise(resolve => rules.whenLoaded(() => resolve(rules.failedFiles)));
+        let unlistableFailed = null;
+        rules.whenLoaded(() => (unlistableFailed = rules.failedFiles));
+        await sleep(300);
         GLib.chmod(dropIns, 0o755);
         check('rules.d: a folder that cannot be listed is a failed file',
             JSON.stringify(unlistableFailed) === '["rules.json","rules.d"]', JSON.stringify(unlistableFailed));
@@ -4513,6 +4665,19 @@ export class PopupSeparatorMenuItem {
         check('rules.d: a cancelled load changes nothing', loadLines.length === 1, JSON.stringify(loadLines));
         check('rules.d: whenLoaded waits for the drop-ins too',
             landed === '["rules.d/b.json#0","rules.d/b.json#1","rules.d/g.json#0"]', `${landed}`);
+
+        // A file saved while the read of an earlier save is in flight: ApplyRules
+        // must wait for its reload too, or it applies the older rules.
+        rules._load();
+        rules._scheduleReload();
+        let bothLanded = false;
+        rules.whenLoaded(() => (bothLanded = true));
+        await sleep(50);
+        check('whenLoaded waits for a reload that is due when a read ends',
+            !rules._loading && sourceAlive(rules._reloadId) && !bothLanded,
+            `loading ${rules._loading}, reload ${rules._reloadId}, answered ${bothLanded}`);
+        await sleep(200);
+        check('whenLoaded answers once that reload has landed', bothLanded);
 
         const syncOverlays = rules._syncOverlays;
         rules._syncOverlays = () => {
