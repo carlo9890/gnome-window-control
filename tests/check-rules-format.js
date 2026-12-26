@@ -14,9 +14,8 @@
 //
 //     env -u GI_TYPELIB_PATH gjs -m tests/check-rules-format.js
 //
-// cli/src/rules.rs reads every group too, except two: the `pid` match cases
-// (rules.json has no `pid` key) and `match.no_predicate` (the CLI builds no
-// predicate from a bare kind).
+// cli/src/rules.rs and cli/src/selector.rs read every group too, except the
+// `match.no_predicate` cases of a kind the wctl selector does not take.
 //
 // Exits 0 when every vector passes, 1 when any fails.
 
@@ -28,7 +27,7 @@ const format = await import(
     GLib.filename_to_uri(`${ROOT}/window-control@carlo9890.github.io/rules-format.js`, null));
 const {
     compileRules, resolvePlaceRect, tileRect, centerRect, matchPredicate, fitsMonitor, nextWidePosition,
-    isDropInName, dropInNames, TILE_CELLS, FRAME_LIMIT,
+    isDropInName, dropInNames, TILE_CELLS, FRAME_LIMIT, SELECTOR_KINDS,
 } = format;
 
 const [, bytes] = GLib.file_get_contents(`${ROOT}/tests/vectors/rules-spec.json`);
@@ -185,6 +184,10 @@ for (const vector of VECTORS.match.cases) {
     check(`match: ${vector.name}`, actual === vector.matches,
         `expected ${vector.matches}, got ${actual}`);
 }
+
+check('selector kinds: SELECTOR_KINDS are the kinds of the vectors',
+    JSON.stringify(SELECTOR_KINDS) === JSON.stringify(VECTORS.match.selector_kinds),
+    `expected ${VECTORS.match.selector_kinds}, got ${SELECTOR_KINDS}`);
 
 for (const vector of VECTORS.match.no_predicate) {
     check(`match rejected: ${vector.name}`,

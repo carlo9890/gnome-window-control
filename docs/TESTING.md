@@ -74,8 +74,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
 - Put a test that proves an argument is refused before any D-Bus call in
   `cli/tests/cli.rs`: it runs the binary against a bus that does not exist.
 - Read every group of `tests/vectors/rules-spec.json` from both sides,
-  `tests/check-rules-format.js` and `cli/src/rules.rs`, and give a new group a
-  reader on each side in the same commit.
+  `tests/check-rules-format.js` and the unit tests of the crate, and give a new
+  group a reader on each side in the same commit.
 - Add a case to `tests/check-extension-headless.js` for extension logic a fake
   window can drive. Each section opens with a comment that says what it pins.
 - Reuse the assertions and the window scaffolding of `tests/test-helper.sh`, and

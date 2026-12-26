@@ -509,9 +509,8 @@ mod tests {
     }
 
     /// The match vectors, against `Rule::matches_window`. `pid` is not a
-    /// rules.json key, so every kind but that one reaches this.
-    /// `match.no_predicate` is read by tests/check-rules-format.js only: the
-    /// CLI builds no predicate from a bare kind.
+    /// rules.json key, so every kind but that one reaches this. The tests in
+    /// `selector.rs` read `match.no_predicate` and the kinds of the selector.
     #[test]
     fn match_vectors() {
         let vectors = vectors();
