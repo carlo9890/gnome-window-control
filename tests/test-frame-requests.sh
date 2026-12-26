@@ -87,8 +87,8 @@ echo "========================================"
 require_extension
 
 if [[ -z "${WAYLAND_DISPLAY:-}" ]] || ! command -v python3 >/dev/null; then
-    echo -e "${YELLOW}SKIP${RESET}: the test client needs WAYLAND_DISPLAY and python3"
-    exit 0
+    skip "the test client needs WAYLAND_DISPLAY and python3"
+    summary
 fi
 
 MONITORS=$("$WCTL" monitors --json | jq length)
