@@ -388,9 +388,7 @@ export class WindowControlService {
         this._namedErrorCall(invocation, 'Move', () => {
             _checkPosition('Move', x, y);
             const win = this._geometryTarget(windowId, 'Move');
-            const { width, height } = win.get_frame_rect();
-            this._placer.place(win, () => this._placer.move(win, x, y),
-                this._placer.targetMonitor(win, { x, y, width, height }), 'position');
+            this._placer.requestPosition(win, x, y);
             console.debug(`[Window Control] Move(${windowId}) -> ok`);
         });
     }
@@ -404,22 +402,20 @@ export class WindowControlService {
         this._namedErrorCall(invocation, 'Resize', () => {
             _checkSize('Resize', width, height);
             const win = this._geometryTarget(windowId, 'Resize');
-            this._placer.place(win, () => this._placer.resize(win, width, height), null, 'size');
+            this._placer.requestSize(win, width, height);
             console.debug(`[Window Control] Resize(${windowId}) -> ok`);
         });
     }
 
     // One request for both, so mutter applies them together, as the program's
-    // request (see WindowPlacer.moveResizeFrame).
+    // request (see WindowPlacer).
     MoveResizeAsync([windowId, x, y, width, height], invocation) {
         console.debug(`[Window Control] MoveResize(${windowId}, ${x}, ${y}, ${width}, ${height}) called`);
         this._namedErrorCall(invocation, 'MoveResize', () => {
             _checkPosition('MoveResize', x, y);
             _checkSize('MoveResize', width, height);
             const win = this._geometryTarget(windowId, 'MoveResize');
-            const rect = { x, y, width, height };
-            this._placer.place(win, () => this._placer.moveResizeFrame(win, rect),
-                this._placer.targetMonitor(win, rect));
+            this._placer.requestFrame(win, { x, y, width, height });
             console.debug(`[Window Control] MoveResize(${windowId}) -> ok`);
         });
     }

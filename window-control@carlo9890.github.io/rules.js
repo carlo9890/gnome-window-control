@@ -413,32 +413,18 @@ export class WindowRules {
         // A maximized window is restored first (see WindowPlacer); the frame
         // resolves once that has landed, against the window as it is then.
         const monitor = rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win);
-        this._placer.place(win, () => this._placeFrame(win, rule, monitor), monitor);
+        this._placer.requestResolvedFrame(win, monitor, answered => this._frameOf(win, rule, monitor, answered),
+            { keepsSize: rule.geometry.kind === 'center' });
     }
 
-    // The placer calls this after the restore of a maximized window, or after
-    // its longest wait for that. `lastTry`: a center has waited again since.
-    _placeFrame(win, rule, monitor, lastTry = false) {
-        // A center keeps the size of the window, and an unrestored one has
-        // its maximized size.
-        if (rule.geometry.kind === 'center' && this._placer.isUnrestored(win)) {
-            if (lastTry)
-                logRule(rule, win, 'the window does not answer, center skipped');
-            else
-                this._placer.placeOnceAnswered(win, () => this._placeFrame(win, rule, monitor, true), monitor);
-            return;
+    _frameOf(win, rule, monitor, answered) {
+        if (!answered) {
+            logRule(rule, win, 'the window does not answer, center skipped');
+            return null;
         }
-        // Mutter can restore a window to the monitor it was on before, and a
-        // center on one axis keeps the other coordinate.
-        if (win.get_monitor() !== monitor)
-            this._placer.moveToMonitor(win, monitor);
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
-        if (!target) {
-            logRule(rule, win, 'resolves to nothing on this workarea, skipped');
-            return;
-        }
-        this._placer.moveResizeFrame(win, target);
-        logRule(rule, win, `${rule.geometry.kind} applied`);
+        logRule(rule, win, target ? `${rule.geometry.kind} applied` : 'resolves to nothing on this workarea, skipped');
+        return target;
     }
 
     _resolve(geometry, win, workarea) {

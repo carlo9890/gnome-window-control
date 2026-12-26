@@ -111,7 +111,7 @@ class HeldRequests {
 // window holds its pending requests in one place, and the newest position and
 // the newest size asked for win (see HeldRequests).
 // MoveToMonitor and a rule's `monitor` go through moveToMonitor. A frame on
-// another monitor goes there by itself (moveResizeFrame).
+// another monitor goes there by itself (_moveResizeFrame).
 //
 // A maximized window is restored first. On Wayland a restore and a new size
 // both land only when the window's client answers, and mutter then applies the
@@ -135,12 +135,51 @@ export class WindowPlacer {
         this._sources = new SourceSet();
     }
 
+    // The position alone. It goes to the monitor the frame overlaps most there.
+    requestPosition(win, x, y) {
+        const { width, height } = win.get_frame_rect();
+        this._place(win, () => this._move(win, x, y), this._targetMonitor(win, { x, y, width, height }), 'position');
+    }
+
+    // The size alone. It keeps the position the frame has when it runs.
+    requestSize(win, width, height) {
+        this._place(win, () => this._resize(win, width, height), null, 'size');
+    }
+
+    // The position and the size, which mutter applies together.
+    requestFrame(win, rect) {
+        this._place(win, () => this._moveResizeFrame(win, rect), this._targetMonitor(win, rect));
+    }
+
+    // A frame on `monitor` that depends on the window as it is once it has
+    // answered: `resolve(true)` returns it then, or null for no request. With
+    // `keepsSize`, a window that is still at its maximized size gets one more
+    // wait, and `resolve(false)` says that it did not answer in that one.
+    requestResolvedFrame(win, monitor, resolve, { keepsSize = false } = {}) {
+        const run = isLastTry => {
+            const answered = !keepsSize || !this._isUnrestored(win);
+            if (!answered && !isLastTry) {
+                this._change(win, () => {});
+                this._place(win, () => run(true), monitor);
+                return;
+            }
+            // Mutter can restore a window to the monitor it was on before, and a
+            // center on one axis keeps the other coordinate.
+            if (answered && win.get_monitor() !== monitor)
+                this.moveToMonitor(win, monitor);
+            const rect = resolve(answered);
+            if (rect)
+                this._moveResizeFrame(win, rect);
+        };
+        this._place(win, () => run(false), monitor);
+    }
+
     // Run `request()` now, or once the window has answered its restore or a
     // new size. `monitor` is the monitor the request puts the window on, null
     // for a size. `sets` is what the request sets: 'frame' for the position
     // and the size, else 'position' or 'size' (see HeldRequests). A request
     // for a monitor that is gone is dropped: its coordinates are on no monitor.
-    place(win, request, monitor = this.monitorOf(win), sets = 'frame') {
+    _place(win, request, monitor, sets = 'frame') {
         if (monitor !== null && !monitorExists(monitor))
             return;
         if (monitor !== null && monitor !== global.display.get_primary_monitor())
@@ -158,12 +197,12 @@ export class WindowPlacer {
         const flags = maximizeFlags(win);
         if (held.moveToMonitor !== null)
             this.moveToMonitor(win, held.moveToMonitor);
-        // place() holds a request only for a window it restores, so a maximize,
+        // _place() holds a request only for a window it restores, so a maximize,
         // a tile or a fullscreen the window has now is newer than the rest. It
         // is no newer place for the window than the monitor above.
         if (!win.is_fullscreen() && flags === 0) {
             for (const { sets, request, monitor } of held.inRunOrder())
-                this.place(win, request, monitor, sets);
+                this._place(win, request, monitor, sets);
         } else if (held.moveToMonitor === null && held.inRunOrder().some(({ monitor }) => monitor !== null)) {
             // The request that names the monitor does not run.
             held.monitor = null;
@@ -308,8 +347,8 @@ export class WindowPlacer {
     // preferred monitor, the one it puts the window back on after a monitor
     // change. So a frame on another monitor goes there with move_to_monitor()
     // first, which is a program request too.
-    moveResizeFrame(win, rect) {
-        const monitor = this.targetMonitor(win, rect);
+    _moveResizeFrame(win, rect) {
+        const monitor = this._targetMonitor(win, rect);
         if (monitor !== win.get_monitor())
             win.move_to_monitor(monitor);
         this._change(win, () => win.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height),
@@ -318,11 +357,11 @@ export class WindowPlacer {
 
     // As the user, so the window can go partly off the screen. The size stays,
     // so mutter moves the window at once.
-    move(win, x, y) {
+    _move(win, x, y) {
         win.move_frame(true, x, y);
     }
 
-    resize(win, width, height) {
+    _resize(win, width, height) {
         const { x, y } = win.get_frame_rect();
         this._change(win, () => win.move_resize_frame(true, x, y, width, height),
             { target: { x, y, width, height } });
@@ -480,7 +519,7 @@ export class WindowPlacer {
     _endAnswerWait(win, unanswered) {
         const { held } = this._answers.get(win);
         this._dropAnswer(win);
-        if (!this.isUnrestored(win))
+        if (!this._isUnrestored(win))
             this._maximizedFrames.delete(win);
         const last = this._lastFrames.get(win);
         if (last)
@@ -528,7 +567,7 @@ export class WindowPlacer {
     // The monitor a frame at `rect` puts the window on: the one the rectangle
     // overlaps most. For a rectangle on no monitor, mutter names the primary
     // one, so the window's own monitor counts then.
-    targetMonitor(win, { x, y, width, height }) {
+    _targetMonitor(win, { x, y, width, height }) {
         const monitor = global.display.get_monitor_index_for_rect(
             new Mtk.Rectangle({ x, y, width, height }));
         const m = global.display.get_monitor_geometry(monitor);
@@ -538,16 +577,9 @@ export class WindowPlacer {
 
     // Whether the window still has its maximized frame after the longest wait
     // for its restore.
-    isUnrestored(win) {
+    _isUnrestored(win) {
         const maximizedFrame = this._maximizedFrames.get(win);
         return maximizedFrame !== undefined && sameRect(win.get_frame_rect(), maximizedFrame);
-    }
-
-    // Hold `request` for an unrestored window until its answer comes, at most
-    // ANSWER_WAIT_MS more. Newer requests join it or replace it, as in place().
-    placeOnceAnswered(win, request, monitor) {
-        this._change(win, () => {});
-        this.place(win, request, monitor);
     }
 
     // Drop every pending request, without running it.

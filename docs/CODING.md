@@ -39,10 +39,9 @@ the headers of both scripts say.
   practice "Avoid Spaghetti Cleanup".
 - Change the frame, monitor, workspace, maximize or fullscreen state of a shown
   window only through `WindowPlacer` in `window-placer.js`, never through
-  `Meta.Window`. Make a frame request inside its `place`, with the target
-  monitor as the third argument when the request can change monitor. Read the
-  window's monitor from its `monitorOf`: `get_monitor()` follows only when the
-  window has answered.
+  `Meta.Window`. Ask for a frame with its `request…` methods. Read the window's
+  monitor from its `monitorOf`: `get_monitor()` follows only when the window has
+  answered.
 - Call no `eval()` or `Function()`, and start no process (`GLib.spawn*`,
   `Gio.Subprocess`, `Util.spawn*`, a `Gio.AppInfo` launch or any other way).
   Do the work in-process through Meta and Gio; work that needs a process goes

@@ -3252,7 +3252,7 @@ try {
         await sleep(200);
         moving.answersLate = true;
         moving.moves.length = 0;
-        placer.resize(moving, 640, 480);
+        placer.requestSize(moving, 640, 480);
         placer.moveToMonitor(moving, 1);
         rules.applyRules(moving);
         moving.answer();
@@ -3495,8 +3495,8 @@ try {
         check('a newer move to another monitor drops a held workspace', moves(back) === undefined &&
             placer._lateWorkspaces.size === 1, `${moves(back)}, ${placer._lateWorkspaces.size}`);
         const notSent = onSecondary(134, true);
-        placer.resize(notSent, 640, 480);
-        placer.place(notSent, () => {}, 0);
+        placer.requestSize(notSent, 640, 480);
+        placer._place(notSent, () => {}, 0);
         placer.changeWorkspace(notSent, 0, false);
         notSent.maximizeFlags = Meta.MaximizeFlags.BOTH;
         notSent.emit('size-changed');
@@ -3543,7 +3543,7 @@ try {
         const caller = startService(placer);
         const called = onSecondary(126, true);
         check('MoveToWorkspace refuses a window that stays on a secondary monitor', !caller.MoveToWorkspace(126, 0));
-        placer.resize(called, 640, 480);
+        placer.requestSize(called, 640, 480);
         caller.MoveToMonitor(126, 0);
         const accepted = caller.MoveToWorkspace(126, 0);
         const before = moves(called);
@@ -3666,7 +3666,7 @@ try {
 
         const movedLater = applyTo(135, '"center":"both"');
         await sleep(1200);
-        placer.place(movedLater, () => placer.move(movedLater, 300, 200), 0, 'position');
+        placer.requestPosition(movedLater, 300, 200);
         restore(movedLater);
         await sleep(50);
         check('a move made while a center waits is the last to run', moves(movedLater).endsWith(',[300,200]]'),
