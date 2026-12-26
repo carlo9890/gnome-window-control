@@ -16,7 +16,6 @@
 source "$(dirname "$0")/test-helper.sh"
 source "$(dirname "$0")/geometry-helper.sh"
 
-UUID="window-control@carlo9890.github.io"
 PREFS_SERVICE=/usr/share/gnome-shell/org.gnome.Shell.Extensions
 A11Y_CONFIG=/usr/share/defaults/at-spi2/accessibility.conf
 
@@ -102,11 +101,6 @@ focus() {
     done
     echo -e "${RED}ERROR${RESET}: the focus does not reach '$1'"
     exit 1
-}
-
-shell_extensions() {
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-        --method "org.gnome.Shell.Extensions.$1" "$UUID" >/dev/null
 }
 
 # The extension reads the compiled schema when it starts.

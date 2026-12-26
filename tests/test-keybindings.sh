@@ -58,8 +58,7 @@ if [[ "$focused" != "$TEST_WINDOW_ID" ]]; then
 fi
 
 monitor=$(get_window_field .monitor_index)
-wa=$("$WCTL" workarea "$monitor" --json 2>/dev/null \
-    | jq -r '"\(.x) \(.y) \(.width) \(.height)"' || true)
+wa=$(read_workarea "$monitor")
 if [[ -z "$wa" ]]; then
     echo -e "${RED}ERROR${RESET}: cannot read the workarea of monitor '$monitor'"
     exit 1

@@ -252,15 +252,37 @@ assert_window_field_within() {
 }
 
 # ============================================================================
+# D-Bus calls
+# ============================================================================
+
+UUID="window-control@carlo9890.github.io"
+
+# Call a method of the extension and print its reply.
+# Usage: call_method <METHOD> [ARGUMENT...]
+call_method() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Extensions/WindowControl \
+        --method "org.gnome.Shell.Extensions.WindowControl.$1" "${@:2}"
+}
+
+# Usage: shell_extensions <EnableExtension|DisableExtension>
+shell_extensions() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+        --method "org.gnome.Shell.Extensions.$1" "$UUID" >/dev/null
+}
+
+# Usage: set_overview_active <true|false>
+set_overview_active() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+        --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null
+}
+
+# ============================================================================
 # Extension status check
 # ============================================================================
 
 # Exits the suite as skipped when the extension is not running.
 require_extension() {
-    if ! gdbus call --session \
-        --dest org.gnome.Shell \
-        --object-path /org/gnome/Shell/Extensions/WindowControl \
-        --method org.gnome.Shell.Extensions.WindowControl.GetFocused >/dev/null 2>&1; then
+    if ! call_method GetFocused >/dev/null 2>&1; then
         echo -e "${YELLOW}SKIP${RESET}: Window Control extension is not running"
         echo "Enable the extension in the session under test (docs/RUNNING.md)"
         exit 0

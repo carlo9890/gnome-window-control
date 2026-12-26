@@ -75,14 +75,11 @@ assert_tiles_stick "a window with its own title bar" wctl-test-gtk env GDK_BACKE
 echo ""
 echo "--- A window that opens while GNOME Shell draws no window ---"
 # The overview hides the windows as the lock screen does.
-show_overview() {
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-        --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null
-    wait_for_change
-}
-show_overview true
+set_overview_active true
+wait_for_change
 assert_tiles_stick "a window behind the overview" wctl-test-overview env GDK_BACKEND=x11 gjs -m "$GTK_CLIENT"
-show_overview false
+set_overview_active false
+wait_for_change
 
 echo ""
 echo "--- A window minimized before any wctl call saw it ---"
@@ -171,8 +168,7 @@ assert_exit_code 0 "$WCTL_EXIT_CODE" "wctl focus takes it right after the parent
 if command -v wmctrl >/dev/null; then
     # Loaded again, the extension has not seen the window shown.
     for method in DisableExtension EnableExtension; do
-        gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-            --method "org.gnome.Shell.Extensions.$method" window-control@carlo9890.github.io >/dev/null
+        shell_extensions "$method"
         wait_for_change
         [[ "$method" == EnableExtension ]] || wmctrl -k on
     done

@@ -37,10 +37,7 @@ close_clients() {
 # Wait until the test window has answered everything asked of it. A frame that
 # never settles fails the assertion after it, not the whole suite.
 settle() {
-    gdbus call --session --dest org.gnome.Shell \
-        --object-path /org/gnome/Shell/Extensions/WindowControl \
-        --method org.gnome.Shell.Extensions.WindowControl.WaitForGeometry \
-        "$TEST_WINDOW_ID" 300 8000 >/dev/null 2>&1 || true
+    call_method WaitForGeometry "$TEST_WINDOW_ID" 300 8000 >/dev/null 2>&1 || true
 }
 
 # Put the test window on the first monitor at 200,150 with 900x600, in no
