@@ -2489,6 +2489,11 @@ try {
             check('a dialog gets neither a rule nor a tile',
                 addRule?.sensitive === false && tileItem?.sensitive === false);
             target.type = Meta.WindowType.NORMAL;
+            target.transientFor = createWindow({ id: 199, wmClass: 'parent' });
+            shown().menu.open();
+            check('a window with a parent gets a tile and no rule',
+                addRule?.sensitive === false && tileItem?.sensitive === true);
+            target.transientFor = null;
             target.wmClass = null;
             shown().menu.open();
             check('a window without a WM class gets no rule', addRule?.sensitive === false);
@@ -2735,6 +2740,47 @@ try {
         check('WindowRules.disable() leaves no grace timer', !sourceAlive(graceId), `source ${graceId}`);
         check('WindowRules.disable() removes no source twice', unknownSourceRemovals(linesBeforeDisable) === 0,
             `${unknownSourceRemovals(linesBeforeDisable)} removal(s)`);
+    }
+
+    // -- WindowRules: a window that belongs to another window ------------------------
+    //
+    // A Wayland client can give a dialog a parent and leave its type at NORMAL. The
+    // rule for the app must not stretch it over the app: not before the first frame,
+    // not once it is shown, and not when the rules are applied again.
+
+    {
+        windows.length = 0;
+        const rules = newRules();
+        rules.enable();
+        await sleep(300);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"ide"},"tile":"left","overlay":true}]' }]);
+        const main = createWindow({ id: 120, wmClass: 'ide' });
+        const dialog = createWindow({ id: 121, wmClass: 'ide' });
+        dialog.transientFor = main;
+        const config = () => ({
+            get_is_initial: () => true,
+            set_position(x, y) { this.position = [x, y]; },
+            set_size(width, height) { this.size = [width, height]; },
+        });
+        const [mainConfig, dialogConfig] = [config(), config()];
+        rules._preplace(main, mainConfig);
+        rules._preplace(dialog, dialogConfig);
+        check('the main window gets the head start', JSON.stringify(mainConfig.size) === '[480,1080]',
+            JSON.stringify(mainConfig.size));
+        check('a window with a parent gets no head start',
+            dialogConfig.position === undefined && dialogConfig.size === undefined, JSON.stringify(dialogConfig.size));
+        main.map();
+        dialog.map();
+        await sleep(200);
+        check('the main window gets its rule', JSON.stringify(main.moves) === '[[0,0,480,1080]]' && rules.isOverlay(main),
+            JSON.stringify(main.moves));
+        check('a window with a parent gets no rule', dialog.moves.length === 0 && !rules.isOverlay(dialog),
+            JSON.stringify(dialog.moves));
+        await sleep(2200);   // past LATE_IDENTITY_GRACE_MS
+        check('applying the rules again skips a window with a parent',
+            rules.applyRules(dialog) === 0 && dialog.moves.length === 0, JSON.stringify(dialog.moves));
+        rules.disable();
+        windows.length = 0;
     }
 
     // -- WindowRules: the place-new-windows switch ---------------------------------

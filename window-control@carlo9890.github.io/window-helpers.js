@@ -67,6 +67,13 @@ export function mayBeVisible(win) {
         win.located_on_workspace(global.workspace_manager.get_active_workspace());
 }
 
+// Whether the rules apply to the window. One that belongs to another window is a
+// dialog in fact: a client on Wayland can give it a parent and leave its type at
+// NORMAL, and the rule for the app would stretch it over the app.
+export function takesRules(win) {
+    return win.get_window_type() === Meta.WindowType.NORMAL && win.get_transient_for() === null;
+}
+
 // The workarea a window's geometry resolves against: the workspace the window
 // is on (a window on all workspaces has none, so the active one then) and the
 // given monitor, the window's own by default.

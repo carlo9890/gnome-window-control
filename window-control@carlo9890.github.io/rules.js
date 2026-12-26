@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import { SourceSet } from './source-set.js';
-import { maximizeFlags, monitorExists, workareaOf } from './window-helpers.js';
+import { maximizeFlags, monitorExists, takesRules, workareaOf } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
 // shown, so a shown window that matched nothing yet stays under evaluation this
@@ -352,8 +352,7 @@ export class WindowRules {
     }
 
     _winningRule(win, headStart = null) {
-        return win.get_window_type() === Meta.WindowType.NORMAL
-            ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
+        return takesRules(win) ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
     }
 
     // Put the rule's frame into the window's initial configuration: mutter
@@ -370,15 +369,12 @@ export class WindowRules {
         // decorations then comes out larger by its title bar.
         if (!config.get_is_initial() ||
             win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
-            win.get_window_type() !== Meta.WindowType.NORMAL ||
-            win.is_fullscreen() || maximizeFlags(win) !== 0)
+            !takesRules(win) || win.is_fullscreen() || maximizeFlags(win) !== 0)
             return;
         // Without a monitor in the rule, the one mutter's own placement
-        // would pick: a window with a parent goes over that parent, any
-        // other window under the pointer. The window has no position to
-        // derive one from yet.
-        const predicted = win.get_transient_for()?.get_monitor() ??
-            global.display.get_current_monitor();
+        // would pick: the monitor of the pointer. The window has no position
+        // to derive one from yet.
+        const predicted = global.display.get_current_monitor();
         const rule = this._matchingRule(win, predicted);
         if (!rule?.geometry || rule.geometry.kind === 'center')
             return;
@@ -398,7 +394,7 @@ export class WindowRules {
         const entry = this._tracked.get(win);
         if (!entry.mapped || entry.applyId)
             return;
-        // A shown window that is not NORMAL matches nothing, so it gets the
+        // A shown window that takes no rule matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it
         // still gets the rule, and one after it cannot move the window.
         const rule = this._winningRule(win, entry.headStart);

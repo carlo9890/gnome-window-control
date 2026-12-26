@@ -12,6 +12,7 @@ import { WindowRules } from './rules.js';
 import { WindowKeybindings, tileable } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
 import { ShownWindows } from './shown-windows.js';
+import { takesRules } from './window-helpers.js';
 import { WindowPlacer } from './window-placer.js';
 import { appliedMessage, windowRuleText } from './rules-format.js';
 
@@ -159,11 +160,10 @@ export default class WindowControlExtension extends Extension {
     }
 
     // A rule that puts `win` where it is now, or null when no rule can match
-    // it (a rule matches a NORMAL window by its WM class) or `win` is
-    // fullscreen: a place rule cannot make a window fullscreen.
+    // it or `win` is fullscreen: a place rule cannot make a window fullscreen.
     _ruleFor(win) {
         const wmClass = win?.get_wm_class();
-        if (!wmClass || win.get_window_type() !== Meta.WindowType.NORMAL || this._placer.isFullscreen(win) ||
+        if (!wmClass || !takesRules(win) || this._placer.isFullscreen(win) ||
             !this._settings.settings_schema.has_key(PENDING_RULE_KEY))
             return null;
         return windowRuleText(wmClass, win.get_frame_rect());

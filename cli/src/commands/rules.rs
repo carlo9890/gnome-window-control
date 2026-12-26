@@ -802,12 +802,15 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         Vec::new()
     };
 
+    let has_parent = model::flag(&window, "has_parent");
+
     // Every rule that matches, in load order. The first wins; the rest are
     // shadowed, which is the case this command exists to name. A min_width is
     // tested against the monitor the rule resolves against: its own, else the
     // one the window is on.
     let matching: Vec<&(&str, usize, &rules::Rule)> = rules
         .iter()
+        .filter(|_| !has_parent)
         .filter(|(_, _, rule)| {
             let monitor = rule.monitor.unwrap_or(window_monitor);
             let width = monitor_widths
@@ -855,7 +858,9 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             "workarea": workarea.map(rect_json),
             "target": target.map(rect_json),
         });
-        if workarea.is_none() {
+        if has_parent {
+            report["skipped"] = serde_json::json!(SKIPPED_HAS_PARENT);
+        } else if workarea.is_none() {
             report["skipped"] = serde_json::json!(SKIPPED_NO_SUCH_MONITOR);
         } else if fullscreen {
             report["skipped"] = serde_json::json!(SKIPPED_FULLSCREEN);
@@ -887,6 +892,11 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             None => println!("No rules file at {}", path.display()),
             Some(_) => println!("{}: no rules", path.display()),
         }
+        return Ok(());
+    }
+
+    if has_parent {
+        println!("No rule applies to a window that belongs to another window, such as a dialog");
         return Ok(());
     }
 
@@ -1133,6 +1143,7 @@ fn applied_line(id: u64, applied: u32) -> String {
 
 const SKIPPED_NO_SUCH_MONITOR: &str = "no such monitor";
 const SKIPPED_FULLSCREEN: &str = "fullscreen";
+const SKIPPED_HAS_PARENT: &str = "belongs to another window";
 
 fn window_line(id: u64, wm_class: &str, title: &str) -> String {
     format!(

@@ -45,6 +45,8 @@ before it is drawn. On GNOME 45 to 48, for `center` and `workspace`, for an app
 that runs through Xwayland, and for a window that gets its class or title late,
 the window opens and then moves.
 
+No rule applies to a window that belongs to another window, such as a dialog.
+
 A rule sets the initial position only. When an app resizes itself later, run
 [`wctl rules apply`](#resetting-windows-to-their-rules).
 

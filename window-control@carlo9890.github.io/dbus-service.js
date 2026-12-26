@@ -280,6 +280,8 @@ export class WindowControlService {
                 // The only type that _getAllWindows() lists.
                 window_type: Meta.WindowType.NORMAL,
                 window_type_name: 'normal',
+                // The rules skip a window that has one (see takesRules()).
+                has_parent: win.get_transient_for() !== null,
                 // 'x11' is an XWayland client: the session is always Wayland.
                 client_type: win.get_client_type() === Meta.WindowClientType.X11 ? 'x11' : 'wayland',
                 frame_rect: {
