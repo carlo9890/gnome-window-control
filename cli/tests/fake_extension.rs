@@ -59,6 +59,10 @@ impl FakeExtension {
         .to_string()
     }
 
+    fn get_focused(&self) -> (u64, String, String) {
+        (0, String::new(), String::new())
+    }
+
     fn get_workarea(&self, monitor_index: i32) -> (i32, i32, i32, i32) {
         match monitor_index {
             1 => (1920, 32, 2560, 1408),
@@ -216,6 +220,23 @@ fn expect(window: Window, line: &str, stdout: &str, stderr: &str, code: i32) {
         (stdout.to_string(), stderr.to_string(), code),
         "wctl {line}"
     );
+}
+
+/// Every command names a missing target on stdout, with nothing on stderr.
+#[test]
+fn a_missing_target_is_named_on_stdout() {
+    for (line, message) in [
+        ("info -c nope", "No window matches class 'nope'\n"),
+        ("info focused", "No window focused\n"),
+        ("info 7", "Window not found: 7\n"),
+        ("workarea 9", "No such monitor: 9\n"),
+        (
+            "resolve-place --monitor 9 0 0 800 600",
+            "No such monitor: 9\n",
+        ),
+    ] {
+        expect(Window::Maximized, line, message, "", 2);
+    }
 }
 
 /// The window did move, so the output says placed, and exit 4 says that the

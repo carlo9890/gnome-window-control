@@ -150,7 +150,7 @@ pub fn select_id(windows: &[Window], kind: Kind, value: &str) -> Result<u64> {
 
     if found.is_empty() {
         return Err(
-            Fail::error(format!("No window matches {kind} '{value}'")).with_code(EXIT_NOT_FOUND)
+            Fail::plain(format!("No window matches {kind} '{value}'")).with_code(EXIT_NOT_FOUND)
         );
     }
 
@@ -212,7 +212,7 @@ pub fn lookup(ctx: &mut Ctx, selector: &Selector) -> Result<u64> {
         Target::Focused => {
             let (id, _, _) = ctx.bus.get_focused()?;
             if id == 0 {
-                return Err(Fail::error("No window focused").with_code(EXIT_NOT_FOUND));
+                return Err(Fail::plain("No window focused").with_code(EXIT_NOT_FOUND));
             }
             Ok(id)
         }

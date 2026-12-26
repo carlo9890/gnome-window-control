@@ -157,7 +157,7 @@ pub fn workarea_if_present(ctx: &mut Ctx, index: i32) -> Result<Option<Rect>> {
 /// script probing "is there a second monitor?" needs.
 pub fn workarea_of(ctx: &mut Ctx, index: i32) -> Result<Rect> {
     workarea_if_present(ctx, index)?
-        .ok_or_else(|| Fail::error(format!("No such monitor: {index}")).with_code(EXIT_NOT_FOUND))
+        .ok_or_else(|| Fail::plain(format!("No such monitor: {index}")).with_code(EXIT_NOT_FOUND))
 }
 
 /// Why an action on a window came back `false`: the window is gone, or the

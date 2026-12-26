@@ -7,6 +7,8 @@
 //!   Fail::error  -> "Error: ..." on stderr
 //!   Fail::plain  -> the message on stdout
 //!
+//! `EXIT_NOT_FOUND` and `EXIT_REFUSED` are always `Fail::plain`.
+//!
 //! Its exit code classifies it, so a caller can tell "no such window" from
 //! "the shell refused" from "the shell never answered" without matching
 //! English prose. `EXIT_ERROR` is the default for everything unclassified,
