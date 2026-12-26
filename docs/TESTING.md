@@ -19,7 +19,7 @@ dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) 
 
 | Layer | Suite | Needs a running extension |
 |---|---|---|
-| Crate (CI) | `cli/src/**` unit tests, `cli/tests/cli.rs` | No |
+| Crate (CI) | `cli/src/**` unit tests, `cli/tests/` | No, but `dbus-daemon` |
 | Rules grammar (CI) | `tests/check-rules-format.js` against `tests/vectors/rules-spec.json` | No |
 | Preferences (CI) | `tests/check-prefs.js` | No |
 | Fake windows (CI) | `tests/check-extension-headless.js`: the real extension modules against a fake display | No, but the mutter typelib (`gir1.2-mutter-14` on Ubuntu 24.04) |
@@ -73,6 +73,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
   with the implementation's own formula.
 - Put a test that proves an argument is refused before any D-Bus call in
   `cli/tests/cli.rs`: it runs the binary against a bus that does not exist.
+- Put a test of what `wctl` reports for a reply of the extension in
+  `cli/tests/fake_extension.rs`.
 - Read every group of `tests/vectors/rules-spec.json` from both sides,
   `tests/check-rules-format.js` and the unit tests of the crate, and give a new
   group a reader on each side in the same commit.

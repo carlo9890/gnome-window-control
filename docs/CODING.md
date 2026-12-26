@@ -21,7 +21,8 @@ the headers of both scripts say.
 - Keep each module in its process. `extension.js` and its imports run in GNOME
   Shell and never import `Gtk`, `Gdk` or `Adw`. `prefs.js` and `prefs/` run in
   the preferences process and never import `Meta`, `St`, `Clutter` or `Shell`.
-  `rules-format.js` and `shortcut-list.js` load in both and import nothing.
+  `rules-files.js`, `rules-format.js` and `shortcut-list.js` load in both; the
+  last two import nothing.
   List a new module that loads in both in `SHARED` in
   `tests/check-source-rules.sh`. Put a module that only
   `prefs.js` loads in `prefs/`.
