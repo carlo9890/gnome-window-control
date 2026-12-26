@@ -127,9 +127,14 @@ jobs:
       - name: Install the pinned toolchain
         uses: jdx/mise-action@v2
 
-      # Formatting, clippy (warnings are errors), unit tests, argument-guard
-      # tests and the release build. None of it needs a GNOME session: every
-      # test case fails before wctl opens the session bus.
+      # cli/tests/fake_extension.rs starts a dbus-daemon of its own.
+      - name: Install dbus-daemon
+        run: sudo apt-get update && sudo apt-get install -y dbus-daemon
+
+      # Formatting, clippy (warnings are errors), the unit tests, the tests of
+      # the built binary and the release build. None of it needs a GNOME
+      # session: a test runs wctl without a bus, or against a fake extension on
+      # a private bus.
       - name: Run the CLI gates
         run: mise run ci
 
