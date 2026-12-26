@@ -4666,6 +4666,19 @@ export class PopupSeparatorMenuItem {
         check('rules.d: whenLoaded waits for the drop-ins too',
             landed === '["rules.d/b.json#0","rules.d/b.json#1","rules.d/g.json#0"]', `${landed}`);
 
+        // A file saved while the read of an earlier save is in flight: ApplyRules
+        // must wait for its reload too, or it applies the older rules.
+        rules._load();
+        rules._scheduleReload();
+        let bothLanded = false;
+        rules.whenLoaded(() => (bothLanded = true));
+        await sleep(50);
+        check('whenLoaded waits for a reload that is due when a read ends',
+            !rules._loading && sourceAlive(rules._reloadId) && !bothLanded,
+            `loading ${rules._loading}, reload ${rules._reloadId}, answered ${bothLanded}`);
+        await sleep(200);
+        check('whenLoaded answers once that reload has landed', bothLanded);
+
         const syncOverlays = rules._syncOverlays;
         rules._syncOverlays = () => {
             rules._syncOverlays = syncOverlays;
