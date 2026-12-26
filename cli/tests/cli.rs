@@ -699,6 +699,42 @@ fn help_and_version_need_no_bus() {
     }
 }
 
+/// Each entry starts a line of the help text, so a mention in prose or inside
+/// another synopsis, as `move` in `move-resize`, does not satisfy it.
+#[test]
+fn help_shows_the_arguments_of_each_command() {
+    let help = expect_ok(&["help"]);
+    for synopsis in [
+        "--timeout <SECONDS>",
+        "wctl list --json",
+        "--workspace <N>",
+        "focused [--json]",
+        "workspaces [--json]",
+        "monitors [--json]",
+        "workarea [<MONITOR>] [--json]",
+        "activate -c <CLASS>",
+        "wait -c|-t|-s|-p <VALUE> [--timeout <SECONDS>]",
+        "info <WINDOW>",
+        "move <WINDOW> <X> <Y>",
+        "move-resize <WINDOW> <X> <Y> <W> <H>",
+        "place <WINDOW> <X> <Y> <W> <H>",
+        "tile <WINDOW> <position>",
+        "center <WINDOW> [horizontal|vertical|both]",
+        "resolve-place [--monitor <N>] <X> <Y> <W> <H> [--json]",
+        "workspace <N>",
+        "move-to-workspace <WINDOW> <N>",
+        "move-to-monitor <WINDOW> <N>",
+        "above <WINDOW> on|off",
+        "sticky <WINDOW> on|off",
+    ] {
+        assert!(
+            help.lines()
+                .any(|line| line.trim_start().starts_with(synopsis)),
+            "no help line starts with {synopsis:?}"
+        );
+    }
+}
+
 #[test]
 fn an_argument_that_is_not_utf8_is_an_error_not_a_crash() {
     use std::os::unix::ffi::OsStrExt;

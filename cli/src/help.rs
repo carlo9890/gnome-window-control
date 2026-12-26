@@ -3,8 +3,8 @@
 //! The help text.
 //!
 //! Hand written rather than generated, because it is part of the CLI contract:
-//! tests/test-help.sh asserts the section headings and a synopsis line for
-//! every command, and users read it as the reference for the selector grammar.
+//! the crate's tests assert the section headings and a synopsis line for every
+//! command, and users read it as the reference for the selector grammar.
 
 /// Text of `wctl help`, with `{VERSION}` still to be substituted.
 const HELP: &str = r#"wctl {VERSION} - Window Control CLI
