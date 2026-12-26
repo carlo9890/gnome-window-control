@@ -239,6 +239,23 @@ fn a_missing_target_is_named_on_stdout() {
     }
 }
 
+/// A script reads the document of a placement on exit 2 as on exit 0.
+#[test]
+fn a_placement_of_a_missing_window_is_a_document_under_json() {
+    for (line, message) in [
+        ("tile -c nope left --json", "No window matches class 'nope'"),
+        (
+            "place -c nope 0 0 800 600 --json",
+            "No window matches class 'nope'",
+        ),
+        ("center focused --json", "No window focused"),
+    ] {
+        let document =
+            format!("{{\"window_id\":null,\"placed\":false,\"message\":\"{message}\"}}\n");
+        expect(Window::Maximized, line, &document, "", 2);
+    }
+}
+
 /// The window did move, so the output says placed, and exit 4 says that the
 /// frame did not settle.
 #[test]
