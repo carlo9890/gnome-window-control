@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { TILE_CELLS } from './rules-format.js';
-import { SHORTCUT_GROUPS, acceleratorLabel, tilePosition } from './shortcut-list.js';
+import { APPLY_RULES_KEY, SHORTCUT_GROUPS, acceleratorLabel, tilePosition } from './shortcut-list.js';
 
 // At least 3:1 on the dark and the light top bar and menu.
 // docs/user-guide/shortcuts.md calls this dot amber.
@@ -19,7 +19,6 @@ const WARNING_COLOR = '#c07d00';
 // More failed files are counted, not named, so the menu keeps its width.
 const NAMED_FILES = 3;
 const PLACE_NEW_WINDOWS_KEY = 'place-new-windows';
-const APPLY_RULES_KEY = 'apply-rules';
 const HINT_STYLE = 'font-size: smaller;';
 
 // `actions`: applyRules(), addRule(win), tile(shortcutKey, win), and
