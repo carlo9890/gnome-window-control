@@ -15,7 +15,7 @@ use common::{expect_die, expect_not, expect_ok, scratch_dir, wctl, wctl_env, NO_
 
 #[test]
 fn global_timeout_guards() {
-    expect_die("Option --timeout requires a value", &["--timeout"]);
+    expect_die("Option --timeout requires an argument", &["--timeout"]);
     for value in ["abc", "0", "-5", "2.5", ""] {
         expect_die(
             "--timeout must be a positive number of seconds",
@@ -577,7 +577,7 @@ fn wait_guards() {
         &["wait", "-c", "kitty", "--timeout", "abc"],
     );
     expect_die(
-        "Option --timeout requires a value",
+        "Option --timeout requires an argument",
         &["wait", "-c", "kitty", "--timeout"],
     );
     expect_die("Option -c requires an argument", &["wait", "-c"]);
@@ -622,7 +622,7 @@ fn dispatch_guards() {
 fn activate_guards() {
     expect_die("Usage: wctl activate", &["activate"]);
     expect_die("Window ID must be a number", &["activate", "abc"]);
-    expect_die("Option -t requires a title argument", &["activate", "-t"]);
+    expect_die("Option -t requires an argument", &["activate", "-t"]);
     expect_die("Unknown option: -x", &["activate", "-x"]);
     expect_die(
         "Usage: wctl activate <ID> [--no-animation]",

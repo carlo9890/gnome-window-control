@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::commands::{
     self, cell, header, parse_json_flag, primary_monitor, print_table, take_flag, workarea_of,
 };
-use crate::fail::{Fail, Result, EXIT_NO_EXTENSION};
+use crate::fail::{missing_argument, Fail, Result, EXIT_NO_EXTENSION};
 use crate::geometry::Rect;
 use crate::model::{self, Ctx, Window};
 use crate::selector;
@@ -39,9 +39,7 @@ pub fn list(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         match arg.as_str() {
             "--json" => json_output = true,
             "--workspace" | "--monitor" | "--class" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| Fail::error(format!("Option {arg} requires an argument")))?;
+                let value = args.next().ok_or_else(|| missing_argument(arg))?;
                 match arg.as_str() {
                     "--workspace" => {
                         workspace = Some(i64::from(commands::index(value, "Workspace")?))

@@ -83,6 +83,15 @@ read -r w h < <(wctl resolve-place center top 50% 100% --json |
 | 4 | Timed out waiting for a window, or for the shell to reply |
 | 5 | The extension is not usable: not running, a version this `wctl` cannot rely on, or one without a capability the command needs. Also a `wctl wait` that is pending when GNOME Shell restarts the extension at the first screen lock after login. |
 
+With code 2 or 3, the message goes to standard output. Check the exit code before
+you use the output:
+
+```bash
+if window=$(wctl info -c kitty --json); then
+    wctl tile "$(jq .id <<<"$window")" left
+fi
+```
+
 ## Checking the extension version
 
 ```bash

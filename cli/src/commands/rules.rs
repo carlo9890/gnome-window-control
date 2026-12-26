@@ -26,7 +26,7 @@ use crate::commands::{
     header, index, monitor_list, parse_json_flag, print_table, rect_json, take_flag, words,
     workarea_if_present, workarea_of,
 };
-use crate::fail::{not_found, Fail, Result, EXIT_NO_EXTENSION};
+use crate::fail::{missing_argument, not_found, Fail, Result, EXIT_NO_EXTENSION};
 use crate::geometry;
 use crate::model::{self, Ctx};
 use crate::rules::{self, cross_file_shadows, newly_shadowed, shadows, MatchKey};
@@ -188,7 +188,7 @@ fn take_file_option(args: &[String]) -> Result<(Option<PathBuf>, Vec<String>)> {
             .get(1)
             .filter(|value| !value.is_empty() && !value.starts_with("--"))
         else {
-            return Err(Fail::error("Option --file requires a value"));
+            return Err(missing_argument("--file"));
         };
         path = Some(PathBuf::from(value));
     }
@@ -483,7 +483,7 @@ fn parse_rule_match(args: &[String]) -> Result<Value> {
         other => return Err(Fail::error(format!("Unknown selector option: {other}"))),
     };
     let Some(value) = args.get(1) else {
-        return Err(Fail::error(format!("Option {first} requires an argument")));
+        return Err(missing_argument(first));
     };
     if value.is_empty() {
         // An empty class or title matches only a window whose class or title
@@ -577,24 +577,24 @@ fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
             continue;
         }
         let Some(value) = word.get(1) else {
-            return Err(Fail::error(format!("Option {option} requires a value")));
+            return Err(missing_argument(option));
         };
-        let not_a_number = || Fail::error(format!("{option} must be a non-negative number"));
-        // i32 is the bound the rule itself is validated against.
-        let number = index(value, option).ok().map(i64::from);
         match option {
-            "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
-            "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
+            "--workspace" => options.workspace = Some(index(value, "Workspace")?.into()),
+            "--monitor" => options.monitor = Some(index(value, "Monitor")?.into()),
             "--min-width" => {
-                let width = number
+                // i32 is the bound the rule itself is validated against.
+                let width = selector::parse_digits::<i32>(value)
                     .filter(|width| *width > 0)
                     .ok_or_else(|| Fail::error("--min-width must be a positive number"))?;
-                options.min_width = Some(width);
+                options.min_width = Some(width.into());
             }
             // --at is a position in the file, not a rule field: any run of
             // digits is a number here, and one past the end is reported as
             // that.
-            _ if !selector::is_window_id(value) => return Err(not_a_number()),
+            _ if !selector::is_window_id(value) => {
+                return Err(Fail::error("--at must be a non-negative number"))
+            }
             _ => options.at = Some(value.clone()),
         }
     }
@@ -687,7 +687,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         create_folder_of(&path)?;
         lock_folder_of(&path)?
     };
-    let mut raw = load_to_rewrite(&path)?;
+    let (mut raw, read) = load_to_rewrite(&path)?;
 
     let position = match options.at {
         None => raw.len(),
@@ -713,7 +713,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    write_atomically(&path, &raw, target.links())?;
+    write_atomically(&path, &raw, target.links(), read.as_deref())?;
     drop(lock);
     println!("Added rule {position} to {}", path.display());
     warn_after_write(&target, ctx, &raw);
@@ -738,7 +738,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     } else {
         lock_folder_of(&path)?
     };
-    let mut raw = load_to_rewrite(&path)?;
+    let (mut raw, read) = load_to_rewrite(&path)?;
     // A number too large for usize is past the end like any other.
     let Some(index) = index.parse().ok().filter(|index| *index < raw.len()) else {
         return Err(Fail::error(format!(
@@ -752,7 +752,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         println!("{}", pretty(&raw)?);
         return Ok(());
     }
-    write_atomically(&path, &raw, target.links())?;
+    write_atomically(&path, &raw, target.links(), read.as_deref())?;
     drop(lock);
     println!("Removed rule {index} from {}", path.display());
     warn_after_write(&target, ctx, &raw);

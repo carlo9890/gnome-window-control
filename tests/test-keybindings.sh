@@ -18,10 +18,23 @@ TEST_WINDOW_TITLE="auto-test:keybindings"
 INJECT="$(dirname "$0")/inject-keys.js"
 trap cleanup_test_window EXIT
 
-# Press Super+Ctrl plus the named key on the focused window.
+# Every press goes to the focused window. With another one focused, the chords
+# would rearrange that window, so the suite ends there.
+require_focus() {
+    local focused
+    focused=$("$WCTL" focused --json 2>/dev/null | jq -r '"\(.id) \(.wm_class)"')
+    if [[ "${focused%% *}" != "$TEST_WINDOW_ID" ]]; then
+        fail "the test window has no focus, so the suite stops (focused: $focused)"
+        summary
+    fi
+}
+
+# Press Super+Ctrl plus the named key on the test window.
 press() {
+    require_focus
     gjs -m "$INJECT" Super_L Control_L "$1"
     wait_for_change
+    require_focus
 }
 
 assert_tiled() {
@@ -48,14 +61,6 @@ fi
 spawn_test_window "$TEST_WINDOW_TITLE"
 "$WCTL" activate "$TEST_WINDOW_ID" >/dev/null
 wait_for_change
-
-# Every press below goes to the focused window, so this is an abort and not a
-# recorded failure: with another window focused, the chords would rearrange it.
-focused=$("$WCTL" focused --json 2>/dev/null | jq -r .id)
-if [[ "$focused" != "$TEST_WINDOW_ID" ]]; then
-    echo -e "${RED}ERROR${RESET}: the test window did not take focus (focused: '$focused')"
-    exit 1
-fi
 
 monitor=$(get_window_field .monitor_index)
 wa=$(read_workarea "$monitor")

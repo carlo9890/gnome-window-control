@@ -16,10 +16,10 @@ use serde_json::Value;
 use crate::commands::{
     self, primary_monitor, rect_json, take_flag, workarea_of, CLIENT_GRACE_SECONDS,
 };
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
+use crate::fail::{missing_argument, Fail, Result, EXIT_NOT_FOUND, EXIT_REFUSED};
 use crate::geometry::{self, Rect, FRAME_LIMIT, TILE_USAGE};
 use crate::model::{self, Ctx};
-use crate::selector;
+use crate::selector::{self, Selector};
 
 const PLACE_TOKENS: &str = "X:      number or left|center|right
 Y:      number or top|center|bottom
@@ -171,7 +171,7 @@ pub fn wait_until_still(ctx: &mut Ctx, id: u64) -> Result<()> {
 /// the placement as not found or refused (see `unresolved` for the failures
 /// before this); the exit code still classifies the failure. Any other failure
 /// of the placement, such as a reply that never came or a failure of the bus
-/// itself, stays an error, as in `unresolved_workarea`. Without `--json`, a
+/// itself, stays an error, as in `unresolved_if_missing`. Without `--json`, a
 /// failure is returned as it is.
 fn report_placement(
     ctx: &mut Ctx,
@@ -239,16 +239,17 @@ fn report_placement(
     }
 }
 
-/// Under `--json`, a failure between the window lookup and the resolved
-/// rectangle -- the window gone, its monitor gone, a percentage that resolves
-/// to nothing on this workarea -- is a document too, with the same exit code.
-fn unresolved<T>(id: u64, json_output: bool, result: Result<T>) -> Result<T> {
+/// Under `--json`, a failure before the resolved rectangle -- no window for the
+/// selector, the window gone, its monitor gone, a percentage that resolves to
+/// nothing on this workarea -- is a document too, with the same exit code. `id`
+/// is None when the selector named no window.
+fn unresolved<T>(id: impl Into<Option<u64>>, json_output: bool, result: Result<T>) -> Result<T> {
     result.map_err(|failure| {
         if !json_output {
             return failure;
         }
         let document = serde_json::json!({
-            "window_id": id,
+            "window_id": id.into(),
             "placed": false,
             "message": failure.to_string(),
         });
@@ -256,16 +257,27 @@ fn unresolved<T>(id: u64, json_output: bool, result: Result<T>) -> Result<T> {
     })
 }
 
-/// The window's workarea, with a window or monitor gone as a document under
-/// `--json`. A failure of the bus itself says nothing about this placement,
-/// so it stays an error, as it is when the selector lookup meets it.
-fn unresolved_workarea(ctx: &mut Ctx, id: u64, json_output: bool) -> Result<(Value, i32, Rect)> {
-    match window_workarea(ctx, id) {
+/// `unresolved` for a missing window or monitor only. A failure of the bus
+/// itself says nothing about this placement, so it stays an error.
+fn unresolved_if_missing<T>(
+    id: impl Into<Option<u64>>,
+    json_output: bool,
+    result: Result<T>,
+) -> Result<T> {
+    match result {
         Err(failure) if failure.code() == EXIT_NOT_FOUND => {
             unresolved(id, json_output, Err(failure))
         }
         other => other,
     }
+}
+
+fn lookup_to_place(ctx: &mut Ctx, selector: &Selector, json_output: bool) -> Result<u64> {
+    unresolved_if_missing(None, json_output, selector::lookup(ctx, selector))
+}
+
+fn unresolved_workarea(ctx: &mut Ctx, id: u64, json_output: bool) -> Result<(Value, i32, Rect)> {
+    unresolved_if_missing(id, json_output, window_workarea(ctx, id))
 }
 
 /// Split `--json` and `--settled` out of an argument list. They may appear on
@@ -348,7 +360,7 @@ pub fn place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // The syntax is checked before the bus; the values resolve against the
     // workarea, so a percentage only gets its pixels once the window is known.
     geometry::check_place_tokens(tokens)?;
-    let id = selector::lookup(ctx, &selector)?;
+    let id = lookup_to_place(ctx, &selector, json_output)?;
 
     let (_, monitor_index, workarea) = unresolved_workarea(ctx, id, json_output)?;
     let target = unresolved(
@@ -391,7 +403,7 @@ pub fn resolve_place(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             "--json" => json_output = true,
             "--monitor" => {
                 let Some(value) = args.next() else {
-                    return Err(Fail::error("Option --monitor requires an argument"));
+                    return Err(missing_argument(arg));
                 };
                 monitor = Some(commands::index(value, "Monitor")?);
             }
@@ -434,7 +446,7 @@ pub fn tile(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let selector = selector::parse_exact(1, &usage, &args)?;
     let position = args[selector.shift].as_str();
     let cells = geometry::tile_cells(position)?;
-    let id = selector::lookup(ctx, &selector)?;
+    let id = lookup_to_place(ctx, &selector, json_output)?;
 
     let (_, monitor_index, workarea) = unresolved_workarea(ctx, id, json_output)?;
     let target = geometry::tile_rect(cells, workarea);
@@ -475,7 +487,7 @@ pub fn center(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         "vertical" => "Window centered vertically",
         _ => "Window centered",
     };
-    let id = selector::lookup(ctx, &selector)?;
+    let id = lookup_to_place(ctx, &selector, json_output)?;
 
     // A resize or a move just before can still be on its way to the client.
     // Read the window once its frame holds still, so the size, the monitor and

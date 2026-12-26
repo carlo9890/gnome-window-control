@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use commands::{completion, geometry as geom, query, rules as rules_cmd, state, wait, wsmon};
 use dbus::timeout_seconds;
-use fail::{Fail, Result};
+use fail::{missing_argument, Fail, Result};
 use model::Ctx;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -130,7 +130,7 @@ fn main() {
 fn global_options(args: &[String]) -> Result<(Option<Duration>, &[String])> {
     if args.first().map(String::as_str) == Some("--timeout") {
         let Some(value) = args.get(1) else {
-            return Err(Fail::error("Option --timeout requires a value"));
+            return Err(missing_argument("--timeout"));
         };
         return Ok((Some(timeout_seconds(value, "--timeout")?), &args[2..]));
     }

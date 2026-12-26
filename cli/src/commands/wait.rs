@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use crate::commands::CLIENT_GRACE_SECONDS;
-use crate::fail::{Fail, Result, EXIT_TIMEOUT};
+use crate::fail::{missing_argument, Fail, Result, EXIT_TIMEOUT};
 use crate::geometry::is_positive_integer;
 use crate::model::Ctx;
 use crate::selector::{self, Kind};
@@ -26,7 +26,7 @@ pub fn wait(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     while let Some(arg) = args.next() {
         if arg == "--timeout" {
             let Some(value) = args.next() else {
-                return Err(Fail::error("Option --timeout requires a value"));
+                return Err(missing_argument(arg));
             };
             timeout = value;
             continue;
@@ -35,7 +35,7 @@ pub fn wait(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             return Err(Fail::error(USAGE));
         };
         let Some(value) = args.next() else {
-            return Err(Fail::error(format!("Option {arg} requires an argument")));
+            return Err(missing_argument(arg));
         };
         if wanted.replace((kind, value)).is_some() {
             return Err(Fail::error(USAGE));

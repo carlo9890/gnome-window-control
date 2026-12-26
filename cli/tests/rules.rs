@@ -95,7 +95,7 @@ fn rules_guards_and_verdicts_need_no_bus() {
     expect_die("Usage: wctl rules", &["rules"]);
     expect_die("Unknown rules subcommand: bogus", &["rules", "bogus"]);
     expect_die(
-        "Option --file requires a value",
+        "Option --file requires an argument",
         &["rules", "check", "--file"],
     );
     expect_die("Unknown option: --nope", &["rules", "check", "--nope"]);
@@ -201,8 +201,12 @@ fn rules_file_surface_needs_no_bus() {
         &add_args(&path, "-c a tile left --at -1"),
     );
     expect_die(
-        "--workspace must be a non-negative number",
+        "Workspace index must be a number",
         &add_args(&path, "-c a --workspace 2147483648"),
+    );
+    expect_die(
+        "Monitor index must be a number",
+        &add_args(&path, "-c a --monitor x"),
     );
 
     // None of those refusals touched the file.
@@ -428,11 +432,11 @@ fn rules_add_keeps_the_file_mode() {
 fn rules_check_file_option_guards() {
     // An option is not a path.
     expect_die(
-        "Option --file requires a value",
+        "Option --file requires an argument",
         &["rules", "check", "--file", "--json"],
     );
     expect_die(
-        "Option --file requires a value",
+        "Option --file requires an argument",
         &["rules", "check", "--file", ""],
     );
 
@@ -556,7 +560,7 @@ fn rules_add_min_width_goes_into_match() {
         );
     }
     expect_die(
-        "Option --min-width requires a value",
+        "Option --min-width requires an argument",
         &add_args(path, "-c kitty --min-width"),
     );
     // min_width names no window, so it is no action either.

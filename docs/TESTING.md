@@ -72,7 +72,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
 - Pin **hardcoded** expected values in Rust unit tests. Never recompute them
   with the implementation's own formula.
 - Put a test that proves an argument is refused before any D-Bus call in
-  `cli/tests/cli.rs`: it runs the binary against a bus that does not exist.
+  `cli/tests/rules.rs` for `wctl rules`, else in `cli/tests/cli.rs`: both run
+  the binary against a bus that does not exist.
 - Put a test of what `wctl` reports for a reply of the extension in
   `cli/tests/fake_extension.rs`.
 - Read every group of `tests/vectors/rules-spec.json` from both sides,
