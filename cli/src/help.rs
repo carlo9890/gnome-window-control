@@ -234,11 +234,12 @@ EXIT CODES:
     1   Usage error, or a failure with no more specific code below
     2   The window, workspace or monitor does not exist
     3   The shell refused: the frame is pinned by maximize, fullscreen or
-        tiling, the window is held on all workspaces, or it cannot be
-        minimized
+        tiling, the window is held on all workspaces, it cannot be
+        minimized, or it is hidden and cannot take the focus
     4   Timed out waiting for a window, or for the shell to reply
-    5   The extension is not usable: not running, or a version this wctl
-        cannot rely on (see wctl version --json)
+    5   The extension is not usable: not running, a version this wctl
+        cannot rely on, or one without a capability the command needs
+        (see wctl version --json)
 
 ENVIRONMENT:
     The Window Control GNOME Shell extension must be enabled.

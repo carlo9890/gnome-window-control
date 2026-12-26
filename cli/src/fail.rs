@@ -18,22 +18,25 @@ use std::io::{IsTerminal, Write};
 const RED: &str = "\x1b[31m";
 const RESET: &str = "\x1b[0m";
 
+// docs/user-guide/wctl.md and the help text describe each EXIT_* code: change
+// the three together.
+
 /// Anything not classified below: a usage error, a malformed reply, an
 /// ambiguous selector. The default.
 pub const EXIT_ERROR: i32 = 1;
 /// The window, workspace or monitor the command names does not exist.
 pub const EXIT_NOT_FOUND: i32 = 2;
 /// The target exists and the shell declined to act on it -- a frame pinned by
-/// maximize, fullscreen or tiling, a window mutter holds on all workspaces, or
-/// one it does not let minimize.
+/// maximize, fullscreen or tiling, a window mutter holds on all workspaces,
+/// one it does not let minimize, or a hidden one that cannot take the focus.
 pub const EXIT_REFUSED: i32 = 3;
 /// The reply did not arrive in time: `wait` expired, or the shell's main loop
 /// is wedged.
 pub const EXIT_TIMEOUT: i32 = 4;
 /// The extension is not usable: nothing is serving the interface, or what the
-/// shell has loaded is a version this wctl cannot rely on. Both have the same
-/// fix -- install the matching extension and restart the shell -- which is why
-/// they share a code.
+/// shell has loaded is a version this wctl cannot rely on or lacks a capability
+/// the command needs. All have the same fix -- install the matching extension
+/// and restart the shell -- which is why they share a code.
 pub const EXIT_NO_EXTENSION: i32 = 5;
 
 /// Which stream the message belongs on.
