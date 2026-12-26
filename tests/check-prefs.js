@@ -4,7 +4,8 @@
 //
 // Check the parts of the preferences window that import no GTK: the shortcut
 // list against the schema, the rules editor's validation, its file access and
-// its state against the file on disk. Run from anywhere, without a display or a GNOME session:
+// its state against the file on disk. Run from anywhere, without a display or a
+// GNOME session:
 //
 //     env -u GI_TYPELIB_PATH gjs -m tests/check-prefs.js
 //
@@ -282,6 +283,37 @@ GLib.log_set_writer_func((level, fields) => {
         state.diskReadFailed('no access');
         edit(state, state.loaded('[]').bufferText);
         expect('a load clears the read error', shown(state), 'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // An edit taken back while another program changed the file.
+    {
+        const state = load('[]');
+        edit(state, ONE_RULE);
+        state.diskChanged(TWO_RULES);
+        edit(state, '[]');
+        expect('an edit taken back over a disk change can still load the file', shown(state),
+            'ok | Valid, 0 rules | Not saved | Save Revert Apply');
+        state.diskChanged('[]');
+        expect('no revert once the file is what the buffer holds', shown(state), 'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // A reload that fails takes the notice away.
+    {
+        const state = load('[]');
+        edit(state, ONE_RULE);
+        state.diskChanged(TWO_RULES);
+        state.loadFailed('no access');
+        expect('the notice returns when the changed file can be read again',
+            returned(state.diskChanged(TWO_RULES)), 'show null');
+        const untouched = load(null);
+        edit(untouched, ONE_RULE);
+        untouched.diskReadFailed('no access');
+        expect('no notice for a file that is still missing', returned(untouched.diskChanged(null)), 'keep null');
+    }
+    {
+        const state = new RulesState();
+        state.loadFailed('no access');
+        expect('an empty file loads after a failed first load', returned(state.diskChanged('')), 'dismiss ""');
     }
 
     // Whether the rule of the top-bar menu starts a new list.

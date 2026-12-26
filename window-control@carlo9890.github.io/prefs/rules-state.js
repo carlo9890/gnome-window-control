@@ -25,8 +25,9 @@ export class RulesState {
         // drop-in rules.
         this._savedText = '';
         this._loadedText = '';
-        // Whether there was no file at the last read.
-        this._missing = false;
+        // Whether there was no file at the last read; null before the first one,
+        // so that an empty file loads after a failed first load.
+        this._missing = null;
         this._result = { ok: false, message: '', line: null };
         this._checkPending = false;
         // The message of the last failed read of rules.json, or null.
@@ -86,11 +87,13 @@ export class RulesState {
 
     // `text` is null when there is no file.
     diskChanged(text) {
+        // A reload that failed took the notice away.
+        const noticeLost = this._readError !== null && this._edited && this._reloadText !== this._loadedText;
         this._readError = null;
         const missing = text === null;
         const savedText = text ?? '';
         if (savedText === this._savedText && missing === this._missing)
-            return { notice: 'keep', bufferText: null };
+            return { notice: noticeLost ? 'show' : 'keep', bufferText: null };
         if (!this._edited)
             return this.loaded(text);
         this._savedText = savedText;
@@ -110,7 +113,9 @@ export class RulesState {
     get view() {
         return {
             canSave: this._modified && !this._checkPending && this._result.ok,
-            canRevert: this._edited,
+            // Also for an edit taken back while the file has changed: only a
+            // reload then shows what is on disk.
+            canRevert: this._edited || this._bufferText !== this._reloadText,
             canApply: !(this._modified && this._edited),
             isError: this.hasErrors,
             ...this._status,
@@ -123,6 +128,11 @@ export class RulesState {
 
     get _edited() {
         return this._bufferText !== this._loadedText;
+    }
+
+    // The text a load would put in the buffer now.
+    get _reloadText() {
+        return this._missing ? EXAMPLE : this._savedText;
     }
 
     get _status() {
