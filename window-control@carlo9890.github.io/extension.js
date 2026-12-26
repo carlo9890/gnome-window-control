@@ -12,7 +12,7 @@ import { WindowRules } from './rules.js';
 import { WindowKeybindings, tileable } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
 import { ShownWindows } from './shown-windows.js';
-import { takesRules } from './window-helpers.js';
+import { isOpen, takesRules } from './window-helpers.js';
 import { WindowPlacer } from './window-placer.js';
 import { appliedMessage, windowRuleText } from './rules-format.js';
 
@@ -39,12 +39,6 @@ function showOsd(gicon, label) {
 function targetWindow() {
     return global.display.focus_window ?? global.display.get_tab_list(Meta.TabList.NORMAL,
         global.workspace_manager.get_active_workspace())[0] ?? null;
-}
-
-// The top-bar menu acts on the window that was the target when it opened,
-// which may have closed since.
-function isOpen(win) {
-    return win !== null && global.display.list_all_windows().includes(win);
 }
 
 export default class WindowControlExtension extends Extension {

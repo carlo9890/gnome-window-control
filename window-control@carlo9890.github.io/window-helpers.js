@@ -67,11 +67,22 @@ export function mayBeVisible(win) {
         win.located_on_workspace(global.workspace_manager.get_active_workspace());
 }
 
+// Whether a window that was found earlier has not closed since.
+export function isOpen(win) {
+    return win !== null && global.display.list_all_windows().includes(win);
+}
+
+// Whether the window belongs to another window. Mutter keeps the parent of a
+// window after the parent has closed.
+export function hasParent(win) {
+    return isOpen(win.get_transient_for());
+}
+
 // Whether the rules apply to the window. One that belongs to another window is a
 // dialog in fact: a client on Wayland can give it a parent and leave its type at
 // NORMAL, and the rule for the app would stretch it over the app.
 export function takesRules(win) {
-    return win.get_window_type() === Meta.WindowType.NORMAL && win.get_transient_for() === null;
+    return win.get_window_type() === Meta.WindowType.NORMAL && !hasParent(win);
 }
 
 // The workarea a window's geometry resolves against: the workspace the window

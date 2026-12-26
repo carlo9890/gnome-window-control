@@ -313,6 +313,9 @@ try {
         const listed = JSON.stringify(JSON.parse(service.ListDetailed())
             .map(doc => [doc.id, doc.has_parent]));
         check('ListDetailed reports which window has a parent', listed === '[[16,false],[17,true]]', listed);
+        windows.splice(windows.indexOf(app), 1);
+        check('ListDetailed reports no parent once the parent has closed',
+            JSON.parse(service.ListDetailed())[0].has_parent === false);
         service.unexport();
         windows.length = 0;
     }
@@ -2795,6 +2798,10 @@ try {
         await sleep(2200);   // past LATE_IDENTITY_GRACE_MS
         check('applying the rules again skips a window with a parent',
             rules.applyRules(dialog) === 0 && dialog.moves.length === 0, JSON.stringify(dialog.moves));
+        windows.splice(windows.indexOf(main), 1);
+        check('applying the rules again places a window whose parent has closed',
+            rules.applyRules(dialog) === 1 && JSON.stringify(dialog.moves) === '[[0,0,480,1080]]',
+            JSON.stringify(dialog.moves));
         rules.disable();
         windows.length = 0;
     }

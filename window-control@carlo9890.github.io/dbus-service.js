@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
 import { FRAME_LIMIT, SELECTOR_KINDS, matchPredicate } from './rules-format.js';
 import { SourceSet } from './source-set.js';
-import { maximizeFlags, mayBeVisible, minimizeWindow, skipNextEffect } from './window-helpers.js';
+import { hasParent, maximizeFlags, mayBeVisible, minimizeWindow, skipNextEffect } from './window-helpers.js';
 
 // Parsed once per shell, never per enable(). GLib keys the GJS method cache by
 // the info's address without a reference, so a new info at a freed address
@@ -281,7 +281,7 @@ export class WindowControlService {
                 window_type: Meta.WindowType.NORMAL,
                 window_type_name: 'normal',
                 // The rules skip a window that has one (see takesRules()).
-                has_parent: win.get_transient_for() !== null,
+                has_parent: hasParent(win),
                 // 'x11' is an XWayland client: the session is always Wayland.
                 client_type: win.get_client_type() === Meta.WindowClientType.X11 ? 'x11' : 'wayland',
                 frame_rect: {
