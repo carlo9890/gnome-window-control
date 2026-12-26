@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::fail::{Fail, Result};
+use crate::fail::{not_found, Fail, Result};
 use crate::model::{self, Ctx};
 use crate::rules;
 
@@ -1669,7 +1669,7 @@ fn apply(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // window has, must not reach it.
     let id = match &selector {
         Some(selector) => match crate::selector::lookup(ctx, selector)? {
-            0 => return Err(super::not_found(0)),
+            0 => return Err(not_found(0)),
             id => id,
         },
         None => 0,

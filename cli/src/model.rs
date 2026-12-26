@@ -12,9 +12,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::commands::not_found;
 use crate::dbus::Bus;
-use crate::fail::{Fail, Result};
+use crate::fail::{not_found, Fail, Result};
 use crate::geometry::Rect;
 
 pub type Window = Value;
