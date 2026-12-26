@@ -3429,14 +3429,17 @@ export class PopupSeparatorMenuItem {
         await sleep(200);
         check('a retype to NORMAL after the grace period moves nothing', late.moves.length === 0,
             JSON.stringify(late.moves));
-        // The main loop is blocked past the grace period, so the grace timer
-        // and the apply idle come ready together. GLib dispatches the one
-        // attached first, the grace timer, first.
+        // After a main loop that was blocked past the grace period, the grace
+        // timer and the apply idle are ready together, and GLib dispatches the
+        // one attached first, the grace timer, first. So the next timeout fires
+        // here before the idle runs: the grace timer when the match left it
+        // armed, else the one below.
         const edge = createWindow({ id: 7, wmClass: 'app', type: Meta.WindowType.MODAL_DIALOG });
         edge.map();
-        GLib.usleep(2100 * 1000);   // past LATE_IDENTITY_GRACE_MS
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2100, () => GLib.SOURCE_REMOVE);   // past LATE_IDENTITY_GRACE_MS
         edge.type = Meta.WindowType.NORMAL;
         edge.emit('notify::window-type');
+        fireNextTimeout();
         await sleep(200);
         check('a retype in the iteration the grace timer is due gets the rule',
             JSON.stringify(edge.moves) === '[[0,0,480,1080]]', JSON.stringify(edge.moves));
