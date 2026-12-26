@@ -207,18 +207,21 @@ fn parse(text: &str, path: &Path) -> Result<Value> {
 /// file we could not read correctly would discard whatever the user actually
 /// wrote. So a file that is not UTF-8 is refused here, though the
 /// extension loads it: the rewrite would put U+FFFD over those bytes.
-pub fn load_to_rewrite(path: &Path) -> Result<Vec<Value>> {
+///
+/// The bytes, None for an absent file, are what `write_atomically` compares.
+pub fn load_to_rewrite(path: &Path) -> Result<(Vec<Value>, Option<Vec<u8>>)> {
     let Some(bytes) = read_file(path)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
-    let text = String::from_utf8(bytes).map_err(|_| {
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
         Fail::error(format!(
             "Cannot rewrite {}: it has bytes that are not UTF-8, and they would be lost. \
              Save the file as UTF-8 first.",
             path.display()
         ))
     })?;
-    compile_text(&text, path, false).map(|(raw, _)| raw)
+    let (raw, _) = compile_text(text, path, false)?;
+    Ok((raw, Some(bytes)))
 }
 
 /// The rules of the file, or None when it does not exist. `name_the_file`
@@ -427,10 +430,18 @@ pub fn create_folder_of(path: &Path) -> Result<()> {
 /// (`Links::Refuse`): the rename would leave the other name on the old text,
 /// and a write in place that fails half way leaves both names cut off. A
 /// drop-in is always renamed, as docs/specs/RULES-JSON.md requires.
-pub fn write_atomically(path: &Path, document: &[Value], links: Links) -> Result<()> {
+///
+/// `read` is what `load_to_rewrite` read. A file that differs from it is
+/// refused: an editor takes no lock, and the rename would drop its save.
+pub fn write_atomically(
+    path: &Path,
+    document: &[Value],
+    links: Links,
+    read: Option<&[u8]>,
+) -> Result<()> {
     let text = format!("{}\n", pretty(document)?);
     let Ok(link) = std::fs::read_link(path) else {
-        return replace_file(path, &text, links);
+        return replace_file(path, &text, links, read);
     };
     let link_directory = path.parent().unwrap_or(Path::new("."));
     let target = match std::fs::canonicalize(path) {
@@ -448,7 +459,7 @@ pub fn write_atomically(path: &Path, document: &[Value], links: Links) -> Result
     let _ = std::fs::remove_file(&temporary_link);
     std::os::unix::fs::symlink(&link, &temporary_link)
         .map_err(|e| Fail::error(format!("Cannot write {}: {e}", temporary_link.display())))?;
-    if let Err(failure) = replace_file(&target, &text, links) {
+    if let Err(failure) = replace_file(&target, &text, links, read) {
         let _ = std::fs::remove_file(&temporary_link);
         return Err(failure);
     }
@@ -466,7 +477,7 @@ pub enum Links {
 
 /// Replace the regular file at `path` with `text` through a temporary file in
 /// its directory.
-fn replace_file(path: &Path, text: &str, links: Links) -> Result<()> {
+fn replace_file(path: &Path, text: &str, links: Links, read: Option<&[u8]>) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
     if links == Links::Refuse && std::fs::metadata(path).is_ok_and(|metadata| metadata.nlink() > 1)
@@ -493,7 +504,23 @@ fn replace_file(path: &Path, text: &str, links: Links) -> Result<()> {
     if let Ok(metadata) = std::fs::metadata(path) {
         let _ = std::fs::set_permissions(&temporary, metadata.permissions());
     }
+    // Last before the rename, so that the time in which a save is lost is short.
+    if let Err(failure) = refuse_if_changed(path, read) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(failure);
+    }
     rename_over(&temporary, path)
+}
+
+fn refuse_if_changed(path: &Path, read: Option<&[u8]>) -> Result<()> {
+    if read_file(path)?.as_deref() == read {
+        return Ok(());
+    }
+    Err(Fail::error(format!(
+        "Cannot rewrite {}: another program changed it in the meantime. \
+         Nothing was written; run the command again.",
+        path.display()
+    )))
 }
 
 fn write_synced(file: std::io::Result<std::fs::File>, bytes: &[u8]) -> std::io::Result<()> {
@@ -571,19 +598,19 @@ mod tests {
         std::fs::write(&file, "[]\n").unwrap();
         std::fs::hard_link(&file, &other_name).unwrap();
         let inode = std::fs::metadata(&file).unwrap().ino();
-        let refused = write_atomically(&file, &document, Links::Refuse)
+        let refused = write_atomically(&file, &document, Links::Refuse, Some(b"[]\n"))
             .unwrap_err()
             .to_string();
         assert!(refused.contains("it has a second hard link"), "{refused}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
         assert_eq!(std::fs::metadata(&file).unwrap().ino(), inode);
 
-        write_atomically(&file, &document, Links::Cut).unwrap();
+        write_atomically(&file, &document, Links::Cut, Some(b"[]\n")).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
         assert_eq!(std::fs::read_to_string(&other_name).unwrap(), "[]\n");
 
         // With one name left, the rename is not refused.
-        write_atomically(&file, &[], Links::Refuse).unwrap();
+        write_atomically(&file, &[], Links::Refuse, Some(written.as_bytes())).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
         let names: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
@@ -594,6 +621,46 @@ mod tests {
         assert_eq!(Target::User.links(), Links::Refuse);
         assert_eq!(Target::Other.links(), Links::Refuse);
         assert_eq!(Target::DropIn("a.json".to_string()).links(), Links::Cut);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A save by a program that takes no lock, between the read and the rename,
+    /// stays: a changed, a new and a deleted file, and one behind a symlink.
+    #[test]
+    fn a_write_refuses_a_file_that_changed_after_the_read() {
+        let folder = scratch_folder("changed");
+        let (file, link) = (folder.join("rules.json"), folder.join("link.json"));
+        std::os::unix::fs::symlink("rules.json", &link).unwrap();
+        let (old, saved) = (
+            "[]\n",
+            "[{\"match\":{\"class\":\"foot\"},\"tile\":\"left\"}]\n",
+        );
+
+        for (path, before, after) in [
+            (&file, Some(old), Some(saved)),
+            (&file, None, Some(saved)),
+            (&file, Some(old), None),
+            (&link, Some(old), Some(saved)),
+        ] {
+            let put = |text: Option<&str>| match text {
+                Some(text) => std::fs::write(&file, text).unwrap(),
+                None => std::fs::remove_file(&file).unwrap_or_default(),
+            };
+            put(before);
+            let (document, read) = load_to_rewrite(path).unwrap();
+            put(after);
+
+            let refusal = write_atomically(path, &document, Links::Refuse, read.as_deref())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.contains("another program changed it in the meantime"),
+                "{before:?} to {after:?}: {refusal}"
+            );
+            assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), after);
+            let left = std::fs::read_dir(&folder).unwrap().count();
+            assert_eq!(left, 1 + usize::from(after.is_some()), "a file is left");
+        }
         std::fs::remove_dir_all(&folder).ok();
     }
 

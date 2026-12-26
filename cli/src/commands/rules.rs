@@ -687,7 +687,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         create_folder_of(&path)?;
         lock_folder_of(&path)?
     };
-    let mut raw = load_to_rewrite(&path)?;
+    let (mut raw, read) = load_to_rewrite(&path)?;
 
     let position = match options.at {
         None => raw.len(),
@@ -713,7 +713,7 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    write_atomically(&path, &raw, target.links())?;
+    write_atomically(&path, &raw, target.links(), read.as_deref())?;
     drop(lock);
     println!("Added rule {position} to {}", path.display());
     warn_after_write(&target, ctx, &raw);
@@ -738,7 +738,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     } else {
         lock_folder_of(&path)?
     };
-    let mut raw = load_to_rewrite(&path)?;
+    let (mut raw, read) = load_to_rewrite(&path)?;
     // A number too large for usize is past the end like any other.
     let Some(index) = index.parse().ok().filter(|index| *index < raw.len()) else {
         return Err(Fail::error(format!(
@@ -752,7 +752,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
         println!("{}", pretty(&raw)?);
         return Ok(());
     }
-    write_atomically(&path, &raw, target.links())?;
+    write_atomically(&path, &raw, target.links(), read.as_deref())?;
     drop(lock);
     println!("Removed rule {index} from {}", path.display());
     warn_after_write(&target, ctx, &raw);

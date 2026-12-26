@@ -14,6 +14,8 @@ edge cases both MUST produce.
   `^[A-Za-z0-9][A-Za-z0-9._-]*\.json$`. Any other entry MUST be skipped with
   no message: a dot-name, a `~` backup, a `.off` file.
 - A writer MUST write a drop-in to a dot-name in `rules.d/`, then rename it.
+- A writer that edits a file MUST NOT replace it when it changed after the
+  writer read it.
 - An absent file or folder adds no rules. The part of the
   extension that runs in GNOME Shell writes no file.
 
