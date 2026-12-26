@@ -7,7 +7,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { DBUS_INTERFACE_XML } from './dbus-interface.js';
-import { FRAME_LIMIT, matchPredicate } from './rules-format.js';
+import { FRAME_LIMIT, SELECTOR_KINDS, matchPredicate } from './rules-format.js';
 import {
     SourceSet, looksUnmapped, maximizeFlags, mayBeVisible, minimizeWindow,
     skipNextEffect, watchFirstShow,
@@ -28,10 +28,6 @@ const CAPABILITIES = [
     'keybindings',
     'no-animation', 'activate-no-animation',
 ];
-
-// The match kinds the D-Bus methods take. rules.json has more (see
-// MATCH_KINDS in rules-format.js); those stay out of this interface.
-const SELECTOR_KINDS = ['class', 'title', 'substring', 'pid'];
 
 export const DBUS_OBJECT_PATH = '/org/gnome/Shell/Extensions/WindowControl';
 const DBUS_ERROR_DISABLED = 'org.gnome.Shell.Extensions.WindowControl.Disabled';

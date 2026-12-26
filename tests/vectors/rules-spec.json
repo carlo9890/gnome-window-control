@@ -7,6 +7,7 @@
     "Two implementations read this file and must agree on every case:",
     "  tests/check-rules-format.js   the extension's grammar (rules-format.js)",
     "  cli/src/rules.rs              wctl rules check",
+    "  cli/src/selector.rs           the wctl window selector ('match' only)",
     "",
     "'document' is the PARSED document, never file text: a malformed-JSON case",
     "would pin an engine-specific parser message that the two runtimes cannot",
@@ -941,8 +942,11 @@
       "The match predicate, shared by the D-Bus selector and rules.json.",
       "'window' is the duck-typed window the predicate is applied to.",
       "'min_width' pins the monitor condition: does a monitor 'monitor_width'",
-      "logical pixels wide (null: no such monitor) meet the rule's min_width?"
+      "logical pixels wide (null: no such monitor) meet the rule's min_width?",
+      "'selector_kinds' are the kinds the D-Bus methods and the wctl selector",
+      "take; rules.json takes others too."
     ],
+    "selector_kinds": ["class", "title", "substring", "pid"],
     "cases": [
       { "name": "class is exact", "kind": "class", "value": "kitty", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": true },
       { "name": "class is case sensitive", "kind": "class", "value": "Kitty", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": false },
@@ -970,7 +974,8 @@
       { "name": "class_prefix does not read the title", "kind": "class_prefix", "value": "vim", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": false },
       { "name": "class_prefix against a null class", "kind": "class_prefix", "value": "kitty", "window": { "wm_class": null, "title": "kitty", "pid": 100 }, "matches": false },
       { "name": "pid is numeric equality", "kind": "pid", "value": "100", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": true },
-      { "name": "pid mismatch", "kind": "pid", "value": "101", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": false }
+      { "name": "pid mismatch", "kind": "pid", "value": "101", "window": { "wm_class": "kitty", "title": "vim", "pid": 100 }, "matches": false },
+      { "name": "the largest pid", "kind": "pid", "value": "2147483647", "window": { "wm_class": "kitty", "title": "vim", "pid": 2147483647 }, "matches": true }
     ],
     "no_predicate": [
       { "name": "an unknown kind", "kind": "nonsense", "value": "x" },
@@ -980,7 +985,8 @@
       { "name": "an empty class prefix would match every window", "kind": "class_prefix", "value": "" },
       { "name": "pid zero is the unknown-pid sentinel", "kind": "pid", "value": "0" },
       { "name": "a negative pid", "kind": "pid", "value": "-1" },
-      { "name": "a non-numeric pid", "kind": "pid", "value": "abc" }
+      { "name": "a non-numeric pid", "kind": "pid", "value": "abc" },
+      { "name": "a pid beyond int32", "kind": "pid", "value": "2147483648" }
     ],
     "min_width": [
       { "name": "no min_width fits any monitor", "min_width": null, "monitor_width": 1280, "fits": true },

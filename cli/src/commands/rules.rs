@@ -3,29 +3,40 @@
 //! `wctl rules` -- the auto-placement rules files the extension reads:
 //! rules.json, then the drop-in files in rules.d.
 //!
-//! The files are local and so is the grammar (`crate::rules`), and the
-//! extension picks a change up on its own through its directory monitor
-//! (rules.js). `check`, `list` and `path` never open the bus.
-//! `add` and `remove` open it only after a file the extension reads is
-//! written, to warn that the loaded extension does not report the `rules`
-//! capability. `test` opens it to resolve a live window, and refuses an
-//! extension without that capability or without the capability of a match key
-//! or a rule key the file holds. `apply` asks the extension to apply the rules
-//! it has loaded again.
+//! The files are local (`crate::rules_files`) and so is the grammar
+//! (`crate::rules`), and the extension picks a change up on its own through its
+//! directory monitor (rules.js). `check`, `list` and `path` never open the bus.
+//! `add` and `remove` open it only after a file the extension reads is written,
+//! to warn that the loaded extension does not report the `rules` capability.
+//! `test` opens it to resolve a live window, and refuses an extension without
+//! that capability or without the capability of a match key or a rule key the
+//! file holds. `apply` asks the extension to apply the rules it has loaded
+//! again.
 //!
 //! `rules` is a single entry in `COMMANDS`, with the subcommand parsed here, so
 //! the flat dispatch inventory in main.rs stays flat and the cross-checks
 //! against the help text and both completion scripts keep working unchanged.
 
-use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::fail::{Fail, Result};
+use crate::commands::{
+    header, index, monitor_list, parse_json_flag, print_table, rect_json, take_flag, words,
+    workarea_if_present, workarea_of,
+};
+use crate::fail::{not_found, Fail, Result, EXIT_NO_EXTENSION};
+use crate::geometry;
 use crate::model::{self, Ctx};
-use crate::rules;
+use crate::rules::{self, cross_file_shadows, newly_shadowed, shadows, MatchKey};
+use crate::rules_files::{
+    create_folder_of, drop_in_folder, files_around, load_to_rewrite, lock_folder_of, numbered,
+    order_of, pretty, read_file, read_rules, rules_path, write_atomically, LoadOrder, RuleFile,
+    Target, USER_LABEL,
+};
+use crate::selector;
+use crate::table::sanitize;
 
 /// The capability an extension reports when it applies rules.json.
 pub const RULES_CAPABILITY: &str = "rules";
@@ -36,10 +47,6 @@ pub const RULES_CAPABILITY: &str = "rules";
 /// must cost a moment and no more: `rules add` runs from keybindings, and the
 /// 25 s a real call is entitled to would read as a hang.
 const CAPABILITY_PROBE: Duration = Duration::from_secs(1);
-
-/// How long `add` and `remove` wait for the lock of the rules folder. Another
-/// one holds it for a few milliseconds.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The capability an extension reports when it serves ApplyRules.
 const APPLY_CAPABILITY: &str = "rules-apply";
@@ -66,7 +73,7 @@ const NO_RULES_SUPPORT: &str =
 /// reports when it knows them and the warning for one that does not.
 const NEWER_MATCH_KEYS: [(&[&str], &str, &str); 3] = [
     (
-        &["title_prefix", "title_suffix"],
+        &[MatchKey::TitlePrefix.name(), MatchKey::TitleSuffix.name()],
         "rules-title-affix",
         "The extension GNOME Shell has loaded does not know title_prefix and \
          title_suffix. It refuses a rules file that has one, so no rule is applied \
@@ -74,7 +81,7 @@ const NEWER_MATCH_KEYS: [(&[&str], &str, &str); 3] = [
          out and back in on Wayland).",
     ),
     (
-        &["class_prefix"],
+        &[MatchKey::ClassPrefix.name()],
         "rules-class-prefix",
         "The extension GNOME Shell has loaded does not know class_prefix. It \
          refuses a rules file that has it, so no rule is applied until a newer \
@@ -166,29 +173,11 @@ const ADD_USAGE: &str =
     "Usage: wctl rules add <-c CLASS|-t TITLE|-s SUBSTR|--title-prefix TEXT|--title-suffix TEXT|--class-prefix TEXT> [tile POSITION|place X Y W H|center [AXIS]] \
 [--min-width N] [--workspace N] [--monitor N] [--overlay] [--at N] [--dry-run]";
 
-/// The rules file the extension reads.
-///
-/// `$XDG_CONFIG_HOME/gnome-window-control/rules.json`, falling back to
-/// `~/.config` when that is unset or empty -- the same rule
-/// `GLib.get_user_config_dir()` applies inside the extension, so both name the
-/// same file for the same user.
-pub fn default_path() -> Result<PathBuf> {
-    let base = match std::env::var("XDG_CONFIG_HOME") {
-        Ok(value) if !value.is_empty() => PathBuf::from(value),
-        _ => {
-            let home = std::env::var("HOME")
-                .map_err(|_| Fail::error("Neither XDG_CONFIG_HOME nor HOME is set"))?;
-            PathBuf::from(home).join(".config")
-        }
-    };
-    Ok(base.join("gnome-window-control").join("rules.json"))
-}
-
 /// Take `--file PATH` out of the argument list, leaving the rest.
 fn take_file_option(args: &[String]) -> Result<(Option<PathBuf>, Vec<String>)> {
     let mut path = None;
     let mut rest = Vec::with_capacity(args.len());
-    for word in super::words(args) {
+    for word in words(args) {
         if word[0] != "--file" {
             rest.extend_from_slice(word);
             continue;
@@ -204,133 +193,6 @@ fn take_file_option(args: &[String]) -> Result<(Option<PathBuf>, Vec<String>)> {
         path = Some(PathBuf::from(value));
     }
     Ok((path, rest))
-}
-
-/// The file a subcommand acts on: the `--file` one, else the extension's own.
-fn rules_path(file: Option<PathBuf>) -> Result<PathBuf> {
-    file.map_or_else(default_path, Ok)
-}
-
-/// The drop-in folder beside `user_file`, the `default_path()`.
-fn drop_in_folder(user_file: &Path) -> PathBuf {
-    user_file.with_file_name("rules.d")
-}
-
-const USER_LABEL: &str = "rules.json";
-
-/// One file of the load order. `name` is None for rules.json, so the order of
-/// the names is the load order.
-struct Source {
-    name: Option<String>,
-    path: PathBuf,
-}
-
-impl Source {
-    /// The label a message names the file by: rules.json, or rules.d/<name>.
-    fn label(&self) -> String {
-        match &self.name {
-            None => USER_LABEL.to_string(),
-            Some(name) => format!("rules.d/{name}"),
-        }
-    }
-}
-
-/// The drop-in files in `folder`, in load order. A missing folder has none.
-/// `metadata` follows a symlink, and skips a FIFO before anything opens it.
-fn drop_ins(folder: &Path) -> Result<Vec<Source>> {
-    let entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => {
-            return Err(Fail::error(format!(
-                "Cannot read {}: {e}",
-                folder.display()
-            )))
-        }
-    };
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| {
-            rules::is_drop_in_name(name)
-                && std::fs::metadata(folder.join(name)).is_ok_and(|metadata| metadata.is_file())
-        })
-        .collect();
-    names.sort();
-    Ok(names
-        .into_iter()
-        .map(|name| Source {
-            path: folder.join(&name),
-            name: Some(name),
-        })
-        .collect())
-}
-
-/// The rules of one file, under its source label.
-struct RuleFile {
-    label: String,
-    path: PathBuf,
-    raw: Vec<Value>,
-    compiled: Vec<rules::Rule>,
-}
-
-/// Every rule of the files, in load order: (label, index in the file, rule).
-fn numbered(files: &[RuleFile]) -> impl Iterator<Item = (&str, usize, &rules::Rule)> {
-    files.iter().flat_map(|file| {
-        let label = file.label.as_str();
-        let rules = file.compiled.iter().enumerate();
-        rules.map(move |(index, rule)| (label, index, rule))
-    })
-}
-
-/// The rules of one file, or None when it does not exist.
-fn load_file(source: &Source, name_the_file: bool) -> Result<Option<RuleFile>> {
-    Ok(
-        read_rules(&source.path, name_the_file)?.map(|(raw, compiled)| RuleFile {
-            label: source.label(),
-            path: source.path.clone(),
-            raw,
-            compiled,
-        }),
-    )
-}
-
-/// Each file with what loading it gave: None when it does not exist.
-type LoadOrder = Vec<(Source, Result<Option<RuleFile>>)>;
-
-/// rules.json, then each drop-in file beside it, each loaded on its own as
-/// the extension loads it. What a file that does not load means is the
-/// subcommand's to decide. With a drop-in file, a validation message of
-/// rules.json names its path, as a drop-in's does; without one it names no
-/// file.
-///
-/// A rules.d that cannot be listed is a warning: the extension still loads
-/// rules.json then.
-fn load_order(user_file: &Path) -> LoadOrder {
-    let drop_ins = drop_ins(&drop_in_folder(user_file)).unwrap_or_else(|failure| {
-        eprintln!("Warning: {failure}");
-        Vec::new()
-    });
-    let user = Source {
-        name: None,
-        path: user_file.to_path_buf(),
-    };
-    let user_rules = load_file(&user, !drop_ins.is_empty());
-    std::iter::once((user, user_rules))
-        .chain(drop_ins.into_iter().map(|source| {
-            let rules = load_file(&source, true);
-            (source, rules)
-        }))
-        .collect()
-}
-
-/// The files a subcommand reads: the `--file` one alone, else the load order.
-fn order_of(file: Option<PathBuf>) -> Result<LoadOrder> {
-    let Some(path) = file else {
-        return Ok(load_order(&default_path()?));
-    };
-    let source = Source { name: None, path };
-    let rules = load_file(&source, false);
-    Ok(vec![(source, rules)])
 }
 
 /// The files of the load order that load, and the failure of rules.json when
@@ -372,45 +234,6 @@ fn loaded_files(order: LoadOrder) -> Result<LoadedFiles> {
     Ok(loaded)
 }
 
-/// The bytes of the rules file, or None when it does not exist. Not an error:
-/// an absent file means no rules.
-///
-/// The extension's own rules.json is refused before it is opened when it is
-/// no regular file, as the extension skips it: a read of a FIFO does not
-/// finish while nothing writes to it. An explicit `--file` may be a pipe, as
-/// in `--file <(...)`. `metadata` follows a symlink.
-fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(metadata)
-            if !metadata.is_file() && default_path().is_ok_and(|user_file| user_file == path) =>
-        {
-            return Err(Fail::error(format!(
-                "Cannot read {}: not a regular file",
-                path.display()
-            )))
-        }
-        _ => {}
-    }
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Fail::error(format!("Cannot read {}: {e}", path.display()))),
-    }
-}
-
-/// Parse the file text, reporting a syntax error the way the extension's load
-/// failure reads: the file is refused whole.
-///
-/// serde_json refuses some text the extension's `JSON.parse` loads: a number
-/// too large for a double such as `1e400` (the extension then gives the key's
-/// own message), a lone surrogate escape, and arrays nested past the recursion
-/// limit. `wctl rules add` never writes any of these.
-fn parse(text: &str, path: &Path) -> Result<Value> {
-    serde_json::from_str(text)
-        .map_err(|e| Fail::error(format!("{}: not valid JSON: {e}", path.display())))
-}
-
 /// `wctl rules check [--file PATH] [--json]`
 ///
 /// The verdict and the message text are the extension's own, from
@@ -418,7 +241,7 @@ fn parse(text: &str, path: &Path) -> Result<Value> {
 /// message printed here is the message the journal would carry.
 fn check(args: &[String]) -> Result<()> {
     let (file, rest) = take_file_option(args)?;
-    let json = super::parse_json_flag(&rest)?;
+    let json = parse_json_flag(&rest)?;
     report_files(order_of(file)?, json)
 }
 
@@ -491,6 +314,10 @@ fn report_files(order: LoadOrder, json: bool) -> Result<()> {
         }
     }
 
+    let loaded: Vec<_> = loaded
+        .iter()
+        .map(|file| (file.label.as_str(), file.compiled.as_slice()))
+        .collect();
     for (earlier, earlier_index, later, later_index) in cross_file_shadows(&loaded) {
         eprintln!(
             "Warning: rule {earlier_index} of {earlier} already matches every window rule \
@@ -518,234 +345,11 @@ fn report_files(order: LoadOrder, json: bool) -> Result<()> {
     Err(last)
 }
 
-/// Each rule that a rule of an earlier file shadows, as (earlier label, index,
-/// later label, index), with the first rule that shadows it. A rule shadowed
-/// within its own file is left to `rules add`, which warns when it is written.
-fn cross_file_shadows(files: &[RuleFile]) -> Vec<(&str, usize, &str, usize)> {
-    let mut found = Vec::new();
-    for (position, file) in files.iter().enumerate() {
-        for (later_index, later) in file.compiled.iter().enumerate() {
-            let shadowing = numbered(&files[..position]).find(|(_, _, rule)| shadows(rule, later));
-            if let Some((label, index, _)) = shadowing {
-                found.push((label, index, file.label.as_str(), later_index));
-            }
-        }
-    }
-    found
-}
-
-/// The document for `add` and `remove`, which rewrite it whole: acting on a
-/// file we could not read correctly would discard whatever the user actually
-/// wrote. So a file that is not UTF-8 is refused here, though the
-/// extension loads it: the rewrite would put U+FFFD over those bytes.
-fn load_to_rewrite(path: &Path) -> Result<Vec<Value>> {
-    let Some(bytes) = read_file(path)? else {
-        return Ok(Vec::new());
-    };
-    let text = String::from_utf8(bytes).map_err(|_| {
-        Fail::error(format!(
-            "Cannot rewrite {}: it has bytes that are not UTF-8, and they would be lost. \
-             Save the file as UTF-8 first.",
-            path.display()
-        ))
-    })?;
-    compile_text(&text, path, false).map(|(raw, _)| raw)
-}
-
-/// The rules of the file, or None when it does not exist. `name_the_file`
-/// puts the path before a validation message, which names no file of its own;
-/// a read or parse failure names it already.
-fn read_rules(path: &Path, name_the_file: bool) -> Result<Option<(Vec<Value>, Vec<rules::Rule>)>> {
-    let Some(bytes) = read_file(path)? else {
-        return Ok(None);
-    };
-    compile_text(&rules::decode(&bytes), path, name_the_file).map(Some)
-}
-
-fn compile_text(
-    text: &str,
-    path: &Path,
-    name_the_file: bool,
-) -> Result<(Vec<Value>, Vec<rules::Rule>)> {
-    let document = parse(text, path)?;
-    let compiled = rules::compile_rules(&document).map_err(|message| {
-        if name_the_file {
-            Fail::error(format!("{}: {message}", path.display()))
-        } else {
-            Fail::error(message)
-        }
-    })?;
-    let raw = document
-        .as_array()
-        .expect("compile_rules refuses a non-array")
-        .clone();
-    Ok((raw, compiled))
-}
-
-/// The document as `list --json` and `--dry-run` print it and a write stores it.
-fn pretty(document: &[Value]) -> Result<String> {
-    serde_json::to_string_pretty(document).map_err(|e| Fail::error(e.to_string()))
-}
-
-/// Take the lock that `add` and `remove` hold from the read of the file to its
-/// replacement, so that of two at a time the second reads what the first wrote.
-///
-/// The lock is on the folder: the file itself is another one after each write.
-/// It ends when the returned handle is dropped. A file system without locks
-/// gives none, and the command goes on as it would alone. A lock that another
-/// program keeps is an error: a wait without an end would say nothing.
-fn lock_folder_of(path: &Path) -> Result<Option<std::fs::File>> {
-    let Ok(folder) = std::fs::File::open(folder_of(path)) else {
-        return Ok(None);
-    };
-    let give_up = Instant::now() + LOCK_TIMEOUT;
-    loop {
-        match folder.try_lock() {
-            Ok(()) => return Ok(Some(folder)),
-            Err(TryLockError::Error(_)) => return Ok(None),
-            Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(TryLockError::WouldBlock) => {
-                return Err(Fail::error(format!(
-                    "Cannot change {}: another program holds the lock of its folder",
-                    path.display()
-                )))
-            }
-        }
-    }
-}
-
-/// The folder of `path`. A bare file name has an empty parent.
-fn folder_of(path: &Path) -> &Path {
-    path.parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
-
-fn create_folder_of(path: &Path) -> Result<()> {
-    let folder = folder_of(path);
-    std::fs::create_dir_all(folder)
-        .map_err(|e| Fail::error(format!("Cannot create {}: {e}", folder.display())))
-}
-
-/// Write the document, atomically.
-///
-/// Serialise to a temp file in the SAME directory and rename over the target.
-/// A rename within a directory is atomic, so a reader never sees a half-written
-/// file -- and the extension watches the directory rather than the file for
-/// exactly this pattern (see the directory monitor in rules.js), so the reload
-/// fires.
-///
-/// A symlinked `path`, say into a dotfiles repository, is written through: the
-/// file it points to is replaced, then the link is replaced by an identical one.
-/// Replacing the link with the file would cut the repository copy off, and
-/// writing only the target would raise no event in the watched directory. A
-/// dangling link names the file to create. The new link is made before the
-/// target is touched, so a link that cannot be made changes nothing.
-///
-/// A file with a second hard link, say a dotfiles copy, is refused
-/// (`Links::Refuse`): the rename would leave the other name on the old text,
-/// and a write in place that fails half way leaves both names cut off. A
-/// drop-in is always renamed, as docs/specs/RULES-JSON.md requires.
-fn write_atomically(path: &Path, document: &[Value], links: Links) -> Result<()> {
-    let text = format!("{}\n", pretty(document)?);
-    let Ok(link) = std::fs::read_link(path) else {
-        return replace_file(path, &text, links);
-    };
-    let link_directory = path.parent().unwrap_or(Path::new("."));
-    let target = match std::fs::canonicalize(path) {
-        Ok(target) => target,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => link_directory.join(&link),
-        Err(e) => {
-            return Err(Fail::error(format!(
-                "Cannot resolve {}: {e}",
-                path.display()
-            )))
-        }
-    };
-
-    let temporary_link = link_directory.join(temporary_name(path, ".link"));
-    let _ = std::fs::remove_file(&temporary_link);
-    std::os::unix::fs::symlink(&link, &temporary_link)
-        .map_err(|e| Fail::error(format!("Cannot write {}: {e}", temporary_link.display())))?;
-    if let Err(failure) = replace_file(&target, &text, links) {
-        let _ = std::fs::remove_file(&temporary_link);
-        return Err(failure);
-    }
-    rename_over(&temporary_link, path)
-}
-
-/// What a write does with a file that has a second hard link.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Links {
-    /// Change nothing and fail.
-    Refuse,
-    /// Rename a new file over the name; the other names keep the old text.
-    Cut,
-}
-
-/// Replace the regular file at `path` with `text` through a temporary file in
-/// its directory.
-fn replace_file(path: &Path, text: &str, links: Links) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    if links == Links::Refuse && std::fs::metadata(path).is_ok_and(|metadata| metadata.nlink() > 1)
-    {
-        return Err(Fail::error(format!(
-            "Cannot rewrite {}: it has a second hard link, which the rewrite would cut off. \
-             Replace the hard link with a symlink, or edit the file by hand.",
-            path.display()
-        )));
-    }
-    create_folder_of(path)?;
-    let directory = folder_of(path);
-
-    let temporary = directory.join(temporary_name(path, ""));
-    // Synced before the rename: some file systems commit the rename before
-    // the data, and a power loss between the two leaves the rules file empty.
-    write_synced(std::fs::File::create(&temporary), text.as_bytes()).map_err(|e| {
-        // A write that fails after creating the file (a full disk) must not
-        // leave it next to the rules file.
-        let _ = std::fs::remove_file(&temporary);
-        Fail::error(format!("Cannot write {}: {e}", temporary.display()))
-    })?;
-    // The new file takes the place of the old one, so it keeps its mode.
-    if let Ok(metadata) = std::fs::metadata(path) {
-        let _ = std::fs::set_permissions(&temporary, metadata.permissions());
-    }
-    rename_over(&temporary, path)
-}
-
-fn write_synced(file: std::io::Result<std::fs::File>, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-
-    let mut file = file?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// `.<name of path><infix>.<pid>`. The leading dot keeps the extension from
-/// reading the file as a drop-in before the rename.
-fn temporary_name(path: &Path, infix: &str) -> std::ffi::OsString {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!("{infix}.{}", std::process::id()));
-    name
-}
-
-fn rename_over(temporary: &Path, path: &Path) -> Result<()> {
-    std::fs::rename(temporary, path).map_err(|e| {
-        let _ = std::fs::remove_file(temporary);
-        Fail::error(format!("Cannot replace {}: {e}", path.display()))
-    })
-}
-
 /// How a rule reads in the `list` table.
 fn describe_match(rule: &rules::Rule) -> String {
     rule.matches
         .iter()
-        .map(|m| format!("{}={}", m.key, m.value))
+        .map(|m| format!("{}={}", m.key.name(), m.value))
         .chain(
             rule.min_width
                 .map(|width| format!("{}={width}", rules::MIN_WIDTH_KEY)),
@@ -780,7 +384,7 @@ fn describe_action_or_none(rule: &rules::Rule) -> String {
 /// still prints rules.json alone: a script reads that document unchanged.
 fn list(args: &[String]) -> Result<()> {
     let (file, rest) = take_file_option(args)?;
-    let json = super::parse_json_flag(&rest)?;
+    let json = parse_json_flag(&rest)?;
     let merged = file.is_none();
 
     if json {
@@ -799,7 +403,7 @@ fn list(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    let mut header = super::header(&[
+    let mut header = header(&[
         "INDEX",
         "MATCH",
         "ACTION",
@@ -827,14 +431,14 @@ fn list(args: &[String]) -> Result<()> {
             rows.push(row);
         }
     }
-    super::print_table(&rows);
+    print_table(&rows);
     Ok(())
 }
 
 /// `wctl rules path [--file PATH | --dir]`
 fn path_command(args: &[String]) -> Result<()> {
     let (file, rest) = take_file_option(args)?;
-    let (dir, rest) = super::take_flag(&rest, "--dir");
+    let (dir, rest) = take_flag(&rest, "--dir");
     if let Some(unexpected) = rest.first() {
         return Err(Fail::error(format!("Unexpected argument: {unexpected}")));
     }
@@ -866,16 +470,16 @@ fn parse_rule_match(args: &[String]) -> Result<Value> {
 
     let first = args.first().map(String::as_str).unwrap_or("");
     let key = match first {
-        "-c" => "class",
-        "-t" => "title",
-        "-s" => "substr",
-        "--title-prefix" => "title_prefix",
-        "--title-suffix" => "title_suffix",
-        "--class-prefix" => "class_prefix",
+        "-c" => MatchKey::Class,
+        "-t" => MatchKey::Title,
+        "-s" => MatchKey::Substr,
+        "--title-prefix" => MatchKey::TitlePrefix,
+        "--title-suffix" => MatchKey::TitleSuffix,
+        "--class-prefix" => MatchKey::ClassPrefix,
         "-p" => return Err(refused("-p <PID>")),
         "focused" => return Err(refused("focused")),
         "" => return Err(Fail::error(ADD_USAGE)),
-        other if crate::selector::is_window_id(other) => return Err(refused("A window ID")),
+        other if selector::is_window_id(other) => return Err(refused("A window ID")),
         other => return Err(Fail::error(format!("Unknown selector option: {other}"))),
     };
     let Some(value) = args.get(1) else {
@@ -895,7 +499,7 @@ fn parse_rule_match(args: &[String]) -> Result<Value> {
         )));
     }
 
-    Ok(json!({ key: value }))
+    Ok(json!({ key.name(): value }))
 }
 
 /// Parse the value of the action `kind` of `rules add`, validating through the
@@ -908,12 +512,12 @@ fn parse_rule_action(kind: &str, rest: &[String]) -> Result<Value> {
             };
             // The command's own grammar, so a rule cannot accept a position
             // `wctl tile` would refuse.
-            crate::geometry::tile_cells(position)?;
+            geometry::tile_cells(position)?;
             Ok(json!(position))
         }
         "center" => match rest {
             [] => Ok(json!("both")),
-            [axis] => Ok(json!(crate::geometry::parse_center_axis(axis)?)),
+            [axis] => Ok(json!(geometry::parse_center_axis(axis)?)),
             _ => Err(Fail::error(
                 "Usage: wctl rules add <MATCH> center [horizontal|vertical|both]",
             )),
@@ -928,7 +532,7 @@ fn parse_rule_action(kind: &str, rest: &[String]) -> Result<Value> {
             // Resolved against the probe workarea, the same check the rule
             // itself gets at load time, so a percentage that cannot produce a
             // pixel is refused here rather than written and then rejected.
-            crate::geometry::resolve_place_rect(tokens, rules::PROBE_WORKAREA)?;
+            geometry::resolve_place_rect(tokens, rules::PROBE_WORKAREA)?;
             Ok(json!(tokens))
         }
         other => Err(Fail::error(format!(
@@ -937,182 +541,18 @@ fn parse_rule_action(kind: &str, rest: &[String]) -> Result<Value> {
     }
 }
 
-/// Does `earlier` match every window `later` would?
-///
-/// First match wins, so a new rule under a more general one is dead. Each of
-/// `earlier`'s predicates must be implied by one of `later`'s: an exact class
-/// or title by the same value, a substring by any title predicate whose value
-/// contains it, a prefix or suffix by a title or a like predicate that starts
-/// or ends with it, and a class prefix by a class or a class prefix that
-/// starts with it. An earlier `min_width` must be implied too: by a later one
-/// at least as large, tested against the same monitor.
-fn shadows(earlier: &rules::Rule, later: &rules::Rule) -> bool {
-    let width_implied = match (earlier.min_width, later.min_width) {
-        (None, _) => true,
-        (Some(general), Some(specific)) => specific >= general && earlier.monitor == later.monitor,
-        (Some(_), None) => false,
-    };
-    width_implied
-        && earlier.matches.iter().all(|general| {
-            later.matches.iter().any(|specific| {
-                match (general.key.as_str(), specific.key.as_str()) {
-                    ("class", "class") | ("title", "title") => general.value == specific.value,
-                    ("substr", "title" | "substr" | "title_prefix" | "title_suffix") => {
-                        specific.value.contains(&general.value)
-                    }
-                    ("title_prefix", "title" | "title_prefix")
-                    | ("class_prefix", "class" | "class_prefix") => {
-                        specific.value.starts_with(&general.value)
-                    }
-                    ("title_suffix", "title" | "title_suffix") => {
-                        specific.value.ends_with(&general.value)
-                    }
-                    _ => false,
-                }
-            })
-        })
-}
-
-/// The rules after `position` that the rule there shadows and that no other
-/// rule before them shadows, in this file or in `earlier_files`: the ones a
-/// rule inserted there turns off.
-fn newly_shadowed(
-    earlier_files: &[&rules::Rule],
-    rules: &[rules::Rule],
-    position: usize,
-) -> Vec<usize> {
-    let added = &rules[position];
-    (position + 1..rules.len())
-        .filter(|&later| {
-            shadows(added, &rules[later])
-                && !earlier_files
-                    .iter()
-                    .any(|earlier| shadows(earlier, &rules[later]))
-                && !(0..later)
-                    .any(|earlier| earlier != position && shadows(&rules[earlier], &rules[later]))
-        })
-        .collect()
-}
-
-/// What the extension makes of the file `add` or `remove` writes.
-enum Target {
-    /// rules.json: no `--file`, or one that names it.
-    User,
-    /// A file in rules.d the extension reads, by its name.
-    DropIn(String),
-    /// A file in rules.d with a name the extension skips.
-    SkippedName(String),
-    /// Any other `--file`: the extension never reads it.
-    Other,
-}
-
-impl Target {
-    fn of(file: Option<&Path>) -> Self {
-        let Some(path) = file else {
-            return Target::User;
-        };
-        let Ok(user_file) = default_path() else {
-            return Target::Other;
-        };
-        // rules.json may be a link, say into a dotfiles repository, and
-        // `--file` may name the file it points to.
-        if let (Ok(file), Ok(user)) = (
-            std::fs::canonicalize(path),
-            std::fs::canonicalize(&user_file),
-        ) {
-            if file == user {
-                return Target::User;
-            }
-        }
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Target::Other;
-        };
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        let folder = resolve_folder(parent);
-        let user_folder = user_file.parent().map(resolve_folder);
-        if Some(&folder) == user_folder.as_ref() && Some(name) == user_file.file_name() {
-            return Target::User;
-        }
-        if folder != resolve_folder(&drop_in_folder(&user_file)) {
-            return Target::Other;
-        }
-        let name = name.to_string_lossy().into_owned();
-        if rules::is_drop_in_name(&name) {
-            Target::DropIn(name)
-        } else {
-            Target::SkippedName(name)
-        }
+/// After a write: warn about what keeps the extension from applying it.
+fn warn_after_write(target: &Target, ctx: &Ctx, document: &[Value]) {
+    match target {
+        Target::User => warn_if_unsupported(ctx, document, false),
+        Target::DropIn(_) => warn_if_unsupported(ctx, document, true),
+        Target::SkippedName(name) => eprintln!(
+            "Warning: The extension does not read {name} in rules.d. A drop-in \
+             name starts with a letter or a digit, has only letters, digits, \
+             '.', '_' and '-', and ends in .json."
+        ),
+        Target::Other => {}
     }
-
-    fn links(&self) -> Links {
-        match self {
-            Target::DropIn(_) => Links::Cut,
-            Target::User | Target::SkippedName(_) | Target::Other => Links::Refuse,
-        }
-    }
-
-    /// After a write: warn about what keeps the extension from applying it.
-    fn warn_after_write(&self, ctx: &Ctx, document: &[Value]) {
-        match self {
-            Target::User => warn_if_unsupported(ctx, document, false),
-            Target::DropIn(_) => warn_if_unsupported(ctx, document, true),
-            Target::SkippedName(name) => eprintln!(
-                "Warning: The extension does not read {name} in rules.d. A drop-in \
-                 name starts with a letter or a digit, has only letters, digits, \
-                 '.', '_' and '-', and ends in .json."
-            ),
-            Target::Other => {}
-        }
-    }
-}
-
-/// `folder` as an absolute path without symlinks. A folder that does not
-/// exist yet, as rules.d before the first drop-in, is resolved through its
-/// parent, so a relative `--file rules.d/x.json` still names rules.d.
-fn resolve_folder(folder: &Path) -> PathBuf {
-    let Ok(absolute) = std::path::absolute(folder) else {
-        return folder.to_path_buf();
-    };
-    if let Ok(resolved) = std::fs::canonicalize(&absolute) {
-        return resolved;
-    }
-    match (absolute.parent(), absolute.file_name()) {
-        (Some(parent), Some(name)) => {
-            std::fs::canonicalize(parent).map_or(absolute.clone(), |parent| parent.join(name))
-        }
-        _ => absolute,
-    }
-}
-
-/// The other files of the load order, split around `target`: a rule in a file
-/// before it can shadow the new rule, and the new rule can shadow one in a
-/// file after it. A file that does not load is left out; `rules check` names
-/// it.
-fn files_around(target: &Target) -> (Vec<RuleFile>, Vec<RuleFile>) {
-    let own = match target {
-        Target::User => None,
-        Target::DropIn(name) => Some(name.as_str()),
-        Target::SkippedName(_) | Target::Other => return (Vec::new(), Vec::new()),
-    };
-    let Ok(user_file) = default_path() else {
-        return (Vec::new(), Vec::new());
-    };
-    let (mut before, mut after) = (Vec::new(), Vec::new());
-    for (source, rules) in load_order(&user_file) {
-        let side = match source.name.as_deref().cmp(&own) {
-            std::cmp::Ordering::Less => &mut before,
-            std::cmp::Ordering::Greater => &mut after,
-            std::cmp::Ordering::Equal => continue,
-        };
-        if let Ok(Some(file)) = rules {
-            side.push(file);
-        }
-    }
-    (before, after)
 }
 
 /// The options of `rules add` that take a value.
@@ -1130,7 +570,7 @@ struct AddOptions {
 fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
     let mut options = AddOptions::default();
     let mut rest = Vec::with_capacity(args.len());
-    for word in super::words(args) {
+    for word in words(args) {
         let option = word[0].as_str();
         if !matches!(option, "--workspace" | "--monitor" | "--min-width" | "--at") {
             rest.extend_from_slice(word);
@@ -1141,7 +581,7 @@ fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
         };
         let not_a_number = || Fail::error(format!("{option} must be a non-negative number"));
         // i32 is the bound the rule itself is validated against.
-        let number = super::index(value, option).ok().map(i64::from);
+        let number = index(value, option).ok().map(i64::from);
         match option {
             "--workspace" => options.workspace = Some(number.ok_or_else(not_a_number)?),
             "--monitor" => options.monitor = Some(number.ok_or_else(not_a_number)?),
@@ -1154,7 +594,7 @@ fn take_add_options(args: &[String]) -> Result<(AddOptions, Vec<String>)> {
             // --at is a position in the file, not a rule field: any run of
             // digits is a number here, and one past the end is reported as
             // that.
-            _ if !crate::selector::is_window_id(value) => return Err(not_a_number()),
+            _ if !selector::is_window_id(value) => return Err(not_a_number()),
             _ => options.at = Some(value.clone()),
         }
     }
@@ -1208,8 +648,8 @@ fn warn_about_shadows(target: &Target, rules: &[rules::Rule], position: usize) {
 /// makes it an overlay.
 fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let (file, args) = take_file_option(args)?;
-    let (dry_run, args) = super::take_flag(&args, "--dry-run");
-    let (overlay, args) = super::take_flag(&args, "--overlay");
+    let (dry_run, args) = take_flag(&args, "--dry-run");
+    let (overlay, args) = take_flag(&args, "--overlay");
 
     let (options, rest) = take_add_options(&args)?;
 
@@ -1276,18 +716,18 @@ fn add(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     write_atomically(&path, &raw, target.links())?;
     drop(lock);
     println!("Added rule {position} to {}", path.display());
-    target.warn_after_write(ctx, &raw);
+    warn_after_write(&target, ctx, &raw);
     Ok(())
 }
 
 /// `wctl rules remove <INDEX> [--file PATH] [--dry-run]`
 fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let (file, args) = take_file_option(args)?;
-    let (dry_run, args) = super::take_flag(&args, "--dry-run");
+    let (dry_run, args) = take_flag(&args, "--dry-run");
     let [index] = args.as_slice() else {
         return Err(Fail::error("Usage: wctl rules remove <INDEX>"));
     };
-    if !crate::selector::is_window_id(index) {
+    if !selector::is_window_id(index) {
         return Err(Fail::error("Rule index must be a non-negative number"));
     }
 
@@ -1315,7 +755,7 @@ fn remove(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     write_atomically(&path, &raw, target.links())?;
     drop(lock);
     println!("Removed rule {index} from {}", path.display());
-    target.warn_after_write(ctx, &raw);
+    warn_after_write(&target, ctx, &raw);
     Ok(())
 }
 
@@ -1332,8 +772,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let usage = "Usage: wctl rules test <WINDOW> [--file PATH] [--json]";
     let (file, args) = take_file_option(args)?;
     let merged = file.is_none();
-    let (json, args) = super::take_flag(&args, "--json");
-    let selector = crate::selector::parse_exact(0, usage, &args)?;
+    let (json, args) = take_flag(&args, "--json");
+    let selector = selector::parse_exact(0, usage, &args)?;
 
     // The files are read BEFORE the bus call: a broken rules file is the
     // user's problem to fix either way, and reporting it costs nothing.
@@ -1346,12 +786,12 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     // again, after a second full timeout, at the window lookup.
     let capabilities = ctx.bus.get_capabilities()?;
     if !capabilities.iter().any(|name| name == RULES_CAPABILITY) {
-        return Err(Fail::error(NO_RULES_SUPPORT).with_code(crate::fail::EXIT_NO_EXTENSION));
+        return Err(Fail::error(NO_RULES_SUPPORT).with_code(EXIT_NO_EXTENSION));
     }
     let files = files_the_extension_loads(&capabilities, loaded)?;
     let rules: Vec<_> = numbered(&files).collect();
 
-    let id = crate::selector::lookup(ctx, &selector)?;
+    let id = selector::lookup(ctx, &selector)?;
     let window = ctx.window_by_id(id)?;
     let wm_class = model::text(&window, "wm_class").to_string();
     let title = model::text(&window, "title").to_string();
@@ -1387,9 +827,9 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let rule_monitor = winner.and_then(|rule| rule.monitor);
     let monitor = rule_monitor.unwrap_or(window_monitor) as i32;
     let workarea = if rule_monitor.is_some() {
-        super::workarea_if_present(ctx, monitor)?
+        workarea_if_present(ctx, monitor)?
     } else {
-        Some(super::workarea_of(ctx, monitor)?)
+        Some(workarea_of(ctx, monitor)?)
     };
     let frame = model::frame_rect(&window);
     // rules.js skips the geometry of a fullscreen window.
@@ -1412,8 +852,8 @@ fn test(ctx: &mut Ctx, args: &[String]) -> Result<()> {
             "overlay": winner.map(|rule| rule.overlay),
             "shadowed": matching.iter().skip(1).map(|(_, index, _)| index).collect::<Vec<_>>(),
             "monitor_index": monitor,
-            "workarea": workarea.map(super::rect_json),
-            "target": target.map(super::rect_json),
+            "workarea": workarea.map(rect_json),
+            "target": target.map(rect_json),
         });
         if workarea.is_none() {
             report["skipped"] = serde_json::json!(SKIPPED_NO_SUCH_MONITOR);
@@ -1603,7 +1043,7 @@ fn extension_files(
             only.label.as_str(),
             refused_keys(capabilities, &only.raw).first(),
         ) {
-            let failure = Fail::error(*warning).with_code(crate::fail::EXIT_NO_EXTENSION);
+            let failure = Fail::error(*warning).with_code(EXIT_NO_EXTENSION);
             return (warnings, Err(failure));
         }
     }
@@ -1620,7 +1060,7 @@ fn extension_files(
 /// (index, logical width) of every monitor, what `min_width` is compared
 /// against. Mutter's layout mode is asked only when a monitor is scaled.
 fn monitor_widths(ctx: &mut Ctx) -> Result<Vec<(i64, i64)>> {
-    let monitors = super::monitor_list(ctx)?;
+    let monitors = monitor_list(ctx)?;
     let scale = |monitor: &Value| monitor["scale"].as_f64().unwrap_or(1.0);
     let stage_is_logical = if monitors.iter().any(|monitor| scale(monitor) != 1.0) {
         ctx.bus.stage_is_logical()?
@@ -1650,7 +1090,7 @@ fn apply(ctx: &mut Ctx, args: &[String]) -> Result<()> {
     let selector = if args.is_empty() {
         None
     } else {
-        Some(crate::selector::parse_exact(
+        Some(selector::parse_exact(
             0,
             "Usage: wctl rules apply [<WINDOW>]",
             args,
@@ -1661,15 +1101,15 @@ fn apply(ctx: &mut Ctx, args: &[String]) -> Result<()> {
 
     let capabilities = ctx.bus.get_capabilities()?;
     if !capabilities.iter().any(|name| name == APPLY_CAPABILITY) {
-        return Err(Fail::error(NO_APPLY_SUPPORT).with_code(crate::fail::EXIT_NO_EXTENSION));
+        return Err(Fail::error(NO_APPLY_SUPPORT).with_code(EXIT_NO_EXTENSION));
     }
     files_the_extension_loads(&capabilities, loaded)?;
 
     // ApplyRules reads 0 as every open window, so the window ID 0, which no
     // window has, must not reach it.
     let id = match &selector {
-        Some(selector) => match crate::selector::lookup(ctx, selector)? {
-            0 => return Err(super::not_found(0)),
+        Some(selector) => match selector::lookup(ctx, selector)? {
+            0 => return Err(not_found(0)),
             id => id,
         },
         None => 0,
@@ -1697,8 +1137,8 @@ const SKIPPED_FULLSCREEN: &str = "fullscreen";
 fn window_line(id: u64, wm_class: &str, title: &str) -> String {
     format!(
         "Window {id}  class={}  title={}",
-        crate::table::sanitize(wm_class),
-        crate::table::sanitize(title)
+        sanitize(wm_class),
+        sanitize(title)
     )
 }
 
@@ -1706,7 +1146,7 @@ fn window_line(id: u64, wm_class: &str, title: &str) -> String {
 /// program, so the two lines that print one go through `sanitize`: a newline
 /// in a value would forge a line of the report.
 fn matched_line(label: &str, index: usize, rule: &rules::Rule) -> String {
-    crate::table::sanitize(&format!(
+    sanitize(&format!(
         "Matched {}: {} -> {}",
         rule_name(label, index),
         describe_match(rule),
@@ -1715,7 +1155,7 @@ fn matched_line(label: &str, index: usize, rule: &rules::Rule) -> String {
 }
 
 fn shadowed_line(label: &str, index: usize, rule: &rules::Rule) -> String {
-    crate::table::sanitize(&format!(
+    sanitize(&format!(
         "  {} also matches but is shadowed: {} -> {}",
         rule_name(label, index),
         describe_match(rule),
@@ -1769,7 +1209,11 @@ mod tests {
 
     #[test]
     fn a_match_value_cannot_forge_a_line_of_the_test_report() {
-        let forged = rule("title", "a\n  would place at 0,0 1x1\u{1b}[2J");
+        let forged = rules::compile_rule(
+            &json!({"match": {"title": "a\n  would place at 0,0 1x1\u{1b}[2J"}, "tile": "left"}),
+            0,
+        )
+        .expect("a valid rule");
         assert_eq!(
             matched_line(USER_LABEL, 0, &forged),
             "Matched rule 0: title=a?  would place at 0,0 1x1?[2J -> tile left"
@@ -1830,42 +1274,6 @@ mod tests {
         );
     }
 
-    /// An earlier min_width is a narrower rule unless the later one has at
-    /// least that min_width on the same monitor.
-    #[test]
-    fn shadows_follows_what_a_min_width_implies() {
-        let with = |min_width: Option<i64>, monitor: Option<i64>| {
-            let mut block = json!({"class": "kitty"});
-            if let Some(width) = min_width {
-                block["min_width"] = json!(width);
-            }
-            let mut rule = json!({"match": block, "tile": "left"});
-            if let Some(monitor) = monitor {
-                rule["monitor"] = json!(monitor);
-            }
-            rules::compile_rule(&rule, 0).expect("a valid rule")
-        };
-        let cases = [
-            (None, None, Some(3000), None, true),
-            (Some(3000), None, None, None, false),
-            (Some(3000), None, Some(3000), None, true),
-            (Some(3000), None, Some(3840), None, true),
-            (Some(3840), None, Some(3000), None, false),
-            (Some(3000), Some(1), Some(3000), None, false),
-            (Some(3000), Some(1), Some(3000), Some(1), true),
-        ];
-        for (earlier_width, earlier_monitor, later_width, later_monitor, expected) in cases {
-            assert_eq!(
-                shadows(
-                    &with(earlier_width, earlier_monitor),
-                    &with(later_width, later_monitor)
-                ),
-                expected,
-                "{earlier_width:?} on {earlier_monitor:?} before {later_width:?} on {later_monitor:?}"
-            );
-        }
-    }
-
     #[test]
     fn describe_match_names_the_min_width_last() {
         let rule = rules::compile_rule(
@@ -1876,84 +1284,6 @@ mod tests {
         assert_eq!(describe_match(&rule), "class=kitty min_width=3000");
     }
 
-    fn rule(key: &str, value: &str) -> rules::Rule {
-        rules::compile_rule(&json!({"match": {key: value}, "tile": "left"}), 0)
-            .expect("a valid rule")
-    }
-
-    /// Each title implication `shadows` knows, then the reverse of each: there
-    /// the earlier rule is the narrower one, and a warning would be false.
-    #[test]
-    fn shadows_follows_what_a_title_predicate_implies() {
-        let cases = [
-            ("substr", "port", "title_prefix", "Report", true),
-            ("substr", "port", "title_suffix", "Report", true),
-            ("title_prefix", "Rep", "title", "Report", true),
-            ("title_prefix", "Rep", "title_prefix", "Report", true),
-            ("title_suffix", "ort", "title", "Report", true),
-            ("title_suffix", "ort", "title_suffix", "Report", true),
-            ("title_prefix", "Report", "substr", "port", false),
-            ("title_suffix", "Report", "substr", "port", false),
-            ("title", "Report", "title_prefix", "Rep", false),
-            ("title_prefix", "Report", "title_prefix", "Rep", false),
-            ("title", "Report", "title_suffix", "ort", false),
-            ("title_suffix", "Report", "title_suffix", "ort", false),
-            ("title_prefix", "Rep", "title_suffix", "Rep", false),
-            ("title_suffix", "ort", "title_prefix", "ort", false),
-        ];
-        for (earlier_key, earlier_value, later_key, later_value, expected) in cases {
-            assert_eq!(
-                shadows(
-                    &rule(earlier_key, earlier_value),
-                    &rule(later_key, later_value)
-                ),
-                expected,
-                "{earlier_key}={earlier_value} before {later_key}={later_value}"
-            );
-        }
-    }
-
-    /// The class implications, then their reverse, as for the title above.
-    #[test]
-    fn shadows_follows_what_a_class_prefix_implies() {
-        let cases = [
-            ("class_prefix", "chrome-", "class", "chrome-a-Default", true),
-            (
-                "class_prefix",
-                "chrome-",
-                "class_prefix",
-                "chrome-github",
-                true,
-            ),
-            (
-                "class",
-                "chrome-a-Default",
-                "class_prefix",
-                "chrome-",
-                false,
-            ),
-            (
-                "class_prefix",
-                "chrome-github",
-                "class_prefix",
-                "chrome-",
-                false,
-            ),
-            ("class_prefix", "chrome-", "title_prefix", "chrome-", false),
-            ("title_prefix", "chrome-", "class_prefix", "chrome-", false),
-        ];
-        for (earlier_key, earlier_value, later_key, later_value, expected) in cases {
-            assert_eq!(
-                shadows(
-                    &rule(earlier_key, earlier_value),
-                    &rule(later_key, later_value)
-                ),
-                expected,
-                "{earlier_key}={earlier_value} before {later_key}={later_value}"
-            );
-        }
-    }
-
     fn file(label: &str, document: Value) -> RuleFile {
         let compiled = rules::compile_rules(&document).expect("a valid file");
         RuleFile {
@@ -1962,42 +1292,6 @@ mod tests {
             raw: document.as_array().expect("an array").clone(),
             compiled,
         }
-    }
-
-    /// Only a rule of an earlier file counts, and only the first one that
-    /// shadows a rule is named.
-    #[test]
-    fn cross_file_shadows_names_the_first_earlier_file_rule() {
-        let files = [
-            file(
-                "rules.json",
-                json!([{"match": {"class": "kitty"}, "tile": "left"}]),
-            ),
-            file(
-                "rules.d/a.json",
-                json!([
-                    {"match": {"class": "kitty"}, "tile": "right"},
-                    {"match": {"class": "foot"}, "tile": "left"},
-                    {"match": {"class": "foot"}, "tile": "right"},
-                ]),
-            ),
-            file(
-                "rules.d/b.json",
-                json!([
-                    {"match": {"class": "kitty"}, "tile": "center"},
-                    {"match": {"class": "foot"}, "tile": "center"},
-                    {"match": {"class": "mpv"}, "tile": "center"},
-                ]),
-            ),
-        ];
-        assert_eq!(
-            cross_file_shadows(&files),
-            vec![
-                ("rules.json", 0, "rules.d/a.json", 0),
-                ("rules.json", 0, "rules.d/b.json", 0),
-                ("rules.d/a.json", 1, "rules.d/b.json", 1),
-            ]
-        );
     }
 
     fn names(names: &[&str]) -> Vec<String> {
@@ -2058,10 +1352,7 @@ mod tests {
         let failure = files.err().expect("an error");
         assert_eq!(
             (failure.to_string(), failure.code()),
-            (
-                NEWER_RULE_KEYS[0].2.to_string(),
-                crate::fail::EXIT_NO_EXTENSION
-            )
+            (NEWER_RULE_KEYS[0].2.to_string(), EXIT_NO_EXTENSION)
         );
 
         let (warnings, files) = extension_files(
@@ -2075,10 +1366,7 @@ mod tests {
             ),
         );
         assert_eq!(warnings, [NO_DROP_IN_SUPPORT]);
-        assert_eq!(
-            files.err().expect("an error").code(),
-            crate::fail::EXIT_NO_EXTENSION
-        );
+        assert_eq!(files.err().expect("an error").code(), EXIT_NO_EXTENSION);
 
         let (warnings, files) = extension_files(
             &names(&["rules", "rules-dropin"]),
@@ -2152,30 +1440,6 @@ mod tests {
     }
 
     #[test]
-    fn temporary_name_is_a_dot_name_after_the_target() {
-        let pid = std::process::id();
-        assert_eq!(
-            temporary_name(Path::new("/x/rules.d/revier.json"), ""),
-            std::ffi::OsString::from(format!(".revier.json.{pid}"))
-        );
-        assert_eq!(
-            temporary_name(Path::new("rules.json"), ".link"),
-            std::ffi::OsString::from(format!(".rules.json.link.{pid}"))
-        );
-        assert!(!rules::is_drop_in_name(
-            &temporary_name(Path::new("revier.json"), "").to_string_lossy()
-        ));
-    }
-
-    #[test]
-    fn drop_in_folder_is_beside_rules_json() {
-        assert_eq!(
-            drop_in_folder(Path::new("/c/gnome-window-control/rules.json")),
-            Path::new("/c/gnome-window-control/rules.d")
-        );
-    }
-
-    #[test]
     fn applied_line_names_the_count_or_the_window() {
         assert_eq!(applied_line(0, 0), "Applied the rules to 0 windows");
         assert_eq!(applied_line(0, 1), "Applied the rules to 1 window");
@@ -2186,48 +1450,6 @@ mod tests {
              and its own rule is still on the way"
         );
         assert_eq!(applied_line(7, 1), "Applied a rule to window 7");
-    }
-
-    fn compiled(document: Value) -> Vec<rules::Rule> {
-        rules::compile_rules(&document).expect("a valid document")
-    }
-
-    /// `rules add --at` names each later rule of the file that the new rule
-    /// turns off, and none that an earlier rule had turned off already.
-    #[test]
-    fn newly_shadowed_names_the_later_rules_the_inserted_rule_turns_off() {
-        let general_first = compiled(json!([
-            {"match": {"class": "kitty"}, "tile": "left"},
-            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
-            {"match": {"class": "foot"}, "tile": "right"},
-            {"match": {"class": "kitty", "title": "vim"}, "center": "both"},
-        ]));
-        assert_eq!(newly_shadowed(&[], &general_first, 0), vec![1, 3]);
-
-        // Rule 1 shadows rule 2 already, and rule 0 is narrower than rule 1.
-        let already_off = compiled(json!([
-            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
-            {"match": {"class": "kitty"}, "tile": "left"},
-            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
-        ]));
-        assert_eq!(newly_shadowed(&[], &already_off, 0), Vec::<usize>::new());
-
-        let appended = compiled(json!([
-            {"match": {"class": "kitty", "min_width": 3000}, "tile": "right"},
-            {"match": {"class": "kitty"}, "tile": "left"},
-        ]));
-        assert_eq!(newly_shadowed(&[], &appended, 1), Vec::<usize>::new());
-
-        // A rule of an earlier file shadows rule 1 already.
-        let earlier_file = compiled(json!([{"match": {"class": "kitty"}, "tile": "left"}]));
-        let drop_in = compiled(json!([
-            {"match": {"class": "kitty"}, "tile": "right"},
-            {"match": {"class": "kitty", "title": "vim"}, "center": "both"},
-        ]));
-        assert_eq!(
-            newly_shadowed(&[&earlier_file[0]], &drop_in, 0),
-            Vec::<usize>::new()
-        );
     }
 
     /// `rules test` names no rectangle where rules.js changes the frame
@@ -2299,89 +1521,6 @@ mod tests {
             FrameChange::MonitorMove.json(),
             "frame after the monitor move"
         );
-    }
-
-    fn scratch_folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("wctl-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&folder).ok();
-        std::fs::create_dir_all(&folder).expect("a scratch folder");
-        folder
-    }
-
-    /// A dotfiles copy kept as a hard link is refused with nothing changed; a
-    /// drop-in is renamed into place whatever its links.
-    #[test]
-    fn a_write_refuses_a_hard_link_unless_the_file_is_a_drop_in() {
-        use std::os::unix::fs::MetadataExt;
-
-        let folder = scratch_folder("hard-link");
-        let (file, other_name) = (folder.join("rules.json"), folder.join("dotfiles.json"));
-        let document = [json!({"match": {"class": "foot"}, "tile": "right"})];
-        let written = "[\n  {\n    \"match\": {\n      \"class\": \"foot\"\n    },\n    \"tile\": \"right\"\n  }\n]\n";
-
-        std::fs::write(&file, "[]\n").unwrap();
-        std::fs::hard_link(&file, &other_name).unwrap();
-        let inode = std::fs::metadata(&file).unwrap().ino();
-        let refused = write_atomically(&file, &document, Links::Refuse)
-            .unwrap_err()
-            .to_string();
-        assert!(refused.contains("it has a second hard link"), "{refused}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
-        assert_eq!(std::fs::metadata(&file).unwrap().ino(), inode);
-
-        write_atomically(&file, &document, Links::Cut).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
-        assert_eq!(std::fs::read_to_string(&other_name).unwrap(), "[]\n");
-
-        // With one name left, the rename is not refused.
-        write_atomically(&file, &[], Links::Refuse).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
-        let names: Vec<_> = std::fs::read_dir(&folder)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(names.len(), 2, "left behind: {names:?}");
-
-        assert_eq!(Target::User.links(), Links::Refuse);
-        assert_eq!(Target::Other.links(), Links::Refuse);
-        assert_eq!(Target::DropIn("a.json".to_string()).links(), Links::Cut);
-        std::fs::remove_dir_all(&folder).ok();
-    }
-
-    /// The extension loads a file that is not UTF-8, so `check`, `list` and
-    /// `test` read it as the extension does; `add` and `remove` would write
-    /// U+FFFD over the bytes, and refuse it.
-    #[test]
-    fn a_file_that_is_not_utf8_loads_and_is_not_rewritten() {
-        let folder = scratch_folder("latin-1");
-        let file = folder.join("rules.json");
-        std::fs::write(
-            &file,
-            b"[{\"match\":{\"title\":\"Caf\xe9\"},\"tile\":\"left\"}]",
-        )
-        .unwrap();
-
-        let (raw, compiled) = read_rules(&file, false)
-            .expect("the extension loads it")
-            .expect("the file exists");
-        assert_eq!(
-            raw,
-            vec![json!({"match": {"title": "Caf\u{fffd}"}, "tile": "left"})]
-        );
-        assert_eq!(compiled.len(), 1);
-
-        let Err(refusal) = load_to_rewrite(&file) else {
-            panic!("a rewrite would lose the bytes");
-        };
-        assert_eq!(
-            refusal.to_string(),
-            format!(
-                "Cannot rewrite {}: it has bytes that are not UTF-8, and they would be lost. \
-                 Save the file as UTF-8 first.",
-                file.display()
-            )
-        );
-        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]

@@ -6,6 +6,8 @@
 // Imports nothing, so GNOME Shell, the preferences process and a plain gjs
 // check all load it.
 
+export const APPLY_RULES_KEY = 'apply-rules';
+
 export const SHORTCUT_GROUPS = [
     {
         title: 'Tile the Focused Window',
@@ -26,7 +28,7 @@ export const SHORTCUT_GROUPS = [
     {
         title: 'Rules',
         keys: [
-            ['apply-rules', 'Apply Rules Again to All Windows'],
+            [APPLY_RULES_KEY, 'Apply Rules Again to All Windows'],
         ],
     },
 ];

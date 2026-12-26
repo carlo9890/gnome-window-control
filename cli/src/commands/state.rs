@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 //! Activation, focus and the window-state commands.
 
-use crate::commands::{not_found, refused, report, take_flag};
-use crate::fail::{Fail, Result, EXIT_NOT_FOUND};
+use crate::commands::{refused, report, take_flag};
+use crate::fail::{not_found, Fail, Result, EXIT_NOT_FOUND};
 use crate::model::{self, Ctx, Window};
 use crate::selector::{self, Kind};
 
