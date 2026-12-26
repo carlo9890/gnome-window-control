@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: 2026 hko9890
 // SPDX-License-Identifier: MIT
-// Reading the rules files: rules.json, then the drop-ins in rules.d.
+// Reading and watching the rules files: rules.json, then the drop-ins in rules.d.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import { dropInNames } from './rules-format.js';
+import { SourceSet } from './source-set.js';
 
 export const CONFIG_DIR = GLib.build_filenamev([GLib.get_user_config_dir(), 'gnome-window-control']);
 export const RULES_FILE = 'rules.json';
 export const DROPIN_DIR = 'rules.d';
-export const DROPIN_PATH = GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]);
+const DROPIN_PATH = GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]);
+
+// One save raises several events; `changed` runs once they stop.
+const CHANGE_DEBOUNCE_MS = 100;
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'query_info_async');
@@ -39,7 +43,7 @@ export async function readRuleFiles(cancellable) {
 
 // One directory monitor and its 'changed' handler. start() stops an earlier
 // watch first, and stop() does nothing when nothing is watched.
-export class DirectoryWatch {
+class DirectoryWatch {
     constructor() {
         this._monitor = null;
         this._handlerId = 0;
@@ -59,6 +63,90 @@ export class DirectoryWatch {
         this._monitor.cancel();
         this._monitor = null;
         this._handlerId = 0;
+    }
+}
+
+// Runs `changed` after each change of the rules files, and `failed` with a
+// message for a folder that cannot be made or watched. The other folder is
+// still watched then.
+export class RuleFilesWatch {
+    constructor(changed, failed) {
+        this._changed = changed;
+        this._failed = failed;
+        this._fileWatch = new DirectoryWatch();
+        this._dropInWatch = new DirectoryWatch();
+        this._sources = new SourceSet();
+        this._changeId = 0;
+    }
+
+    start() {
+        const dir = Gio.File.new_for_path(CONFIG_DIR);
+        try {
+            dir.make_directory_with_parents(null);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
+                this._failed(`Cannot create ${CONFIG_DIR}: ${e.message}`);
+        }
+        // The directory rather than the file: a file monitor misses an editor
+        // that saves by writing a new file and renaming it over the old one.
+        // Compared as files, not by name: get_basename() throws for a name
+        // that is not UTF-8.
+        const rulesFile = dir.get_child(RULES_FILE);
+        const dropInDir = dir.get_child(DROPIN_DIR);
+        try {
+            this._fileWatch.start(dir, file => {
+                // A rules.d created, deleted or replaced after start() is
+                // another folder, so its monitor is made again. GLib keeps
+                // this monitor on the path of the watched folder: it reports
+                // a deleted folder and a new one there as events of the
+                // folder, and none for the files the new one holds.
+                if (file.equal(dropInDir) || file.equal(dir)) {
+                    this._watchDropIns();
+                    this._scheduleChange();
+                } else if (file.equal(rulesFile)) {
+                    this._scheduleChange();
+                }
+            });
+        } catch (e) {
+            this._failed(`Cannot watch ${CONFIG_DIR}: ${e.message}`);
+        }
+        this._watchDropIns();
+    }
+
+    stop() {
+        this._sources.clear();
+        this._changeId = 0;
+        this._fileWatch.stop();
+        this._dropInWatch.stop();
+    }
+
+    // Whether a file has changed and `changed` has not run yet.
+    get isChangeDue() {
+        return this._changeId !== 0;
+    }
+
+    // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.
+    // monitor_directory() does not fail for a missing path, hence the check.
+    // The check is synchronous because monitor_directory() is: Gio has no
+    // asynchronous form of it, and it looks the same path up.
+    _watchDropIns() {
+        this._dropInWatch.stop();
+        const dir = Gio.File.new_for_path(DROPIN_PATH);
+        if (dir.query_file_type(Gio.FileQueryInfoFlags.NONE, null) !== Gio.FileType.DIRECTORY)
+            return;
+        try {
+            this._dropInWatch.start(dir, () => this._scheduleChange());
+        } catch (e) {
+            this._failed(`Cannot watch ${DROPIN_PATH}: ${e.message}`);
+        }
+    }
+
+    _scheduleChange() {
+        this._sources.remove(this._changeId);
+        this._changeId = this._sources.addTimeout(CHANGE_DEBOUNCE_MS, () => {
+            this._changeId = 0;
+            this._changed();
+        });
     }
 }
 

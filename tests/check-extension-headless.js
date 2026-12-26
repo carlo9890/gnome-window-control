@@ -737,23 +737,23 @@ try {
         const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
         const win = createWindow({ id: 31, wmClass: 'max', maximizeFlags: Meta.MaximizeFlags.BOTH });
         win.map();
         await sleep(100);
         check('a maximized window under a rule waits for its unmaximize',
             placer.awaitsAnswer(win) && win.moves.length === 0, JSON.stringify(win.moves));
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('a load to no rules lets the pending unmaximize wait place the window',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]' && !rules._tracked.has(win),
             JSON.stringify(win.moves));
 
         // The same for a window whose apply is queued for the next idle.
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
         const queued = createWindow({ id: 36, wmClass: 'max' });
         queued.map();
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         await sleep(100);
         check('a load to no rules lets a queued apply place the window',
             JSON.stringify(queued.moves) === '[[0,0,480,1080]]' && !rules._tracked.has(queued),
@@ -801,7 +801,7 @@ try {
         const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 61, wmClass: 'flag' });
@@ -837,7 +837,7 @@ try {
         win.moves = [];
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
         applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor moves the window there once, and its frame lands on that monitor",
@@ -846,7 +846,7 @@ try {
         win.monitor = 0;
         win.monitorMoves = undefined;
         win.moves = [];
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
         applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor with no geometry moves the window to that monitor",
@@ -1733,7 +1733,7 @@ try {
         const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const LEFT = '[[0,0,480,1080]]';
@@ -1893,7 +1893,7 @@ try {
         check('MoveToMonitor still moves a minimized window to another monitor',
             JSON.stringify(win.monitorMoves) === '[1]', showMonitorMoves());
         toMonitor0();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":0}]' }]);
         const appliedToMinimized = invocation();
         service.ApplyRulesAsync([60], appliedToMinimized);
         check('a rule\'s monitor leaves a minimized window on that monitor where it is',
@@ -1903,7 +1903,7 @@ try {
         win.minimized = false;
         win.hidden = false;
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
         applyRulesToAll(rules);
@@ -1912,7 +1912,7 @@ try {
             JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
         applyRulesToAll(rules);
@@ -1924,7 +1924,7 @@ try {
         toMonitor0();
         workspace.get_work_area_for_monitor = workareaFor;
         monitors.pop();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
 
         maximize();
         keybindings.tileWindow('tile-left', win);
@@ -1995,7 +1995,7 @@ try {
         const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
         const service = startService(placer, rules);
         const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 110, wmClass: 'full' });
@@ -2563,7 +2563,7 @@ try {
             windows.length = 0;
 
             // A file that does not validate and a file that cannot be read.
-            extension._rules._compile([{ label: 'rules.json', text: 'not json' },
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: 'not json' },
                 { label: 'rules.d/b.json', text: null }]);
             check('a failed rules file puts a warning dot on the icon, and names it for a screen reader',
                 badge?.visible === true && button.accessible_name === 'Window Control, 2 rules files have errors',
@@ -2581,21 +2581,21 @@ try {
             check('the OSD of a run counts the rules files that are off',
                 Main.osdWindowManager.shown.at(-1)?.label === 'Applied the rules to 1 window; 2 rules files are off',
                 JSON.stringify(Main.osdWindowManager.shown.at(-1)?.label));
-            extension._rules._compile([{ label: 'rules.d/b.json', text: '[]' }, { label: 'rules.json', text: '{' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.d/b.json', text: '[]' }, { label: 'rules.json', text: '{' }]);
             check('one failed file is named in the warning item',
                 visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off',
                 JSON.stringify(visibleLabels()[0]));
-            extension._rules._compile(['a', 'b', 'c', 'd', 'e'].map(name =>
+            extension._rules.setRuleFiles(['a', 'b', 'c', 'd', 'e'].map(name =>
                 ({ label: `rules.d/${name}.json`, text: null })));
             check('past three failed files the warning item counts the rest',
                 visibleLabels()[0] === '5 rules files have errors / ' +
                 'The rules of rules.d/a.json, rules.d/b.json, rules.d/c.json and 2 more are off',
                 JSON.stringify(visibleLabels()[0]));
-            extension._rules._compile([{ label: 'rules.json', text: '[]' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
             check('a fixed rules file takes the warning item and the dot away',
                 badge?.visible === false && button.accessible_name === 'Window Control' &&
                 visibleLabels()[0] === 'Place New Windows', JSON.stringify(visibleLabels()));
-            extension._rules._compile([{ label: 'rules.json', text: '{' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: '{' }]);
 
             // A run that waits for a read while the screen locks shows no OSD
             // on the lock screen.
@@ -2753,7 +2753,7 @@ try {
         const rules = newRules();
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"ide"},"tile":"left","overlay":true}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"ide"},"tile":"left","overlay":true}]' }]);
         const main = createWindow({ id: 120, wmClass: 'ide' });
         const dialog = createWindow({ id: 121, wmClass: 'ide' });
         dialog.transientFor = main;
@@ -2834,7 +2834,7 @@ try {
         const rules = newRules();
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
         const x11Window = id => {
             const win = new FakeWindow({ id, wmClass: 'xapp' });
             Object.assign(win, { clientType: Meta.WindowClientType.X11, hidden: false, actor: new Emitter() });
@@ -2872,16 +2872,16 @@ try {
         // An overlay rule that loads before mutter has placed the window. An
         // overlay is minimized when the focus moves, and this one would then
         // never show.
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         const unplaced = x11Window(84);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
         check('a load makes no overlay of an untracked X11 window mutter has not placed',
             !rules._tracked.has(unplaced) && !rules.isOverlay(unplaced));
         unplaced.actor.emit('first-frame');
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
         check('that X11 window becomes an overlay at the next load once shown', rules.isOverlay(unplaced));
         unplaced.emit('unmanaged');
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
 
         const closed = x11Window(81);
         closed.actor.emit('destroy');
@@ -2937,10 +2937,10 @@ try {
         check('an unwatched rules.json is still read once', rules._rules.length === 1,
             `${rules._rules.length} rule(s)`);
         const failures = consoleLines.slice(linesBeforeEnable)
-            .filter(line => line.message.includes('cannot watch'));
+            .filter(line => line.message.includes('Cannot watch'));
         check('the watch failure is logged at error level', failures.length === 1 &&
             failures[0].level === GLib.LogLevelFlags.LEVEL_CRITICAL, JSON.stringify(failures));
-        check('a failed watch keeps no monitor', rules._fileWatch._monitor === null, `${rules._fileWatch._monitor}`);
+        check('a failed watch keeps no monitor', rules._filesWatch._fileWatch._monitor === null, `${rules._filesWatch._fileWatch._monitor}`);
         write(rulesPath, '[{"match":{"class":"app"},"tile":"left"},{"match":{"class":"b"},"tile":"right"}]');
         await sleep(300);
         check('an unwatched rules.json is not read again after a write', rules._rules.length === 1,
@@ -3080,11 +3080,11 @@ try {
         const late = createWindow({ id: 26, wmClass: 'term' });
         late.connect('notify::skip-taskbar', () => notifies.push(late.skip_taskbar === true));
         late.map();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
         await sleep(100);
         check('a load between the match and the apply makes no overlay from the rule it dropped',
             !overlays._windows.has(late) && !late.above);
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         check('both JS names of skip-taskbar read true on an overlay',
             late.skip_taskbar === true && late.skipTaskbar === true);
         check('becoming an overlay emits no notify::skip-taskbar', notifies.length === 0,
@@ -3092,18 +3092,18 @@ try {
         late.make_above();
         late.unmake_above();
         late.make_above();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
         check('a release emits no notify::skip-taskbar and removes both overrides', notifies.length === 0 &&
             !Object.hasOwn(late, 'skip_taskbar') && !Object.hasOwn(late, 'skipTaskbar'),
             JSON.stringify(notifies));
         check('a release keeps an above the user set again after the overlay set its own', late.above);
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
 
         // A load while a matching window is not shown yet: it becomes an
         // overlay when its rule is applied, not before, so no focus change can
         // minimize a window that was never on screen.
         const launching = createWindow({ id: 27, wmClass: 'term' });
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         focus(other);
         await sleep(400);
         check('a load makes no overlay of a window mutter has not shown',
@@ -3115,15 +3115,15 @@ try {
 
         // The same for a window created while no rule watched for new ones,
         // so nothing recorded its map: its state shows it is not shown yet.
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         const untracked = createWindow({ id: 35, wmClass: 'term' });
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         focus(other);
         await sleep(400);
         check('a load makes no overlay of an untracked window mutter has not shown',
             !rules._tracked.has(untracked) && !overlays._windows.has(untracked) && !untracked.minimized);
         untracked.map();
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         check('that window becomes an overlay at the next load once shown', isOverlay(untracked));
         untracked.emit('unmanaged');
 
@@ -3394,7 +3394,7 @@ try {
         const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
         const onSecondary = (id, answersLate) => {
             const win = new FakeWindow({ id, wmClass: 'both' });
             windows.push(win);
@@ -3510,7 +3510,7 @@ try {
 
         // The restore before a frame ends its wait after 1 s; the window can
         // still answer the frame.
-        rules._compile([{
+        rules.setRuleFiles([{
             label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0,"tile":"left"}]',
         }]);
         const restored = onSecondary(124, true);
@@ -3529,7 +3529,7 @@ try {
 
         // No move is on the way, so the change takes a sticky window off all
         // workspaces at once.
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
         const sticky = onSecondary(125, true);
         sticky.monitor = 0;
         sticky.is_on_all_workspaces = () => sticky.workspaceMoves === undefined;
@@ -3553,7 +3553,7 @@ try {
         caller.unexport();
 
         const pending = onSecondary(123, true);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
         const lateAtDisable = onSecondary(130, true);
         apply(lateAtDisable);
         await sleep(ANSWER_WAIT_MS + 200);
@@ -3585,7 +3585,7 @@ try {
         rules.enable();
         await sleep(300);
         const applyTo = (id, rule) => {
-            rules._compile([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
+            rules.setRuleFiles([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
             const win = new FakeWindow({ id, wmClass: 'restore', maximizeFlags: Meta.MaximizeFlags.BOTH });
             windows.push(win);
             win.hidden = false;
@@ -3608,7 +3608,7 @@ try {
             JSON.stringify(elsewhere.monitorMoves) === '[1,1]' && moves(elsewhere) === '[[2680,390,400,300]]',
             `monitor moves ${JSON.stringify(elsewhere.monitorMoves)}, moves ${moves(elsewhere)}`);
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
         const axis = new FakeWindow({ id: 138, wmClass: 'axis', maximizeFlags: Meta.MaximizeFlags.BOTH });
         axis.hidden = false;
         axis.monitor = 1;
@@ -3895,13 +3895,13 @@ try {
         const rules = newRules();
         rules.enable();
         await sleep(300);
-        check('rules.d: no folder means no monitor and no error', rules._dropInWatch._monitor === null &&
+        check('rules.d: no folder means no monitor and no error', rules._filesWatch._dropInWatch._monitor === null &&
             sourcesOf(rules) === '["rules.json#0"]', sourcesOf(rules));
 
         GLib.mkdir_with_parents(dropIns, 0o755);
         await sleep(300);
-        check('rules.d: a folder created after enable() is watched', rules._dropInWatch._monitor !== null,
-            `${rules._dropInWatch._monitor}`);
+        check('rules.d: a folder created after enable() is watched', rules._filesWatch._dropInWatch._monitor !== null,
+            `${rules._filesWatch._dropInWatch._monitor}`);
         const SKIPPED = '[{"match":{"class":"skipped"},"tile":"left"}]';
         for (const name of ['.b.json.tmp', '.hidden.json', 'c.json~', 'c.json.off', 'c.txt'])
             write(`${dropIns}/${name}`, SKIPPED);
@@ -4025,13 +4025,13 @@ try {
         // A file saved while the read of an earlier save is in flight: ApplyRules
         // must wait for its reload too, or it applies the older rules.
         rules._load();
-        rules._scheduleReload();
+        rules._filesWatch._scheduleChange();
         let bothLanded = false;
         rules.whenLoaded(() => (bothLanded = true));
         await sleep(50);
         check('whenLoaded waits for a reload that is due when a read ends',
-            !rules._loading && sourceAlive(rules._reloadId) && !bothLanded,
-            `loading ${rules._loading}, reload ${rules._reloadId}, answered ${bothLanded}`);
+            !rules._loading && sourceAlive(rules._filesWatch._changeId) && !bothLanded,
+            `loading ${rules._loading}, reload ${rules._filesWatch._changeId}, answered ${bothLanded}`);
         await sleep(200);
         check('whenLoaded answers once that reload has landed', bothLanded);
 
@@ -4090,11 +4090,11 @@ try {
             loopErrors.length > 0, JSON.stringify(consoleLines.slice(linesBeforeLoop)));
         GLib.unlink(rulesJson);
 
-        const watches = [rules._fileWatch, rules._dropInWatch];
+        const watches = [rules._filesWatch._fileWatch, rules._filesWatch._dropInWatch];
         const monitors = watches.map(watch => watch._monitor);
         const ids = watches.map(watch => watch._handlerId);
-        rules._scheduleReload();
-        const reloadId = rules._reloadId;
+        rules._filesWatch._scheduleChange();
+        const reloadId = rules._filesWatch._changeId;
         rules.disable();
         check('rules.d: disable() cancels both monitors and disconnects their handlers',
             watches.every(watch => watch._monitor === null) &&

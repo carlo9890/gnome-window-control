@@ -11,15 +11,13 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import { appliedMessage, dropInNames } from '../rules-format.js';
-import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, regularFileNames, DirectoryWatch, decode } from '../rules-files.js';
+import { CONFIG_DIR, DROPIN_DIR, RULES_FILE, RuleFilesWatch, regularFileNames, decode } from '../rules-files.js';
 import { prependRule, checkRules, ruleSummary } from './rules-check.js';
 import { readText, writeText } from './rules-disk.js';
 import { RulesState } from './rules-state.js';
 
 const PENDING_RULE_KEY = 'pending-rule';
 const CHECK_DELAY_MS = 300;
-// An editor's save raises several events; read the file once they stop.
-const DISK_DEBOUNCE_MS = 100;
 
 function displayPath(file) {
     const home = Gio.File.new_for_path(GLib.get_home_dir());
@@ -36,11 +34,9 @@ export class RulesEditor {
         this._dropInDir = Gio.File.new_for_path(GLib.build_filenamev([CONFIG_DIR, DROPIN_DIR]));
         this._dropInRows = [];
         this._dropInsFailed = false;
-        this._fileWatch = new DirectoryWatch();
-        this._dropInWatch = new DirectoryWatch();
+        this._filesWatch = new RuleFilesWatch(() => this._onDiskChange(), message => this._toast(message));
         this._state = new RulesState();
         this._checkId = 0;
-        this._diskId = 0;
         this._diskToast = null;
         this._cancellable = new Gio.Cancellable();
 
@@ -51,7 +47,7 @@ export class RulesEditor {
 
         this._load();
         this._loadDropIns();
-        this._watch();
+        this._filesWatch.start();
         window.connect('close-request', () => {
             this._destroy();
             return false;
@@ -105,17 +101,12 @@ export class RulesEditor {
             GLib.source_remove(this._checkId);
             this._checkId = 0;
         }
-        if (this._diskId) {
-            GLib.source_remove(this._diskId);
-            this._diskId = 0;
-        }
         if (this._pendingRuleId) {
             this._settings.disconnect(this._pendingRuleId);
             this._pendingRuleId = 0;
         }
         this._cancellable.cancel();
-        this._fileWatch.stop();
-        this._dropInWatch.stop();
+        this._filesWatch.stop();
     }
 
     _buildEditorGroup() {
@@ -290,54 +281,6 @@ export class RulesEditor {
         }
         this._follow(this._state.saved());
         this._toast(`Saved ${RULES_FILE}`);
-    }
-
-    // Watch the directory, not the file, so a save by rename is seen. The
-    // rules.d monitor is made again when that folder changes, so one created
-    // later is watched too.
-    _watch() {
-        try {
-            this._file.get_parent().make_directory_with_parents(null);
-        } catch (e) {
-            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
-                this._toast(`Cannot create ${CONFIG_DIR}: ${e.message}`);
-        }
-        // Compared as files, not by name: get_basename() throws for a name
-        // that is not UTF-8.
-        try {
-            const dir = this._file.get_parent();
-            this._fileWatch.start(dir, file => {
-                // The event of the watched folder itself reports that it was
-                // deleted, or made again with other files in it.
-                if (file.equal(this._dropInDir) || file.equal(dir))
-                    this._watchDropIns();
-                else if (!file.equal(this._file))
-                    return;
-                this._scheduleDiskChange();
-            });
-        } catch (e) {
-            this._toast(`Cannot watch ${CONFIG_DIR}: ${e.message}`);
-            return;
-        }
-        this._watchDropIns();
-    }
-
-    _watchDropIns() {
-        try {
-            this._dropInWatch.start(this._dropInDir, () => this._scheduleDiskChange());
-        } catch (e) {
-            this._toast(`Cannot watch ${DROPIN_DIR}: ${e.message}`);
-        }
-    }
-
-    _scheduleDiskChange() {
-        if (this._diskId)
-            GLib.source_remove(this._diskId);
-        this._diskId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DISK_DEBOUNCE_MS, () => {
-            this._diskId = 0;
-            this._onDiskChange();
-            return GLib.SOURCE_REMOVE;
-        });
     }
 
     _onDiskChange() {

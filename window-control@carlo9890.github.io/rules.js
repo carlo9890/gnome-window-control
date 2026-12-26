@@ -10,7 +10,7 @@ import Meta from 'gi://Meta';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
-import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
+import { RuleFilesWatch, readRuleFiles } from './rules-files.js';
 import { SourceSet } from './source-set.js';
 import { maximizeFlags, monitorExists, takesRules, workareaOf } from './window-helpers.js';
 
@@ -19,9 +19,6 @@ import { maximizeFlags, monitorExists, takesRules, workareaOf } from './window-h
 // long before it is given up on. Without the bound, a title change hours later
 // would re-place a window the user has long since arranged.
 const LATE_IDENTITY_GRACE_MS = 2000;
-
-// Collapse the burst of file events one save produces into a single reload.
-const RELOAD_DEBOUNCE_MS = 100;
 
 // Mutter 49 and later, where the 'configure' signal hands a handler the
 // window's initial configuration before the client has drawn anything. Mutter
@@ -47,9 +44,8 @@ export class WindowRules {
         this._rules = [];
         this._windowCreatedId = 0;
         this._tracked = new Map();
-        this._fileWatch = new DirectoryWatch();
-        this._dropInWatch = new DirectoryWatch();
-        this._reloadId = 0;
+        this._filesWatch = new RuleFilesWatch(() => this._load(),
+            message => console.error(`[Window Control] ${message}. Its changes are not seen until the next enable()`));
         this._loadCancellable = null;
         // A read in flight, and what waits for it (whenLoaded).
         this._loading = false;
@@ -70,50 +66,18 @@ export class WindowRules {
         if (!STAGE_ALWAYS_LOGICAL)
             this._mutterSettings = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
         this._overlays = new WindowOverlays();
-        const dir = Gio.File.new_for_path(CONFIG_DIR);
-        try {
-            dir.make_directory_with_parents(null);
-        } catch (e) {
-            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
-                console.error(`[Window Control] cannot create ${CONFIG_DIR}: ${e.message}`);
-        }
-        // The directory rather than the file: a file monitor misses an editor
-        // that saves by writing a new file and renaming it over the old one.
-        // Compared as files, not by name: get_basename() throws for a name
-        // that is not UTF-8.
-        const rulesFile = dir.get_child(RULES_FILE);
-        const dropInDir = dir.get_child(DROPIN_DIR);
-        try {
-            this._fileWatch.start(dir, file => {
-                // A rules.d created, deleted or replaced after enable() is
-                // another folder, so its monitor is made again. GLib keeps
-                // this monitor on the path of the watched folder: it reports
-                // a deleted folder and a new one there as events of the
-                // folder, and none for the files the new one holds.
-                if (file.equal(dropInDir) || file.equal(dir)) {
-                    this._watchDropIns();
-                    this._scheduleReload();
-                } else if (file.equal(rulesFile)) {
-                    this._scheduleReload();
-                }
-            });
-        } catch (e) {
-            console.error(`[Window Control] cannot watch ${CONFIG_DIR}: ${e.message}; the rules files are read only at enable() and when rules.d changes`);
-        }
-        this._watchDropIns();
+        this._filesWatch.start();
         this._load();
     }
 
     disable() {
         this._sources.clear();
-        this._reloadId = 0;
+        this._filesWatch.stop();
         this._loadCancellable.cancel();
         this._loadCancellable = null;
         this._loading = false;
         for (const callback of this._afterLoad.splice(0))
             callback(false);
-        this._fileWatch.stop();
-        this._dropInWatch.stop();
         for (const win of [...this._tracked.keys()])
             this._untrack(win);
         this._overlays.destroy();
@@ -121,30 +85,6 @@ export class WindowRules {
         this._syncWatch();
         this._overlays = null;
         this._mutterSettings = null;
-    }
-
-    // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.
-    // monitor_directory() does not fail for a missing path, hence the check.
-    // The check is synchronous because monitor_directory() is: Gio has no
-    // asynchronous form of it, and it looks the same path up.
-    _watchDropIns() {
-        this._dropInWatch.stop();
-        const dir = Gio.File.new_for_path(DROPIN_PATH);
-        if (dir.query_file_type(Gio.FileQueryInfoFlags.NONE, null) !== Gio.FileType.DIRECTORY)
-            return;
-        try {
-            this._dropInWatch.start(dir, () => this._scheduleReload());
-        } catch (e) {
-            console.error(`[Window Control] cannot watch ${DROPIN_PATH}: ${e.message}`);
-        }
-    }
-
-    _scheduleReload() {
-        this._sources.remove(this._reloadId);
-        this._reloadId = this._sources.addTimeout(RELOAD_DEBOUNCE_MS, () => {
-            this._reloadId = 0;
-            this._load();
-        });
     }
 
     // Asynchronous, so the read never blocks the compositor. A newer read
@@ -161,7 +101,7 @@ export class WindowRules {
         // not leave ApplyRules waiting for it.
         readRuleFiles(cancellable).then(files => {
             if (!cancellable.is_cancelled())
-                this._compile(files);
+                this.setRuleFiles(files);
         }).catch(e => {
             console.error(`[Window Control] the rules files cannot be loaded: ${e.message}`);
         }).finally(() => {
@@ -174,7 +114,7 @@ export class WindowRules {
     // once when none is; `callback(false)` at disable() instead. A file saved
     // just before ApplyRules is then applied as saved, not as before.
     whenLoaded(callback) {
-        if (this._reloadId || this._loading)
+        if (this._filesWatch.isChangeDue || this._loading)
             this._afterLoad.push(callback);
         else
             callback(true);
@@ -182,15 +122,16 @@ export class WindowRules {
 
     _finishLoad() {
         this._loading = false;
-        if (this._reloadId)
+        if (this._filesWatch.isChangeDue)
             return;
         for (const callback of this._afterLoad.splice(0))
             callback(true);
     }
 
-    // A file that cannot be read or does not validate adds no rules; the
-    // other files still do.
-    _compile(files) {
+    // Replace the rules by those of `files`, as readRuleFiles() returns them. A
+    // file that cannot be read or does not validate adds no rules; the other
+    // files still do.
+    setRuleFiles(files) {
         const failed = [];
         this._rules = files.flatMap(({ label, text }) => {
             if (text === null) {
