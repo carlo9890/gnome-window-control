@@ -80,7 +80,8 @@ first with `mise run build`. They also need `jq`. Set `WCTL` to test another bin
   `tests/check-rules-format.js` and the unit tests of the crate, and give a new
   group a reader on each side in the same commit.
 - Add a case to `tests/check-extension-headless.js` for extension logic a fake
-  window can drive. Each section opens with a comment that says what it pins.
+  window can drive. Each section opens with a comment that says what it pins. A
+  fake goes in `tests/fake-shell/`.
 - Reuse the assertions and the window scaffolding of `tests/test-helper.sh`, and
   the tile geometry of `tests/geometry-helper.sh`.
 

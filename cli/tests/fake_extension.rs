@@ -25,6 +25,7 @@ enum Window {
     HeldOnAllWorkspaces,
     CannotBeMinimized,
     Maximized,
+    BelongsToAnother,
 }
 
 /// The errors that dbus-service.js raises by name.
@@ -54,9 +55,14 @@ impl FakeExtension {
             "workspace_index": if held { -1 } else { 0 },
             "monitor_index": 1,
             "pid": 4242,
+            "has_parent": self.window == Window::BelongsToAnother,
             "frame_rect": { "x": 2000, "y": 100, "width": 800, "height": 600 },
         }])
         .to_string()
+    }
+
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["rules".to_string()]
     }
 
     fn get_focused(&self) -> (u64, String, String) {
@@ -254,6 +260,33 @@ fn a_placement_of_a_missing_window_is_a_document_under_json() {
             format!("{{\"window_id\":null,\"placed\":false,\"message\":\"{message}\"}}\n");
         expect(Window::Maximized, line, &document, "", 2);
     }
+}
+
+/// The extension skips such a window, so a match would explain a placement
+/// that never happens.
+#[test]
+fn rules_test_matches_no_window_that_belongs_to_another() {
+    let dir = scratch_dir("dialog-rules");
+    let file = dir.join("rules.json");
+    std::fs::write(&file, r#"[{"match":{"class":"kitty"},"tile":"left"}]"#).expect("write");
+    let line = format!("rules test 42 --file {}", file.display());
+
+    let (matched, _, _) = wctl_on(Window::Maximized, &line);
+    assert!(matched.contains("Matched rule 0"), "{matched}");
+
+    let (stdout, stderr, code) = wctl_on(Window::BelongsToAnother, &line);
+    assert_eq!((stderr.as_str(), code), ("", 0));
+    assert!(
+        stdout.ends_with(
+            "No rule applies to a window that belongs to another window, such as a dialog\n"
+        ),
+        "{stdout}"
+    );
+    let (stdout, _, _) = wctl_on(Window::BelongsToAnother, &format!("{line} --json"));
+    let document: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+    assert_eq!(document["matched"], serde_json::Value::Null);
+    assert_eq!(document["skipped"], "belongs to another window");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The window did move, so the output says placed, and exit 4 says that the

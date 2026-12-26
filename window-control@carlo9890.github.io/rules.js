@@ -10,19 +10,15 @@ import Meta from 'gi://Meta';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
-import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
-import {
-    SourceSet, looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf,
-} from './window-helpers.js';
+import { RuleFilesWatch, readRuleFiles } from './rules-files.js';
+import { SourceSet } from './source-set.js';
+import { maximizeFlags, monitorExists, takesRules, workareaOf } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
 // shown, so a shown window that matched nothing yet stays under evaluation this
 // long before it is given up on. Without the bound, a title change hours later
 // would re-place a window the user has long since arranged.
 const LATE_IDENTITY_GRACE_MS = 2000;
-
-// Collapse the burst of file events one save produces into a single reload.
-const RELOAD_DEBOUNCE_MS = 100;
 
 // Mutter 49 and later, where the 'configure' signal hands a handler the
 // window's initial configuration before the client has drawn anything. Mutter
@@ -42,14 +38,14 @@ function logRule(rule, win, outcome) {
 }
 
 export class WindowRules {
-    constructor(placer) {
+    constructor(placer, shownWindows) {
         this._placer = placer;
+        this._shownWindows = shownWindows;
         this._rules = [];
         this._windowCreatedId = 0;
         this._tracked = new Map();
-        this._fileWatch = new DirectoryWatch();
-        this._dropInWatch = new DirectoryWatch();
-        this._reloadId = 0;
+        this._filesWatch = new RuleFilesWatch(() => this._load(),
+            message => console.error(`[Window Control] ${message}. Its changes are not seen until the next enable()`));
         this._loadCancellable = null;
         // A read in flight, and what waits for it (whenLoaded).
         this._loading = false;
@@ -70,50 +66,18 @@ export class WindowRules {
         if (!STAGE_ALWAYS_LOGICAL)
             this._mutterSettings = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
         this._overlays = new WindowOverlays();
-        const dir = Gio.File.new_for_path(CONFIG_DIR);
-        try {
-            dir.make_directory_with_parents(null);
-        } catch (e) {
-            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
-                console.error(`[Window Control] cannot create ${CONFIG_DIR}: ${e.message}`);
-        }
-        // The directory rather than the file: a file monitor misses an editor
-        // that saves by writing a new file and renaming it over the old one.
-        // Compared as files, not by name: get_basename() throws for a name
-        // that is not UTF-8.
-        const rulesFile = dir.get_child(RULES_FILE);
-        const dropInDir = dir.get_child(DROPIN_DIR);
-        try {
-            this._fileWatch.start(dir, file => {
-                // A rules.d created, deleted or replaced after enable() is
-                // another folder, so its monitor is made again. GLib keeps
-                // this monitor on the path of the watched folder: it reports
-                // a deleted folder and a new one there as events of the
-                // folder, and none for the files the new one holds.
-                if (file.equal(dropInDir) || file.equal(dir)) {
-                    this._watchDropIns();
-                    this._scheduleReload();
-                } else if (file.equal(rulesFile)) {
-                    this._scheduleReload();
-                }
-            });
-        } catch (e) {
-            console.error(`[Window Control] cannot watch ${CONFIG_DIR}: ${e.message}; the rules files are read only at enable() and when rules.d changes`);
-        }
-        this._watchDropIns();
+        this._filesWatch.start();
         this._load();
     }
 
     disable() {
         this._sources.clear();
-        this._reloadId = 0;
+        this._filesWatch.stop();
         this._loadCancellable.cancel();
         this._loadCancellable = null;
         this._loading = false;
         for (const callback of this._afterLoad.splice(0))
             callback(false);
-        this._fileWatch.stop();
-        this._dropInWatch.stop();
         for (const win of [...this._tracked.keys()])
             this._untrack(win);
         this._overlays.destroy();
@@ -121,30 +85,6 @@ export class WindowRules {
         this._syncWatch();
         this._overlays = null;
         this._mutterSettings = null;
-    }
-
-    // No rules.d means no monitor: the CONFIG_DIR monitor sees it created.
-    // monitor_directory() does not fail for a missing path, hence the check.
-    // The check is synchronous because monitor_directory() is: Gio has no
-    // asynchronous form of it, and it looks the same path up.
-    _watchDropIns() {
-        this._dropInWatch.stop();
-        const dir = Gio.File.new_for_path(DROPIN_PATH);
-        if (dir.query_file_type(Gio.FileQueryInfoFlags.NONE, null) !== Gio.FileType.DIRECTORY)
-            return;
-        try {
-            this._dropInWatch.start(dir, () => this._scheduleReload());
-        } catch (e) {
-            console.error(`[Window Control] cannot watch ${DROPIN_PATH}: ${e.message}`);
-        }
-    }
-
-    _scheduleReload() {
-        this._sources.remove(this._reloadId);
-        this._reloadId = this._sources.addTimeout(RELOAD_DEBOUNCE_MS, () => {
-            this._reloadId = 0;
-            this._load();
-        });
     }
 
     // Asynchronous, so the read never blocks the compositor. A newer read
@@ -161,7 +101,7 @@ export class WindowRules {
         // not leave ApplyRules waiting for it.
         readRuleFiles(cancellable).then(files => {
             if (!cancellable.is_cancelled())
-                this._compile(files);
+                this.setRuleFiles(files);
         }).catch(e => {
             console.error(`[Window Control] the rules files cannot be loaded: ${e.message}`);
         }).finally(() => {
@@ -174,7 +114,7 @@ export class WindowRules {
     // once when none is; `callback(false)` at disable() instead. A file saved
     // just before ApplyRules is then applied as saved, not as before.
     whenLoaded(callback) {
-        if (this._reloadId || this._loading)
+        if (this._filesWatch.isChangeDue || this._loading)
             this._afterLoad.push(callback);
         else
             callback(true);
@@ -182,15 +122,16 @@ export class WindowRules {
 
     _finishLoad() {
         this._loading = false;
-        if (this._reloadId)
+        if (this._filesWatch.isChangeDue)
             return;
         for (const callback of this._afterLoad.splice(0))
             callback(true);
     }
 
-    // A file that cannot be read or does not validate adds no rules; the
-    // other files still do.
-    _compile(files) {
+    // Replace the rules by those of `files`, as readRuleFiles() returns them. A
+    // file that cannot be read or does not validate adds no rules; the other
+    // files still do.
+    setRuleFiles(files) {
         const failed = [];
         this._rules = files.flatMap(({ label, text }) => {
             if (text === null) {
@@ -220,11 +161,11 @@ export class WindowRules {
         if (this._overlays.size === 0 && !this._rules.some(rule => rule.overlay))
             return;
         for (const win of global.display.list_all_windows()) {
-            // A window mutter has not shown yet gets the overlay when its rule
-            // is applied; hiding it before then would keep it from ever
-            // showing. One that is not tracked has no record of its map.
+            // A window mutter has not shown yet gets no overlay: hiding it
+            // before then would keep it from ever showing. A tracked one gets
+            // the overlay when its rule is applied.
             const entry = this._tracked.get(win);
-            if (entry ? !entry.shown : looksUnmapped(win))
+            if (entry ? !entry.mapped : !this._shownWindows.isShown(win))
                 continue;
             if (this._winningRule(win)?.overlay)
                 this._overlays.add(win);
@@ -240,10 +181,10 @@ export class WindowRules {
     // its initial placement would override the frame. A window waiting for
     // its unmaximize is placed again: the newer request replaces the pending
     // one (see WindowPlacer).
-    applyRules(only, isUnshown) {
+    applyRules(only) {
         let applied = 0;
         for (const win of only ? [only] : global.display.list_all_windows()) {
-            if (this._tracked.has(win) || isUnshown(win))
+            if (this._tracked.has(win) || !this._shownWindows.isShown(win))
                 continue;
             const rule = this._winningRule(win);
             if (!rule?.overlay)
@@ -291,7 +232,7 @@ export class WindowRules {
     // initial configuration (see _preplace).
     _track(win) {
         const entry = {
-            ids: [], endFirstShowWatch: null, graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
+            ids: [], dropMapCallback: null, graceId: 0, graceEnd: 0, applyId: 0, mapped: false, headStart: null,
         };
         const evaluate = () => this._evaluate(win);
         entry.ids = [
@@ -300,8 +241,8 @@ export class WindowRules {
             win.connect('notify::window-type', evaluate),
             win.connect('unmanaged', () => this._untrack(win)),
         ];
-        entry.endFirstShowWatch = watchFirstShow(win, () => {
-            entry.shown = true;
+        entry.dropMapCallback = this._shownWindows.onFirstMap(win, () => {
+            entry.mapped = true;
             evaluate();
         });
         if (PLACES_BEFORE_FIRST_FRAME)
@@ -313,7 +254,7 @@ export class WindowRules {
         const entry = this._tracked.get(win);
         for (const id of entry.ids)
             win.disconnect(id);
-        entry.endFirstShowWatch();
+        entry.dropMapCallback();
         this._sources.remove(entry.graceId);
         this._sources.remove(entry.applyId);
         this._tracked.delete(win);
@@ -352,8 +293,7 @@ export class WindowRules {
     }
 
     _winningRule(win, headStart = null) {
-        return win.get_window_type() === Meta.WindowType.NORMAL
-            ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
+        return takesRules(win) ? this._matchingRule(win, this._placer.monitorOf(win), headStart) : null;
     }
 
     // Put the rule's frame into the window's initial configuration: mutter
@@ -370,15 +310,12 @@ export class WindowRules {
         // decorations then comes out larger by its title bar.
         if (!config.get_is_initial() ||
             win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
-            win.get_window_type() !== Meta.WindowType.NORMAL ||
-            win.is_fullscreen() || maximizeFlags(win) !== 0)
+            !takesRules(win) || win.is_fullscreen() || maximizeFlags(win) !== 0)
             return;
         // Without a monitor in the rule, the one mutter's own placement
-        // would pick: a window with a parent goes over that parent, any
-        // other window under the pointer. The window has no position to
-        // derive one from yet.
-        const predicted = win.get_transient_for()?.get_monitor() ??
-            global.display.get_current_monitor();
+        // would pick: the monitor of the pointer. The window has no position
+        // to derive one from yet.
+        const predicted = global.display.get_current_monitor();
         const rule = this._matchingRule(win, predicted);
         if (!rule?.geometry || rule.geometry.kind === 'center')
             return;
@@ -396,9 +333,9 @@ export class WindowRules {
 
     _evaluate(win) {
         const entry = this._tracked.get(win);
-        if (!entry.shown || entry.applyId)
+        if (!entry.mapped || entry.applyId)
             return;
-        // A shown window that is not NORMAL matches nothing, so it gets the
+        // A shown window that takes no rule matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it
         // still gets the rule, and one after it cannot move the window.
         const rule = this._winningRule(win, entry.headStart);
@@ -476,32 +413,18 @@ export class WindowRules {
         // A maximized window is restored first (see WindowPlacer); the frame
         // resolves once that has landed, against the window as it is then.
         const monitor = rule.monitor ?? headStartMonitor ?? this._placer.monitorOf(win);
-        this._placer.place(win, () => this._placeFrame(win, rule, monitor), monitor);
+        this._placer.requestResolvedFrame(win, monitor, answered => this._frameOf(win, rule, monitor, answered),
+            { keepsSize: rule.geometry.kind === 'center' });
     }
 
-    // The placer calls this after the restore of a maximized window, or after
-    // its longest wait for that. `lastTry`: a center has waited again since.
-    _placeFrame(win, rule, monitor, lastTry = false) {
-        // A center keeps the size of the window, and an unrestored one has
-        // its maximized size.
-        if (rule.geometry.kind === 'center' && this._placer.isUnrestored(win)) {
-            if (lastTry)
-                logRule(rule, win, 'the window does not answer, center skipped');
-            else
-                this._placer.placeOnceAnswered(win, () => this._placeFrame(win, rule, monitor, true), monitor);
-            return;
+    _frameOf(win, rule, monitor, answered) {
+        if (!answered) {
+            logRule(rule, win, 'the window does not answer, center skipped');
+            return null;
         }
-        // Mutter can restore a window to the monitor it was on before, and a
-        // center on one axis keeps the other coordinate.
-        if (win.get_monitor() !== monitor)
-            this._placer.moveToMonitor(win, monitor);
         const target = this._resolve(rule.geometry, win, workareaOf(win, monitor));
-        if (!target) {
-            logRule(rule, win, 'resolves to nothing on this workarea, skipped');
-            return;
-        }
-        this._placer.moveResizeFrame(win, target);
-        logRule(rule, win, `${rule.geometry.kind} applied`);
+        logRule(rule, win, target ? `${rule.geometry.kind} applied` : 'resolves to nothing on this workarea, skipped');
+        return target;
     }
 
     _resolve(geometry, win, workarea) {

@@ -66,7 +66,7 @@ scan() {
 }
 
 PREFERENCES='prefs\.js|prefs/[^:]*'
-SHARED='rules-files\.js|rules-format\.js|shortcut-list\.js'
+SHARED='rules-files\.js|rules-format\.js|shortcut-list\.js|source-set\.js'
 SHELL_ONLY="(?!prefs\.js|prefs/|$SHARED)[^:]*"
 
 # Allowed: the preferences process, which draws with GTK.
@@ -91,14 +91,14 @@ scan "the preferences process imports no module of GNOME Shell: docs/CODING.md#t
 scan "rules-format.js imports nothing: docs/CODING.md#the-extension (keep each module in its process)" \
     '\bimport\b|\bimports\.' '(?!rules-format\.js)[^:]*'
 
-# Allowed: window-helpers.js, which defines SourceSet, and the preferences
+# Allowed: source-set.js, which defines SourceSet, and the preferences
 # process, which disable() does not clean up.
 scan "start a timeout or an idle with the owner's SourceSet: docs/CODING.md#the-extension" \
-    '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\b' "window-helpers\.js|$PREFERENCES"
+    '\b(timeout|idle)_(add|source_new)|\bset(Timeout|Interval)\b' "source-set\.js|$PREFERENCES"
 
-# Allowed: window-helpers.js, which defines WindowPlacer.
+# Allowed: window-placer.js, which defines WindowPlacer.
 scan "send a frame request through WindowPlacer: docs/CODING.md#the-extension" \
-    '\.move_(resize_)?frame\b' 'window-helpers\.js'
+    '\.move_(resize_)?frame\b' 'window-placer\.js'
 
 # Allowed: extension.js, for the enable and disable lifecycle.
 scan "console.log() is for the enable/disable lifecycle only: docs/REVIEWING.md#quality-rules (log levels)" \

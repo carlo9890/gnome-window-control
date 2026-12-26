@@ -12,13 +12,15 @@ module's header comment says what it holds.
 | `…/dbus-interface.js` | The D-Bus interface XML, and the errors each method raises by name. [0001](decisions/0001-the-d-bus-interface-offers-geometry-primitives-and-no-layout.md), [0002](decisions/0002-the-d-bus-interface-has-no-access-control.md), [0005](decisions/0005-the-geometry-methods-applyrules-and-the-wait-methods-raise-named-d-bus-errors.md) |
 | `…/dbus-service.js` | `WindowControlService`: every D-Bus handler, and `CAPABILITIES`. [0008](decisions/0008-a-client-learns-what-the-extension-supports-from-a-capability-name.md) |
 | `…/rules.js` | `WindowRules`: places each new window by the rules files; `ApplyRules` calls it. [0001](decisions/0001-the-d-bus-interface-offers-geometry-primitives-and-no-layout.md) |
-| `…/rules-files.js` | Reads `rules.json` and the `rules.d` drop-ins. |
-| `…/rules-format.js` | The rules grammar and the tile grid. Imports nothing, so plain `gjs` and the preferences process load it. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |
-| `…/window-helpers.js` | `WindowPlacer`, the one path for a frame request; the helpers shared by the modules above. |
+| `…/rules-files.js` | Reads and watches `rules.json` and the `rules.d` drop-ins. |
+| `…/rules-format.js` | The rules grammar and the tile grid. [0007](decisions/0007-the-rules-json-grammar-has-two-implementations-pinned-to-one-vector-file.md) |
+| `…/window-placer.js` | `WindowPlacer`, the one path for a frame request. |
+| `…/shown-windows.js` | `ShownWindows`: which windows mutter has shown once. |
+| `…/window-helpers.js`, `…/source-set.js` | The shared window helpers and timeout sources. |
 | `…/keybindings.js` | `WindowKeybindings`: the shortcuts. The keys are in `schemas/`. |
 | `…/overlay.js` | `WindowOverlays`: the windows a rule makes overlays. |
 | `…/indicator.js` | The top-bar icon and its menu. |
-| `…/shortcut-list.js` | The shortcuts in numpad order with their names, and their accelerator text. Imports nothing, so GNOME Shell and the preferences process load it. |
+| `…/shortcut-list.js` | The shortcuts in numpad order with their names, and their accelerator text. |
 | `…/prefs.js`, `…/prefs/` | The preferences window. It runs in its own process, not in GNOME Shell. |
 | `cli/src/main.rs` | `wctl` dispatch, argument parsing, `COMMANDS`, `MIN_EXTENSION_VERSION`. [0009](decisions/0009-the-wctl-argument-parser-and-completion-scripts-are-written-by-hand.md) |
 | `cli/src/dbus.rs` | The D-Bus client and the map from a D-Bus error to a message and an exit code. [0005](decisions/0005-the-geometry-methods-applyrules-and-the-wait-methods-raise-named-d-bus-errors.md) |
@@ -31,7 +33,7 @@ module's header comment says what it holds.
 | `cli/src/help.rs`, `cli/completions/` | The help text and the bash and zsh completions, written by hand. |
 | `cli/tests/` | The tests that run the `wctl` binary, one file per subject. |
 | `scripts/` | Build, release, version checks, the nested and headless shell starts. `demo/` records the guide's GIFs. |
-| `tests/` | The test suites. `vectors/rules-spec.json` pins the rules grammar for both implementations. `runner-lib.sh` holds the logic and the suite list that the two runners share. |
+| `tests/` | The test suites. `vectors/rules-spec.json` pins the rules grammar for both implementations. `fake-shell/` holds the fake GNOME Shell. |
 | [`docs/specs/RULES-JSON.md`](specs/RULES-JSON.md) | The rules file format. |
 | `docs/user-guide/` | The user guide. `README.md` is the product page that links it. |
 | `docs/images/` | The guide images, the demo GIFs and the listing icon. `generate.py` writes the SVGs and `render.js` renders one to a PNG. |

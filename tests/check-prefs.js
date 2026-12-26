@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MIT
 //
 // Check the parts of the preferences window that import no GTK: the shortcut
-// list against the schema, the rules editor's validation and its file
-// access. Run from
-// anywhere, without a display or a GNOME session:
+// list against the schema, the rules editor's validation, its file access and
+// its state against the file on disk. Run from anywhere, without a display or a
+// GNOME session:
 //
 //     env -u GI_TYPELIB_PATH gjs -m tests/check-prefs.js
 //
@@ -22,6 +22,7 @@ const { prependRule, checkRules, elementOffsets, ruleSummary } = await import(GL
 const { dropInNames, windowRuleText } = await import(GLib.filename_to_uri(`${PREFS}/../rules-format.js`, null));
 const { readText, writeText } = await import(GLib.filename_to_uri(`${PREFS}/rules-disk.js`, null));
 const { regularFileNames } = await import(GLib.filename_to_uri(`${PREFS}/../rules-files.js`, null));
+const { RulesState } = await import(GLib.filename_to_uri(`${PREFS}/rules-state.js`, null));
 
 // The access(2) mode bits.
 const R_OK = 4, W_OK = 2;
@@ -133,6 +134,193 @@ GLib.log_set_writer_func((level, fields) => {
     check('an error with no place in the text has no line',
         !top.ok && top.line === null && top.message === 'the top-level value must be an array of rules',
         JSON.stringify(top));
+}
+
+// -- the rules editor's state: the edit against the file on disk --------------
+
+{
+    const EXAMPLE = '[\n  { "match": { "class": "org.gnome.TextEditor" }, "tile": "left" }\n]\n';
+    const ONE_RULE = '[{"match":{"class":"a"},"tile":"left"}]';
+    const TWO_RULES = '[{"match":{"class":"a"},"tile":"left"},{"match":{"class":"b"},"tile":"right"}]';
+
+    const expect = (name, actual, expected) => check(name, actual === expected, `${actual}\n    expected: ${expected}`);
+    const shown = state => {
+        const { canSave, canRevert, canApply, isError, title, subtitle } = state.view;
+        const buttons = [canSave && 'Save', canRevert && 'Revert', canApply && 'Apply'].filter(button => button);
+        return [isError ? 'error' : 'ok', title, subtitle, buttons.join(' ')].join(' | ');
+    };
+    const returned = ({ notice, bufferText }) => `${notice} ${JSON.stringify(bufferText)}`;
+    const edit = (state, text) => {
+        state.edited(text);
+        state.checked(checkRules(text));
+    };
+    const load = text => {
+        const state = new RulesState();
+        edit(state, state.loaded(text).bufferText);
+        return state;
+    };
+
+    // The first load.
+    expect('a loaded file replaces the text', returned(new RulesState().loaded('[]')), 'dismiss "[]"');
+    expect('a loaded file is valid and unchanged', shown(load(ONE_RULE)), 'ok | Valid, 1 rule |  | Apply');
+    check('a loaded valid file has no error', !load(ONE_RULE).hasErrors);
+    expect('a missing file loads the example', new RulesState().loaded(null).bufferText, EXAMPLE);
+    {
+        const state = load(null);
+        expect('the example can be saved and is no edit', shown(state),
+            'ok | Valid, 1 rule | Example only. rules.json does not exist. Save to create it. | Save Apply');
+        edit(state, '[]');
+        expect('an edit of the example is an edit', shown(state), 'ok | Valid, 0 rules | Not saved | Save Revert');
+    }
+    {
+        const state = new RulesState();
+        expect('a failed first load keeps the buffer', returned(state.loadFailed('no access')), 'dismiss null');
+        expect('a failed first load leaves only Apply', shown(state),
+            'error | Cannot read rules.json | no access | Apply');
+        check('a failed first load is an error', state.hasErrors && state.readError === 'no access');
+        expect('a file that can be read after a failed first load replaces the text',
+            returned(state.diskChanged('[]')), 'dismiss "[]"');
+        edit(state, '[]');
+        expect('a file that can be read after a failed first load is shown', shown(state),
+            'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // An edit and its check.
+    {
+        const state = load('[]');
+        state.edited(ONE_RULE);
+        expect('an edit with a pending check cannot be saved', shown(state), 'ok | Valid, 0 rules | Not saved | Revert');
+        state.checked(checkRules(ONE_RULE));
+        expect('a checked edit can be saved', shown(state), 'ok | Valid, 1 rule | Not saved | Save Revert');
+        edit(state, '[]');
+        expect('an edit back to the loaded text is no edit', shown(state), 'ok | Valid, 0 rules |  | Apply');
+        edit(state, '{}');
+        expect('an invalid text cannot be saved', shown(state),
+            'error | Error | the top-level value must be an array of rules | Revert');
+        check('an invalid text is an error', state.hasErrors && state.readError === null);
+        state.edited('[\n1]');
+        state.checked({ ok: false, message: 'no rule', line: 2 });
+        expect('an error with a line names it', shown(state), 'error | Error on line 2 | no rule | Revert');
+        state.edited('[]');
+        expect('the last check result stays until the next check', shown(state),
+            'error | Error on line 2 | no rule | Apply');
+    }
+
+    // A save.
+    {
+        const state = load(null);
+        edit(state, ONE_RULE);
+        expect('a save dismisses the notice and keeps the buffer', returned(state.saved()), 'dismiss null');
+        expect('a saved text is unchanged', shown(state), 'ok | Valid, 1 rule |  | Apply');
+        expect('a save gives the text on disk', state.savedText, ONE_RULE);
+        expect('the disk change of the save itself does nothing', returned(state.diskChanged(ONE_RULE)), 'keep null');
+        edit(state, '[]');
+        expect('an edit after a save is an edit', shown(state), 'ok | Valid, 0 rules | Not saved | Save Revert');
+        state.diskReadFailed('no access');
+        state.saved();
+        expect('a save clears a read error', shown(state), 'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // A change on disk with no edit.
+    {
+        const state = load('[]');
+        expect('a disk change with no edit reloads', returned(state.diskChanged('{}')), 'dismiss "{}"');
+        edit(state, '{}');
+        expect('a reloaded file is unchanged', shown(state),
+            'error | Error | the top-level value must be an array of rules | Apply');
+        const deleted = state.diskChanged(null);
+        expect('a deleted file with no edit dismisses the notice', deleted.notice, 'dismiss');
+        expect('a deleted file with no edit loads the example', deleted.bufferText, EXAMPLE);
+        edit(state, EXAMPLE);
+        expect('a file that stays deleted does nothing', returned(state.diskChanged(null)), 'keep null');
+        expect('an empty file is no missing file', returned(state.diskChanged('')), 'dismiss ""');
+        edit(state, '');
+        expect('a deleted empty file loads the example', state.diskChanged(null).bufferText, EXAMPLE);
+    }
+
+    // A change on disk under an edit.
+    {
+        const state = load('[]');
+        edit(state, ONE_RULE);
+        expect('a disk change under an edit shows the notice and keeps the edit',
+            returned(state.diskChanged(TWO_RULES)), 'show null');
+        expect('an edit over a disk change can be saved', shown(state), 'ok | Valid, 1 rule | Not saved | Save Revert');
+        expect('a save over a disk change expects the text on disk', state.savedText, TWO_RULES);
+        expect('a repeated disk event keeps the notice', returned(state.diskChanged(TWO_RULES)), 'keep null');
+        expect('the next disk change shows a new notice', returned(state.diskChanged('')), 'show null');
+        expect('a file that is again what the user started from dismisses the notice',
+            returned(state.diskChanged('[]')), 'dismiss null');
+        expect('a file deleted under an edit shows the notice', returned(state.diskChanged(null)), 'show null');
+        expect('a repeated event of the deleted file keeps the notice', returned(state.diskChanged(null)), 'keep null');
+        expect('a save over a deleted file expects no text', state.savedText, '');
+        state.diskChanged(ONE_RULE);
+        expect('an edit that is what the disk holds has nothing to save', shown(state),
+            'ok | Valid, 1 rule |  | Revert Apply');
+        expect('a reload replaces the edit', returned(state.loaded('{}')), 'dismiss "{}"');
+    }
+
+    // A read that fails after the first load.
+    {
+        const state = load('[]');
+        expect('a failed read of a disk change keeps the notice and the buffer',
+            returned(state.diskReadFailed('no access')), 'keep null');
+        expect('a failed read is the status of a valid text', shown(state),
+            'error | Cannot read rules.json | no access | Apply');
+        expect('the same text read again changes nothing', returned(state.diskChanged('[]')), 'keep null');
+        expect('the same text read again clears the read error', shown(state), 'ok | Valid, 0 rules |  | Apply');
+        edit(state, ONE_RULE);
+        state.diskReadFailed('no access');
+        expect('an edit survives a failed read', shown(state),
+            'error | Cannot read rules.json | no access | Save Revert');
+        expect('a failed reload dismisses the notice and keeps the edit',
+            returned(state.loadFailed('still no access')), 'dismiss null');
+        expect('a failed reload keeps the buttons of the edit', shown(state),
+            'error | Cannot read rules.json | still no access | Save Revert');
+        expect('another text read after a failed read shows the notice',
+            returned(state.diskChanged(TWO_RULES)), 'show null');
+        expect('another text read after a failed read clears the read error', shown(state),
+            'ok | Valid, 1 rule | Not saved | Save Revert');
+        state.diskReadFailed('no access');
+        edit(state, state.loaded('[]').bufferText);
+        expect('a load clears the read error', shown(state), 'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // An edit taken back while another program changed the file.
+    {
+        const state = load('[]');
+        edit(state, ONE_RULE);
+        state.diskChanged(TWO_RULES);
+        edit(state, '[]');
+        expect('an edit taken back over a disk change can still load the file', shown(state),
+            'ok | Valid, 0 rules | Not saved | Save Revert Apply');
+        state.diskChanged('[]');
+        expect('no revert once the file is what the buffer holds', shown(state), 'ok | Valid, 0 rules |  | Apply');
+    }
+
+    // A reload that fails takes the notice away.
+    {
+        const state = load('[]');
+        edit(state, ONE_RULE);
+        state.diskChanged(TWO_RULES);
+        state.loadFailed('no access');
+        expect('the notice returns when the changed file can be read again',
+            returned(state.diskChanged(TWO_RULES)), 'show null');
+        const untouched = load(null);
+        edit(untouched, ONE_RULE);
+        untouched.diskReadFailed('no access');
+        expect('no notice for a file that is still missing', returned(untouched.diskChanged(null)), 'keep null');
+    }
+    {
+        const state = new RulesState();
+        state.loadFailed('no access');
+        expect('an empty file loads after a failed first load', returned(state.diskChanged('')), 'dismiss ""');
+    }
+
+    // Whether the rule of the top-bar menu starts a new list.
+    check('the example for a missing file holds no rule of the user', load(null).hasNoUserRules);
+    check('the example saved in the file is a rule of the user', !load(EXAMPLE).hasNoUserRules);
+    check('a blank file holds no rule of the user', load(' \n').hasNoUserRules);
+    check('a file with a rule holds a rule of the user', !load(ONE_RULE).hasNoUserRules);
 }
 
 // -- the rule the top-bar menu makes, added to the editor's text --------------

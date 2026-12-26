@@ -106,8 +106,8 @@ divided by 4 and by 2, floored. Columns and rows count from 0.
 
 ## Matching and application
 
-- Only a `NORMAL` window matches. The first matching rule in [order](#order)
-  wins; the later ones do nothing.
+- Only a `NORMAL` window without a parent window matches. The first matching
+  rule in [order](#order) wins; the later ones do nothing.
 - A rule applies once to a new window. A window that
   matched nothing is evaluated again when its class, title or type changes
   during a short grace period after it is shown (rules.js holds the length). `ApplyRules` applies the loaded rules to the open windows again.

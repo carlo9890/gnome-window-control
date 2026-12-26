@@ -11,11 +11,9 @@
 //     dir=$(find /usr/lib* -name 'Meta-*.typelib' -printf '%h\n' | sort -V | tail -1) &&
 //         GI_TYPELIB_PATH=${dir:?no Meta-*.typelib installed} gjs -m tests/check-extension-headless.js
 //
-// The extension files are copied into a temporary directory, where the
-// shell-only imports (ui/main.js, extensions/extension.js, gi://Shell, gi://St,
-// gi://Clutter, ui/panelMenu.js, ui/popupMenu.js, misc/config.js) are
-// pointed at stubs written next to them. Every other line is the shipped code.
-// It runs on the clock of the checks: see "the clock" below.
+// The fakes are in fake-shell/. extension-copy.js copies the extension into a
+// temporary directory and points its shell-only imports at the stubs. The copy
+// runs on the clock of the checks: see clock.js.
 //
 // Stub a Meta function only in a case that runs an older mutter's path, as the
 // below-50 min_width section does. For the current path, take the API away for
@@ -29,80 +27,18 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 
-import { ROOT, check, report } from './check-helper.js';
+import { check, report } from './check-helper.js';
+import { bus, invocation, showReply } from './fake-shell/bus.js';
+import { STUCK_MS, fireNextTimeout, realTimeoutAdd, realWork, sleep, sourceAlive, startClock } from './fake-shell/clock.js';
+import { consoleLines, noticesSince, unknownSourceRemovals } from './fake-shell/console-lines.js';
+import {
+    Emitter, FakeWindow, createWindow, display, focus, hideIsWayland, monitors, windows, workspace,
+} from './fake-shell/display.js';
+import { copyExtension } from './fake-shell/extension-copy.js';
+import { read, write } from './fake-shell/files.js';
+import { SETTINGS } from './fake-shell/settings.js';
 
-// Every console line, with its GLib level, so a check can assert the level a
-// line is logged at. A line above debug level still reaches stderr.
-const consoleLines = [];
-GLib.log_set_writer_func((level, fields) => {
-    const message = new TextDecoder().decode(fields.MESSAGE);
-    consoleLines.push({ level, message });
-    if (level !== GLib.LogLevelFlags.LEVEL_DEBUG)
-        printerr(message);
-    return GLib.LogWriterOutput.HANDLED;
-});
-
-// The console.log() lines (journald priority 5, visible by default) logged
-// since `from`, an index into consoleLines.
-function noticesSince(from) {
-    return consoleLines.slice(from)
-        .filter(line => line.level === GLib.LogLevelFlags.LEVEL_MESSAGE)
-        .map(line => line.message);
-}
-
-// GLib's critical for a source removed twice, or never added, since `from`.
-function unknownSourceRemovals(from) {
-    return consoleLines.slice(from)
-        .filter(line => /^Source ID \d+ was not found when attempting to remove it/.test(line.message))
-        .length;
-}
-
-const EXTENSION_DIR = `${ROOT}/window-control@carlo9890.github.io`;
 const DBUS_ERROR_DISABLED = 'org.gnome.Shell.Extensions.WindowControl.Disabled';
-// A Gio.Settings whose schema has every key the extension asks for.
-const SETTINGS = {
-    values: { 'show-indicator': false, 'place-new-windows': true, 'pending-rule': '' },
-    keys: null,                        // null: every key; else the keys the schema has
-    handlers: new Map(),
-    nextId: 1,
-    settings_schema: { has_key: name => SETTINGS.keys === null || SETTINGS.keys.includes(name) },
-    get_boolean(name) {
-        return this.get(name);
-    },
-    get_string(name) {
-        return this.get(name);
-    },
-    // A shortcut key the test has not set is unbound.
-    get_strv(name) {
-        return this.get(name) ?? [];
-    },
-    set_boolean(name, value) {
-        this.set(name, value);
-    },
-    set_string(name, value) {
-        this.set(name, value);
-    },
-    get(name) {
-        if (!this.settings_schema.has_key(name))
-            throw new Error(`GSettings key ${name} not found`);
-        return this.values[name];
-    },
-    set(name, value) {
-        this.values[name] = value;
-        for (const [signal, callback] of [...this.handlers.values()]) {
-            if (signal === `changed::${name}`)
-                callback(this, name);
-        }
-    },
-    connect(signal, callback) {
-        this.handlers.set(this.nextId, [signal, callback]);
-        return this.nextId++;
-    },
-    disconnect(id) {
-        if (!this.handlers.delete(id))
-            throw new Error(`bad settings handler id ${id}`);
-    },
-};
 
 // Nothing here may reach a real session bus or the user's rules.json. The
 // scratch dir is removed however the checks end; a throw still exits 1.
@@ -117,720 +53,64 @@ try {
     if (GLib.get_user_config_dir() !== `${SCRATCH}/config`)
         throw new Error(`the config dir is ${GLib.get_user_config_dir()}, not the scratch one`);
 
-    function sourceAlive(id) {
-        return id !== 0 && GLib.MainContext.default().find_source_by_id(id) !== null;
-    }
-
-    // -- the clock ---------------------------------------------------------------
-    //
-    // The checks and the extension run on a clock of their own, so that a slow
-    // machine changes no result. It stands still until a check sleeps. sleep()
-    // then finishes all real work first: the file events, the file reads and the
-    // idle callbacks. Only after that it moves to the next timeout that is due,
-    // and it does both again until its own time is over. So a check waits with
-    // sleep(), never for a promise that a timeout of the extension resolves.
-
-    const realTimeoutAdd = GLib.timeout_add;
-    const NEVER_MS = 2 ** 31 - 1;
-    const STUCK_MS = 60000;            // real time: the work never ends
-    const timeouts = new Map();        // source ID -> { due, ms, callback }
-    let clockMs = 1000000;
-    let sleeping = false;
-
-    GLib.get_monotonic_time = () => clockMs * 1000;
-    // The source is a real one, so that its ID, a removal and a removal of an
-    // unknown ID behave as in GNOME Shell. Only the clock fires it.
-    GLib.timeout_add = (priority, ms, callback) => {
-        const id = realTimeoutAdd(priority, NEVER_MS, () => GLib.SOURCE_CONTINUE);
-        timeouts.set(id, { due: clockMs + ms, ms, callback });
-        return id;
-    };
-
-    function fireNextTimeout() {
-        for (const id of timeouts.keys()) {
-            if (!sourceAlive(id))
-                timeouts.delete(id);
-        }
-        // The first of those due at the same time is the oldest one.
-        const [id, timeout] = [...timeouts].reduce((a, b) => (b[1].due < a[1].due ? b : a));
-        clockMs = timeout.due;
-        let again = false;
-        try {
-            again = timeout.callback();
-        } catch (e) {
-            logError(e);
-        }
-        if (again) {
-            timeout.due = clockMs + timeout.ms;
-            return;
-        }
-        timeouts.delete(id);
-        if (sourceAlive(id))
-            GLib.source_remove(id);
-    }
-
-    // The file reads the extension started, counted below its own promises.
-    let pendingReads = 0;
-    let readEnded = () => {};
-    for (const [prototype, method] of [
-        [Gio.File.prototype, 'load_contents_async'],
-        [Gio.File.prototype, 'query_info_async'],
-        [Gio.File.prototype, 'enumerate_children_async'],
-        [Gio.FileEnumerator.prototype, 'next_files_async'],
-        [Gio.FileEnumerator.prototype, 'close_async'],
-    ]) {
-        const start = prototype[method];
-        prototype[method] = function (...args) {
-            const callback = args.pop();
-            start.call(this, ...args, (source, result) => {
-                pendingReads -= 1;
-                readEnded();
-                callback(source, result);
-            });
-            pendingReads += 1;
-        };
-    }
-
-    // Resolves when `start(resolve)` calls back, and throws when it never does.
-    async function realWork(name, start) {
-        let guard = 0;
-        try {
-            await new Promise((resolve, reject) => {
-                guard = realTimeoutAdd(GLib.PRIORITY_DEFAULT, STUCK_MS, () => {
-                    guard = 0;
-                    reject(new Error(`${name} did not end in ${STUCK_MS} ms`));
-                    return GLib.SOURCE_REMOVE;
-                });
-                start(resolve);
-            });
-        } finally {
-            if (guard)
-                GLib.source_remove(guard);
-        }
-    }
-
-    // Runs when no other source of the main loop is ready.
-    function mainLoopIdle() {
-        return realWork('the main loop', resolve => GLib.idle_add(GLib.PRIORITY_LOW * 2, () => {
-            resolve();
-            return GLib.SOURCE_REMOVE;
-        }));
-    }
-
-    async function realWorkDone() {
-        for (;;) {
-            await mainLoopIdle();
-            if (pendingReads === 0)
-                return;
-            await realWork('a file read', resolve => (readEnded = resolve));
-        }
-    }
-
-    // GLib reads the events of every directory monitor from one queue. So once
-    // the event of a folder made now has come, each earlier one has come too.
-    const EVENTS_DIR = `${SCRATCH}/events`;
-    GLib.mkdir_with_parents(EVENTS_DIR, 0o755);
-    const eventsMonitor = Gio.File.new_for_path(EVENTS_DIR).monitor_directory(Gio.FileMonitorFlags.NONE, null);
-    let eventsMarker = 0;
-
-    async function fileEventsDone() {
-        const marker = `${eventsMarker++}`;
-        let handlerId = 0;
-        try {
-            await realWork('a file event', resolve => {
-                handlerId = eventsMonitor.connect('changed', (_monitor, file) => {
-                    if (file.get_basename() === marker)
-                        resolve();
-                });
-                GLib.mkdir(`${EVENTS_DIR}/${marker}`, 0o755);
-            });
-        } finally {
-            eventsMonitor.disconnect(handlerId);
-        }
-    }
-
-    async function sleep(ms) {
-        let over = false;
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-            over = true;
-            return GLib.SOURCE_REMOVE;
-        });
-        if (sleeping)
-            throw new Error('two sleeps at the same time');
-        sleeping = true;
-        try {
-            await fileEventsDone();
-            while (!over) {
-                await realWorkDone();
-                fireNextTimeout();
-            }
-            await realWorkDone();
-        } finally {
-            sleeping = false;
-        }
-    }
-
-    function write(path, text) {
-        GLib.file_set_contents(path, text);
-    }
-
-    function read(path) {
-        return new TextDecoder().decode(GLib.file_get_contents(path)[1]);
-    }
-
-    // -- the extension, with stubs for the shell-only imports -------------------
+    startClock(`${SCRATCH}/events`);
 
     const EXT = `${SCRATCH}/ext`;
-    GLib.mkdir_with_parents(EXT, 0o755);
-    for (const name of ['dbus-interface.js', 'dbus-service.js', 'extension.js', 'indicator.js', 'keybindings.js',
-        'overlay.js', 'rules-files.js', 'rules-format.js', 'rules.js', 'shortcut-list.js', 'window-helpers.js']) {
-        const text = read(`${EXTENSION_DIR}/${name}`)
-            .replace("'resource:///org/gnome/shell/ui/main.js'", "'./stub-main.js'")
-            .replace("'resource:///org/gnome/shell/extensions/extension.js'", "'./stub-extension.js'")
-            .replace("'resource:///org/gnome/shell/ui/panelMenu.js'", "'./stub-panel-menu.js'")
-            .replace("'resource:///org/gnome/shell/ui/popupMenu.js'", "'./stub-popup-menu.js'")
-            .replace("'gi://St'", "'./stub-st.js'")
-            .replace("'gi://Clutter'", "'./stub-clutter.js'")
-            .replace("'gi://Shell'", "'./stub-shell.js'")
-            .replace("'resource:///org/gnome/shell/misc/config.js'", "'./stub-config.js'");
-        write(`${EXT}/${name}`, text);
-    }
-    GLib.mkdir_with_parents(`${EXT}/icons`, 0o755);
-    write(`${EXT}/icons/window-control-symbolic.svg`, read(`${EXTENSION_DIR}/icons/window-control-symbolic.svg`));
-    write(`${EXT}/stub-main.js`, `const handlers = new Map();
-let nextId = 1;
-export const overview = {
-    visible: false,
-    hide() { this.visible = false; },
-    connect(name, callback) {
-        handlers.set(nextId, [name, callback]);
-        return nextId++;
-    },
-    disconnect(id) {
-        if (!handlers.delete(id))
-            throw new Error(\`bad overview handler id \${id}\`);
-    },
-    emit(name) {
-        for (const [handlerName, callback] of [...handlers.values()]) {
-            if (handlerName === name)
-                callback(this);
-        }
-    },
-    handlerCount: () => handlers.size,
-};
-export const wm = { skipNextEffect() {}, addKeybinding: () => 1, removeKeybinding() {} };
-export const activated = [];
-export function activateWindow(win) {
-    activated.push(win);
-}
-// The GNOME 49 and later form; a check swaps in the form below 49.
-export const osdWindowManager = {
-    shown: [],
-    showOne(monitor, gicon, label) {
-        this.shown.push({ monitor, gicon, label });
-    },
-};
-export const panel = {
-    statusArea: {},
-    addToStatusArea(role, button) {
-        if (this.statusArea[role])
-            throw new Error(\`\${role} is already in the status area\`);
-        this.statusArea[role] = button;
-        button.role = role;
-    },
-};
-const modeHandlers = new Map();
-export const sessionMode = {
-    isLocked: false,
-    connect(name, callback) {
-        modeHandlers.set(nextId, [name, callback]);
-        return nextId++;
-    },
-    disconnect(id) {
-        if (!modeHandlers.delete(id))
-            throw new Error(\`bad sessionMode handler id \${id}\`);
-    },
-    setLocked(locked) {
-        this.isLocked = locked;
-        for (const [id, [name, callback]] of [...modeHandlers]) {
-            if (name === 'updated' && modeHandlers.has(id))
-                callback(this);
-        }
-    },
-    handlerCount: () => modeHandlers.size,
-};
-`);
-    write(`${EXT}/stub-extension.js`, `import Gio from 'gi://Gio';
-export class Extension {
-    constructor() {
-        this.dir = Gio.File.new_for_path('${EXT}');
-    }
-}
-`);
-    write(`${EXT}/stub-st.js`, `class Widget {
-    constructor(props) {
-        this.visible = true;
-        this.children = [];
-        Object.assign(this, props);
-    }
-
-    add_child(child) {
-        this.children.push(child);
-    }
-}
-// Records what a repaint draws: each rectangle with the alpha it is filled with.
-class DrawingArea extends Widget {
-    constructor(props) {
-        super(props);
-        this.handlers = [];
-        this.drawn = null;
-    }
-    connect(signal, callback) {
-        this.handlers.push([signal, callback]);
-        return this.handlers.length;
-    }
-    disconnect(id) {
-        if (!this.handlers[id - 1])
-            throw new Error(\`bad drawing area handler id \${id}\`);
-        this.handlers[id - 1] = null;
-    }
-    repaint() {
-        this.drawn = [];
-        let alpha = null;
-        const cr = {
-            setSourceRGBA: (r, g, b, a) => (alpha = a),
-            rectangle: (x, y, width, height) => this.drawn.push({ x, y, width, height, alpha }),
-            fill: () => {},
-            $dispose: () => (this.disposed = true),
-        };
-        this.get_context = () => cr;
-        this.get_surface_size = () => [16, 10];
-        this.get_theme_node = () => ({ get_foreground_color: () => ({ red: 255, green: 255, blue: 255 }) });
-        for (const handler of this.handlers) {
-            if (handler?.[0] === 'repaint')
-                handler[1](this);
-        }
-    }
-}
-export default { Widget, DrawingArea, Icon: class extends Widget {}, Label: class extends Widget {} };
-`);
-    write(`${EXT}/stub-clutter.js`, `export default {
-    BinLayout: class {},
-    BoxLayout: class {
-        constructor(props) {
-            Object.assign(this, props);
-        }
-    },
-    ActorAlign: { START: 1, END: 3 },
-    Orientation: { VERTICAL: 1 },
-};
-`);
-    write(`${EXT}/stub-panel-menu.js`, `import { panel } from './stub-main.js';
-import { Menu } from './stub-popup-menu.js';
-export class Button {
-    constructor(alignment, name) {
-        this.name = name;
-        this.children = [];
-        this.menu = new Menu();
-    }
-    add_child(child) {
-        this.children.push(child);
-    }
-    destroy() {
-        delete panel.statusArea[this.role];
-    }
-}
-`);
-    write(`${EXT}/stub-popup-menu.js`, `class Signals {
-    constructor() {
-        this.handlers = [];
-    }
-    connect(signal, callback) {
-        this.handlers.push([signal, callback]);
-        return this.handlers.length;
-    }
-    disconnect(id) {
-        if (!this.handlers[id - 1])
-            throw new Error(\`bad menu handler id \${id}\`);
-        this.handlers[id - 1] = null;
-    }
-    emit(signal, ...args) {
-        for (const handler of this.handlers) {
-            if (handler?.[0] === signal)
-                handler[1](this, ...args);
-        }
-    }
-}
-export class Menu extends Signals {
-    constructor() {
-        super();
-        this.items = [];
-    }
-    addMenuItem(item) {
-        this.items.push(item);
-    }
-    open() {
-        this.emit('open-state-changed', true);
-    }
-}
-export class PopupBaseMenuItem extends Signals {
-    constructor() {
-        super();
-        this.visible = true;
-        this.sensitive = true;
-        this.children = [];
-    }
-    add_child(child) {
-        this.children.push(child);
-    }
-    insert_child_at_index(child, index) {
-        this.children.splice(index, 0, child);
-    }
-    setSensitive(sensitive) {
-        this.sensitive = sensitive;
-    }
-    activate() {
-        this.emit('activate');
-    }
-}
-export class PopupMenuItem extends PopupBaseMenuItem {
-    constructor(text) {
-        super();
-        this.label = { text };
-    }
-}
-export class PopupSwitchMenuItem extends PopupMenuItem {
-    constructor(text, active) {
-        super(text);
-        this.state = active;
-    }
-    setToggleState(state) {
-        this.state = state;
-    }
-    toggle() {
-        this.state = !this.state;
-        this.emit('toggled', this.state);
-    }
-}
-export class PopupSubMenuMenuItem extends PopupMenuItem {
-    constructor(text) {
-        super(text);
-        this.menu = new Menu();
-    }
-}
-export class PopupSeparatorMenuItem {
-    constructor() {
-        this.visible = true;
-    }
-}
-`);
-    write(`${EXT}/stub-config.js`, "export const PACKAGE_VERSION = '50.0';\n");
-    write(`${EXT}/stub-shell.js`, 'export default { ActionMode: { NORMAL: 1 } };\n');
+    copyExtension(EXT);
     // The same modules as a GNOME 49 shell loads them, for the layout-mode
     // branch below mutter 50.
     const EXT49 = `${SCRATCH}/ext49`;
-    GLib.mkdir_with_parents(EXT49, 0o755);
-    for (const name of ['overlay.js', 'rules-files.js', 'rules-format.js', 'rules.js', 'window-helpers.js',
-        'stub-main.js', 'stub-shell.js'])
-        write(`${EXT49}/${name}`, read(`${EXT}/${name}`));
-    write(`${EXT49}/stub-config.js`, "export const PACKAGE_VERSION = '49.2';\n");
-
-    // -- fakes -----------------------------------------------------------------
-
-    class Emitter {
-        constructor() {
-            this._handlers = new Map();
-            this._nextId = 1;
-        }
-
-        connect(name, callback) {
-            const id = this._nextId++;
-            this._handlers.set(id, [name, callback]);
-            return id;
-        }
-
-        disconnect(id) {
-            if (!this._handlers.delete(id))
-                throw new Error(`bad handler id ${id}`);
-        }
-
-        emit(name, ...args) {
-            for (const [handlerName, callback] of [...this._handlers.values()]) {
-                if (handlerName === name)
-                    callback(this, ...args);
-            }
-        }
-
-        handlerCount() {
-            return this._handlers.size;
-        }
-    }
-
-    const workspace = {
-        get_work_area_for_monitor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
-        index: () => 0,
-    };
-
-    let desktopShown = false;
-
-    class FakeWindow extends Emitter {
-        constructor({ id, wmClass, type = Meta.WindowType.NORMAL, maximizeFlags = 0 }) {
-            super();
-            Object.assign(this, {
-                id, wmClass, type, maximizeFlags, hidden: true, minimized: false, moves: [],
-                above: false, fullscreen: false, transientFor: null, minimizable: true, onActiveWorkspace: true,
-                monitor: 0, frame: { x: 10, y: 10, width: 400, height: 300 }, answersLate: false, constrain: null,
-                clientType: Meta.WindowClientType.WAYLAND, actor: this,
-            });
-        }
-
-        get_id() { return this.id; }
-        get_wm_class() { return this.wmClass; }
-        get_wm_class_instance() { return ''; }
-        get_sandboxed_app_id() { return ''; }
-        get_gtk_application_id() { return ''; }
-        has_focus() { return false; }
-        is_above() { return this.above; }
-        can_minimize() { return this.minimizable; }
-
-        make_above() {
-            this.above = true;
-            this.emit('notify::above');
-        }
-
-        unmake_above() {
-            this.above = false;
-            this.emit('notify::above');
-        }
-
-        make_fullscreen() {
-            this.fullscreen = true;
-            this.emit('notify::fullscreen');
-        }
-
-        unmake_fullscreen() {
-            this.fullscreen = false;
-            this.emit('notify::fullscreen');
-        }
-
-        get_compositor_private() { return this.actor; }
-        is_on_all_workspaces() { return false; }
-        is_skip_taskbar() { return false; }
-        get_title() { return this.title ?? ''; }
-        get_pid() { return 1; }
-        get_window_type() { return this.type; }
-        is_hidden() { return this.hidden; }
-        located_on_workspace() { return this.onActiveWorkspace; }
-
-        // As mutter: also false for a transient window of a minimized one, and
-        // while the desktop is shown.
-        showing_on_its_workspace() {
-            for (let win = this; win; win = win.transientFor) {
-                if (win.minimized)
-                    return false;
-            }
-            return !desktopShown;
-        }
-        get_client_type() { return this.clientType; }
-        is_fullscreen() { return this.fullscreen; }
-        maximize() { this.maximizeFlags = Meta.MaximizeFlags.BOTH; }
-        unmaximize() { this.maximizeFlags = 0; }
-        get_monitor() { return this.monitor; }
-        get_workspace() { return workspace; }
-        get_transient_for() { return this.transientFor; }
-
-        is_ancestor_of_transient(other) {
-            for (let parent = other.transientFor; parent; parent = parent.transientFor) {
-                if (parent === this)
-                    return true;
-            }
-            return false;
-        }
-        get_frame_rect() { return { ...this.frame }; }
-
-        // A window takes a requested frame at once, as on X11. One with
-        // answersLate keeps its frame until answer(), as a Wayland client
-        // that has not yet answered the resize.
-        move_resize_frame(userOp, x, y, width, height) {
-            this.moves.push([x, y, width, height]);
-            this.userOps = [...this.userOps ?? [], userOp];
-            if (!this.answersLate)
-                this.frame = this.constrain?.({ x, y, width, height }) ?? { x, y, width, height };
-        }
-
-        answer() {
-            const [x, y, width, height] = this.moves.at(-1);
-            this.frame = { x, y, width, height };
-            this.emit('size-changed');
-        }
-
-        move_frame(userOp, x, y) {
-            this.moves.push([x, y]);
-            this.userOps = [...this.userOps ?? [], userOp];
-            this.frame = { ...this.frame, x, y };
-        }
-        change_workspace_by_index(index) { this.workspaceMoves = [...this.workspaceMoves ?? [], index]; }
-        move_to_monitor(index) {
-            this.monitorMoves = [...this.monitorMoves ?? [], index];
-            this.frame.x += monitors[index].x - monitors[this.monitor].x;
-            this.monitor = index;
-        }
-
-        map() {
-            this.hidden = false;
-            this.emit('shown');
-        }
-
-        minimize() {
-            this.hidden = true;
-            this.minimized = true;
-        }
-    }
-
-    // The maximize getter of the shell this typelib belongs to, so window-helpers.js
-    // takes the branch that shell takes: get_maximized() up to GNOME 48,
-    // get_maximize_flags() from 49.
-    const MAXIMIZE_GETTER = typeof Meta.Window.prototype.get_maximized === 'function'
-        ? 'get_maximized' : 'get_maximize_flags';
-    FakeWindow.prototype[MAXIMIZE_GETTER] = function () {
-        return this.maximizeFlags;
-    };
-
-    const windows = [];
-    // Logical monitor rectangles; a check that adds one removes it again.
-    const monitors = [{ x: 0, y: 0, width: 1920, height: 1080, scale: 1 }];
-    const display = new Emitter();
-    Object.assign(display, {
-        get_n_monitors: () => monitors.length,
-        get_monitor_geometry: index => monitors[index],
-        get_monitor_scale: index => monitors[index].scale,
-        get_primary_monitor: () => 0,
-        // The monitor the rectangle overlaps most, as mutter picks it, and
-        // the primary (0 here) for a rectangle on no monitor.
-        get_monitor_index_for_rect(rect) {
-            const overlap = m => Math.max(0, Math.min(rect.x + rect.width, m.x + m.width) - Math.max(rect.x, m.x)) *
-                Math.max(0, Math.min(rect.y + rect.height, m.y + m.height) - Math.max(rect.y, m.y));
-            let best = 0;
-            monitors.forEach((m, index) => {
-                if (overlap(m) > overlap(monitors[best]))
-                    best = index;
-            });
-            return best;
-        },
-        currentMonitor: 0,
-        get_current_monitor() { return this.currentMonitor; },
-        list_all_windows: () => [...windows],
-        focus_window: null,
-        // The windows of the active workspace, most recently used first.
-        tabList: [],
-        get_tab_list(type, workspaceArg) {
-            return workspaceArg === workspace ? [...this.tabList] : [];
-        },
-        get_current_time_roundtrip: () => 1234,
-    });
-
-    function focus(win) {
-        display.focus_window = win;
-        display.emit('notify::focus-window');
-    }
-
-    function createWindow(options) {
-        const win = new FakeWindow(options);
-        windows.push(win);
-        display.emit('window-created', win);
-        return win;
-    }
-
-    globalThis.global = {
-        display,
-        get_window_actors: () => windows.map(win => ({ get_meta_window: () => win })),
-        workspace_manager: { get_active_workspace: () => workspace, get_n_workspaces: () => 1 },
-    };
-
-    // The session bus as the extension sees it: name watches, and a way to make a
-    // caller leave. As in GDBus, a watch on a name that has already left reports it
-    // gone from the main loop.
-    const bus = {
-        watches: new Map(),
-        gone: new Set(),
-        nextId: 1,
-        watch_name(name, flags, appeared, vanished) {
-            const id = this.nextId++;
-            this.watches.set(id, { name, vanished });
-            if (this.gone.has(name)) {
-                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                    this.watches.get(id)?.vanished(this, name);
-                    return GLib.SOURCE_REMOVE;
-                });
-            }
-            return id;
-        },
-        unwatch_name(id) {
-            if (!this.watches.delete(id))
-                throw new Error(`bad watch id ${id}`);
-        },
-        leave(name) {
-            this.gone.add(name);
-            for (const [id, watch] of [...this.watches]) {
-                if (watch.name === name && this.watches.has(id))
-                    watch.vanished(this, name);
-            }
-        },
-    };
-    let nextCaller = 1;
-
-    // The reply a fake invocation got: {value} or {error, message}, null while none.
-    // Each call comes from its own caller, named in call.sender.
-    function invocation() {
-        const call = { reply: null, replies: 0, sender: `:1.${nextCaller++}` };
-        call.get_sender = () => call.sender;
-        call.get_connection = () => bus;
-        call.return_value = variant => {
-            // GDBus takes null for an empty reply, which the geometry methods send.
-            call.reply = { value: variant === null ? null : variant.deepUnpack() };
-            call.replies += 1;
-        };
-        call.return_dbus_error = (error, message) => {
-            call.reply = { error, message };
-            call.replies += 1;
-        };
-        return call;
-    }
-
-    function showReply(call) {
-        return JSON.stringify(call.reply);
-    }
+    copyExtension(EXT49, 'stub-config-49.js');
 
     const { WindowControlService } = await import(`file://${EXT}/dbus-service.js`);
     const { default: WindowControlExtension } = await import(`file://${EXT}/extension.js`);
     const { WindowRules } = await import(`file://${EXT}/rules.js`);
     const { WindowRules: WindowRules49 } = await import(`file://${EXT49}/rules.js`);
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
-    const {
-        ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, SourceSet, WindowPlacer,
-    } = await import(`file://${EXT}/window-helpers.js`);
-    const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-helpers.js`);
+    const { SourceSet } = await import(`file://${EXT}/source-set.js`);
+    const { ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, WindowPlacer } = await import(`file://${EXT}/window-placer.js`);
+    const { ShownWindows } = await import(`file://${EXT}/shown-windows.js`);
+    const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-placer.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
 
-    // Take Meta.is_wayland_compositor away, as mutter 50 has it, until
-    // restore(): a stub set after this is removed with it.
-    function hideIsWayland() {
-        const real = Object.getOwnPropertyDescriptor(Meta, 'is_wayland_compositor');
-        Meta.is_wayland_compositor = undefined;
-        return {
-            restore() {
-                delete Meta.is_wayland_compositor;
-                if (real)
-                    Object.defineProperty(Meta, 'is_wayland_compositor', real);
-            },
+    // The rules with a record of the shown windows, which the extension starts
+    // before them and stops after them. A service for the same windows takes it.
+    function newRules(placer = new WindowPlacer(), Rules = WindowRules) {
+        const shownWindows = new ShownWindows();
+        const rules = new Rules(placer, shownWindows);
+        rules.enable = () => {
+            shownWindows.enable();
+            Rules.prototype.enable.call(rules);
         };
+        rules.disable = () => {
+            Rules.prototype.disable.call(rules);
+            shownWindows.disable();
+        };
+        return rules;
+    }
+
+    // What the apply-rules shortcut and the top-bar menu do.
+    function applyRulesToAll(rules) {
+        rules.whenLoaded(loaded => {
+            if (loaded)
+                rules.applyRules(null);
+        });
     }
 
     // An exported service, on a fake export: nothing here may reach a bus.
-    function startService(placer = new WindowPlacer(), rules = { isOverlay: () => false }) {
-        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, rules);
+    function startService(placer = new WindowPlacer(), rules = null) {
+        const shownWindows = rules?._shownWindows ?? new ShownWindows();
+        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, shownWindows,
+            rules ?? { isOverlay: () => false });
         service._dbusImpl = { export() {}, unexport() {} };
         service.export();
+        if (!rules) {
+            shownWindows.enable();
+            service.unexport = () => {
+                WindowControlService.prototype.unexport.call(service);
+                shownWindows.disable();
+            };
+        }
         return service;
     }
 
@@ -969,10 +249,10 @@ export class PopupSeparatorMenuItem {
             shown()[12] === false, JSON.stringify(shown()));
         check('a window hidden because its parent is minimized has been shown',
             shown()[15] === true, JSON.stringify(shown()));
-        desktopShown = true;
+        workspace.desktopShown = true;
         check('a window hidden because the desktop is shown has been shown',
             shown()[12] === true, JSON.stringify(shown()));
-        desktopShown = false;
+        workspace.desktopShown = false;
         check('a window created while no wait runs keeps only a first-show watch',
             created.handlerCount() === 2, `${created.handlerCount()} handler(s)`);
         const wait = invocation();
@@ -1017,6 +297,25 @@ export class PopupSeparatorMenuItem {
             .map(doc => [doc.id, doc.window_type, doc.window_type_name]));
         check('ListDetailed lists normal windows only, with their type',
             listed === '[[16,0,"normal"],[17,0,"normal"]]', listed);
+        service.unexport();
+        windows.length = 0;
+    }
+
+    // -- ListDetailed: has_parent -------------------------------------------------
+    //
+    // `wctl rules test` reads this key to skip the windows that the rules skip.
+
+    {
+        const app = createWindow({ id: 16, wmClass: 'P' });
+        const dialog = createWindow({ id: 17, wmClass: 'P' });
+        dialog.transientFor = app;
+        const service = startService();
+        const listed = JSON.stringify(JSON.parse(service.ListDetailed())
+            .map(doc => [doc.id, doc.has_parent]));
+        check('ListDetailed reports which window has a parent', listed === '[[16,false],[17,true]]', listed);
+        windows.splice(windows.indexOf(app), 1);
+        check('ListDetailed reports no parent once the parent has closed',
+            JSON.parse(service.ListDetailed())[0].has_parent === false);
         service.unexport();
         windows.length = 0;
     }
@@ -1148,9 +447,9 @@ export class PopupSeparatorMenuItem {
         win.transientFor.minimized = true;
         check('Focus reports false for a window whose parent is minimized', service.Focus(18) === false);
         win.transientFor = null;
-        desktopShown = true;
+        workspace.desktopShown = true;
         check('Focus reports false while the desktop is shown', service.Focus(18) === false);
-        desktopShown = false;
+        workspace.desktopShown = false;
         check('Focus focuses no window that it refuses', focusCalls === 0, `${focusCalls} call(s)`);
         service.unexport();
         windows.length = 0;
@@ -1190,9 +489,10 @@ export class PopupSeparatorMenuItem {
             `waiters ${service._waiters.length}, watchers ${service._geometryWatchers.length}, ` +
             `watches ${bus.watches.size}`);
         bus.leave(stays.sender);
-        // What stays on the display is the service's own record of new windows.
+        // What stays on the display is the watch for new windows of the service
+        // and of ShownWindows.
         check('the last caller leaving drops every handler',
-            display.handlerCount() === 1 && win.handlerCount() === 0 && bus.watches.size === 0,
+            display.handlerCount() === 2 && win.handlerCount() === 0 && bus.watches.size === 0,
             `display ${display.handlerCount()}, window ${win.handlerCount()}, ` +
             `watches ${bus.watches.size}`);
 
@@ -1207,7 +507,7 @@ export class PopupSeparatorMenuItem {
         check('a wait whose caller left before it was handled is dropped',
             service._waiters.length === 0 && service._geometryWatchers.length === 0 &&
             leftFirstWindow.replies === 0 && leftFirstGeometry.replies === 0 &&
-            display.handlerCount() === 1 && win.handlerCount() === 0 && bus.watches.size === 0,
+            display.handlerCount() === 2 && win.handlerCount() === 0 && bus.watches.size === 0,
             `waiters ${service._waiters.length}, watchers ${service._geometryWatchers.length}, ` +
             `display ${display.handlerCount()}, window ${win.handlerCount()}, watches ${bus.watches.size}`);
 
@@ -1453,26 +753,26 @@ export class PopupSeparatorMenuItem {
 
     {
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
         const win = createWindow({ id: 31, wmClass: 'max', maximizeFlags: Meta.MaximizeFlags.BOTH });
         win.map();
         await sleep(100);
         check('a maximized window under a rule waits for its unmaximize',
             placer.awaitsAnswer(win) && win.moves.length === 0, JSON.stringify(win.moves));
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('a load to no rules lets the pending unmaximize wait place the window',
             JSON.stringify(win.moves) === '[[0,0,480,1080]]' && !rules._tracked.has(win),
             JSON.stringify(win.moves));
 
         // The same for a window whose apply is queued for the next idle.
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
         const queued = createWindow({ id: 36, wmClass: 'max' });
         queued.map();
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         await sleep(100);
         check('a load to no rules lets a queued apply place the window',
             JSON.stringify(queued.moves) === '[[0,0,480,1080]]' && !rules._tracked.has(queued),
@@ -1517,18 +817,18 @@ export class PopupSeparatorMenuItem {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 61, wmClass: 'flag' });
         win.map();
         await sleep(100);
         win.userOps = [];
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         service.MoveResizeAsync([61, 0, 0, 300, 300], invocation());
         service.ResizeAsync([61, 300, 300], invocation());
         service.MoveAsync([61, 10, 10], invocation());
@@ -1556,8 +856,8 @@ export class PopupSeparatorMenuItem {
         win.moves = [];
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
-        service.applyRulesToAll(() => {});
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
+        applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor moves the window there once, and its frame lands on that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && JSON.stringify(win.moves) === '[[3360,0,480,1080]]',
@@ -1565,8 +865,8 @@ export class PopupSeparatorMenuItem {
         win.monitor = 0;
         win.monitorMoves = undefined;
         win.moves = [];
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
-        service.applyRulesToAll(() => {});
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
+        applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor with no geometry moves the window to that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && win.moves.length === 0,
@@ -2449,12 +1749,12 @@ export class PopupSeparatorMenuItem {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
         const win = createWindow({ id: 60, wmClass: 'race' });
@@ -2472,14 +1772,14 @@ export class PopupSeparatorMenuItem {
         };
 
         maximize();
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         keybindings.tileWindow('tile-left', win);
         let moves = await settle();
         check('a shortcut after apply-rules replaces the rule\'s pending placement', moves === LEFT, moves);
 
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         moves = await settle();
         check('apply-rules after a shortcut replaces the shortcut\'s pending placement', moves === RIGHT, moves);
 
@@ -2594,7 +1894,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
 
         maximize();
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         service.MoveToMonitor(60, 1);
         moves = await settle();
         check('MoveToMonitor drops a pending rule tile too',
@@ -2612,7 +1912,7 @@ export class PopupSeparatorMenuItem {
         check('MoveToMonitor still moves a minimized window to another monitor',
             JSON.stringify(win.monitorMoves) === '[1]', showMonitorMoves());
         toMonitor0();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":0}]' }]);
         const appliedToMinimized = invocation();
         service.ApplyRulesAsync([60], appliedToMinimized);
         check('a rule\'s monitor leaves a minimized window on that monitor where it is',
@@ -2622,19 +1922,19 @@ export class PopupSeparatorMenuItem {
         win.minimized = false;
         win.hidden = false;
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         moves = await settle();
         check('a rule\'s monitor drops the shortcut\'s pending placement',
             JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
         toMonitor0();
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         const earlyRuleMoves = JSON.stringify(win.moves);
         moves = await settle();
         check('a rule\'s monitor and tile replace the shortcut\'s pending placement, after the restore',
@@ -2643,7 +1943,7 @@ export class PopupSeparatorMenuItem {
         toMonitor0();
         workspace.get_work_area_for_monitor = workareaFor;
         monitors.pop();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
 
         maximize();
         keybindings.tileWindow('tile-left', win);
@@ -2711,12 +2011,12 @@ export class PopupSeparatorMenuItem {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 110, wmClass: 'full' });
         win.map();
         await sleep(100);
@@ -2858,7 +2158,7 @@ export class PopupSeparatorMenuItem {
         check('a key the schema lacks serves no shortcut', !keybindings.registered);
     }
 
-    // -- SourceSet in window-helpers.js -------------------------------------------
+    // -- SourceSet in source-set.js -------------------------------------------
     //
     // Each class starts its timeouts and idles in its own SourceSet and clears
     // it in its own teardown.
@@ -2973,10 +2273,10 @@ export class PopupSeparatorMenuItem {
             check('enable() while unlocked serves the shortcuts',
                 adds() === 11 && service.keybindingsServed, `${adds()} bound`);
             let pressed = 0;
-            service.applyRulesToAll = () => pressed++;
+            extension._rules.whenLoaded = () => pressed++;
             boundHandlers.get('apply-rules')?.(display, null);
-            delete service.applyRulesToAll;
-            check('the apply-rules press reaches the service through the extension wiring', pressed === 1,
+            delete extension._rules.whenLoaded;
+            check('the apply-rules press reaches the rules through the extension wiring', pressed === 1,
                 `${pressed} call(s)`);
             Main.sessionMode.setLocked(true);
             check('the lock removes every shortcut', adds() === 0, `${adds()} bound`);
@@ -3208,13 +2508,18 @@ export class PopupSeparatorMenuItem {
             check('a dialog gets neither a rule nor a tile',
                 addRule?.sensitive === false && tileItem?.sensitive === false);
             target.type = Meta.WindowType.NORMAL;
+            target.transientFor = createWindow({ id: 199, wmClass: 'parent' });
+            shown().menu.open();
+            check('a window with a parent gets a tile and no rule',
+                addRule?.sensitive === false && tileItem?.sensitive === true);
+            target.transientFor = null;
             target.wmClass = null;
             shown().menu.open();
             check('a window without a WM class gets no rule', addRule?.sensitive === false);
             windows.length = 0;
             display.focus_window = null;
 
-            // The real applyRulesToAll, over a rule set that matches `matched`
+            // The real run, over a rule set that matches `matched`
             // windows.
             let applied = 0;
             let matched = 3;
@@ -3225,7 +2530,7 @@ export class PopupSeparatorMenuItem {
             Main.osdWindowManager.shown = [];
             global.display.currentMonitor = 1;
             itemLabelled('Apply Rules Again')?.activate();
-            check('Apply Rules Again applies the rules through the service', applied === 1, `${applied} call(s)`);
+            check('Apply Rules Again applies the rules', applied === 1, `${applied} call(s)`);
             const osd = Main.osdWindowManager.shown;
             check('a run shows the count in an OSD on the monitor of the pointer, with the icon',
                 osd.length === 1 && osd[0].label === 'Applied the rules to 3 windows' && osd[0].monitor === 1 &&
@@ -3277,7 +2582,7 @@ export class PopupSeparatorMenuItem {
             windows.length = 0;
 
             // A file that does not validate and a file that cannot be read.
-            extension._rules._compile([{ label: 'rules.json', text: 'not json' },
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: 'not json' },
                 { label: 'rules.d/b.json', text: null }]);
             check('a failed rules file puts a warning dot on the icon, and names it for a screen reader',
                 badge?.visible === true && button.accessible_name === 'Window Control, 2 rules files have errors',
@@ -3295,26 +2600,26 @@ export class PopupSeparatorMenuItem {
             check('the OSD of a run counts the rules files that are off',
                 Main.osdWindowManager.shown.at(-1)?.label === 'Applied the rules to 1 window; 2 rules files are off',
                 JSON.stringify(Main.osdWindowManager.shown.at(-1)?.label));
-            extension._rules._compile([{ label: 'rules.d/b.json', text: '[]' }, { label: 'rules.json', text: '{' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.d/b.json', text: '[]' }, { label: 'rules.json', text: '{' }]);
             check('one failed file is named in the warning item',
                 visibleLabels()[0] === '1 rules file has errors / The rules of rules.json are off',
                 JSON.stringify(visibleLabels()[0]));
-            extension._rules._compile(['a', 'b', 'c', 'd', 'e'].map(name =>
+            extension._rules.setRuleFiles(['a', 'b', 'c', 'd', 'e'].map(name =>
                 ({ label: `rules.d/${name}.json`, text: null })));
             check('past three failed files the warning item counts the rest',
                 visibleLabels()[0] === '5 rules files have errors / ' +
                 'The rules of rules.d/a.json, rules.d/b.json, rules.d/c.json and 2 more are off',
                 JSON.stringify(visibleLabels()[0]));
-            extension._rules._compile([{ label: 'rules.json', text: '[]' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
             check('a fixed rules file takes the warning item and the dot away',
                 badge?.visible === false && button.accessible_name === 'Window Control' &&
                 visibleLabels()[0] === 'Place New Windows', JSON.stringify(visibleLabels()));
-            extension._rules._compile([{ label: 'rules.json', text: '{' }]);
+            extension._rules.setRuleFiles([{ label: 'rules.json', text: '{' }]);
 
             // A run that waits for a read while the screen locks shows no OSD
             // on the lock screen.
             let pending = null;
-            extension._service.applyRulesToAll = done => (pending = done);
+            extension._rules.whenLoaded = callback => (pending = callback);
             itemLabelled('Apply Rules Again')?.activate();
             const lockedButton = shown();
             Main.sessionMode.setLocked(true);
@@ -3326,11 +2631,11 @@ export class PopupSeparatorMenuItem {
                 SETTINGS.handlers.size === handlerCount + 2,
                 `${SETTINGS.handlers.size - handlerCount} settings handler(s)`);
             const osdBeforeLock = Main.osdWindowManager.shown.length;
-            pending?.(2);
+            pending?.(true);
             check('a run that lands while the screen is locked shows no OSD',
                 pending !== null && Main.osdWindowManager.shown.length === osdBeforeLock,
                 `${Main.osdWindowManager.shown.length - osdBeforeLock} OSD(s)`);
-            delete extension._service.applyRulesToAll;
+            delete extension._rules.whenLoaded;
             Main.sessionMode.setLocked(false);
             check('the unlock adds the icon again', shown() !== undefined);
             check('the icon added again keeps the failed file',
@@ -3395,7 +2700,7 @@ export class PopupSeparatorMenuItem {
         // runs at every enable() and a reload after every save and every
         // `wctl rules add`, so neither may leave a notice-level journal line
         // (REVIEWING.md).
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         const linesBeforeLoad = consoleLines.length;
         rules.enable();
         await sleep(300);
@@ -3456,6 +2761,51 @@ export class PopupSeparatorMenuItem {
             `${unknownSourceRemovals(linesBeforeDisable)} removal(s)`);
     }
 
+    // -- WindowRules: a window that belongs to another window ------------------------
+    //
+    // A Wayland client can give a dialog a parent and leave its type at NORMAL. The
+    // rule for the app must not stretch it over the app: not before the first frame,
+    // not once it is shown, and not when the rules are applied again.
+
+    {
+        windows.length = 0;
+        const rules = newRules();
+        rules.enable();
+        await sleep(300);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"ide"},"tile":"left","overlay":true}]' }]);
+        const main = createWindow({ id: 120, wmClass: 'ide' });
+        const dialog = createWindow({ id: 121, wmClass: 'ide' });
+        dialog.transientFor = main;
+        const config = () => ({
+            get_is_initial: () => true,
+            set_position(x, y) { this.position = [x, y]; },
+            set_size(width, height) { this.size = [width, height]; },
+        });
+        const [mainConfig, dialogConfig] = [config(), config()];
+        rules._preplace(main, mainConfig);
+        rules._preplace(dialog, dialogConfig);
+        check('the main window gets the head start', JSON.stringify(mainConfig.size) === '[480,1080]',
+            JSON.stringify(mainConfig.size));
+        check('a window with a parent gets no head start',
+            dialogConfig.position === undefined && dialogConfig.size === undefined, JSON.stringify(dialogConfig.size));
+        main.map();
+        dialog.map();
+        await sleep(200);
+        check('the main window gets its rule', JSON.stringify(main.moves) === '[[0,0,480,1080]]' && rules.isOverlay(main),
+            JSON.stringify(main.moves));
+        check('a window with a parent gets no rule', dialog.moves.length === 0 && !rules.isOverlay(dialog),
+            JSON.stringify(dialog.moves));
+        await sleep(2200);   // past LATE_IDENTITY_GRACE_MS
+        check('applying the rules again skips a window with a parent',
+            rules.applyRules(dialog) === 0 && dialog.moves.length === 0, JSON.stringify(dialog.moves));
+        windows.splice(windows.indexOf(main), 1);
+        check('applying the rules again places a window whose parent has closed',
+            rules.applyRules(dialog) === 1 && JSON.stringify(dialog.moves) === '[[0,0,480,1080]]',
+            JSON.stringify(dialog.moves));
+        rules.disable();
+        windows.length = 0;
+    }
+
     // -- WindowRules: the place-new-windows switch ---------------------------------
     //
     // Off, a new window is not tracked and gets no rule, and a window still
@@ -3465,7 +2815,7 @@ export class PopupSeparatorMenuItem {
     {
         windows.length = 0;
         write(`${SCRATCH}/config/gnome-window-control/rules.json`, '[{"match":{"class":"app"},"tile":"left"}]');
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -3474,14 +2824,14 @@ export class PopupSeparatorMenuItem {
         check('an unmatched window is evaluated while placement is on', rules._tracked.has(unmatched));
         rules.setPlaceNewWindows(false);
         check('switching placement off stops the evaluation and the watch for new windows',
-            !rules._tracked.has(unmatched) && unmatched.handlerCount() === 0 && display.handlerCount() === 0,
+            !rules._tracked.has(unmatched) && unmatched.handlerCount() === 0 && display.handlerCount() === 1,
             `${display.handlerCount()} display handler(s)`);
         const off = createWindow({ id: 31, wmClass: 'app' });
         off.map();
         await sleep(200);
         check('a window that opens while placement is off gets no rule',
             off.moves.length === 0 && !rules._tracked.has(off), JSON.stringify(off.moves));
-        const applied = rules.applyRules(null, () => false);
+        const applied = rules.applyRules(null);
         await sleep(100);
         check('applying the rules again places the window while placement is off',
             applied === 1 && JSON.stringify(off.moves) === LEFT, `${applied}: ${JSON.stringify(off.moves)}`);
@@ -3504,10 +2854,10 @@ export class PopupSeparatorMenuItem {
 
     {
         windows.length = 0;
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
         const x11Window = id => {
             const win = new FakeWindow({ id, wmClass: 'xapp' });
             Object.assign(win, { clientType: Meta.WindowClientType.X11, hidden: false, actor: new Emitter() });
@@ -3526,6 +2876,35 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(xterm.moves) === '[[0,0,480,1080]]', JSON.stringify(xterm.moves));
         check('a placed X11 window keeps no handler', xterm.handlerCount() === 0 && xterm.actor.handlerCount() === 0,
             `${xterm.handlerCount()} on the window, ${xterm.actor.handlerCount()} on the actor`);
+
+        // The rules must not take a window that opened minimized for a mapped one,
+        // as the D-Bus methods do: mutter places it at its first map.
+        const iconic = x11Window(83);
+        iconic.minimize();
+        display.emit('window-visibility-updated');
+        await sleep(100);
+        check('an X11 window that opens minimized gets no rule yet', iconic.moves.length === 0,
+            JSON.stringify(iconic.moves));
+        iconic.minimized = false;
+        iconic.hidden = false;
+        iconic.actor.emit('first-frame');
+        await sleep(100);
+        check('an X11 window that opened minimized gets its rule at its first map',
+            JSON.stringify(iconic.moves) === '[[0,0,480,1080]]', JSON.stringify(iconic.moves));
+
+        // An overlay rule that loads before mutter has placed the window. An
+        // overlay is minimized when the focus moves, and this one would then
+        // never show.
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
+        const unplaced = x11Window(84);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        check('a load makes no overlay of an untracked X11 window mutter has not placed',
+            !rules._tracked.has(unplaced) && !rules.isOverlay(unplaced));
+        unplaced.actor.emit('first-frame');
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        check('that X11 window becomes an overlay at the next load once shown', rules.isOverlay(unplaced));
+        unplaced.emit('unmanaged');
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
 
         const closed = x11Window(81);
         closed.actor.emit('destroy');
@@ -3566,7 +2945,7 @@ export class PopupSeparatorMenuItem {
         Gio.File.prototype.monitor_directory = () => {
             throw new GLib.Error(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_SUPPORTED, 'no watch here');
         };
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         const linesBeforeEnable = consoleLines.length;
         let error = null;
         try {
@@ -3581,10 +2960,10 @@ export class PopupSeparatorMenuItem {
         check('an unwatched rules.json is still read once', rules._rules.length === 1,
             `${rules._rules.length} rule(s)`);
         const failures = consoleLines.slice(linesBeforeEnable)
-            .filter(line => line.message.includes('cannot watch'));
+            .filter(line => line.message.includes('Cannot watch'));
         check('the watch failure is logged at error level', failures.length === 1 &&
             failures[0].level === GLib.LogLevelFlags.LEVEL_CRITICAL, JSON.stringify(failures));
-        check('a failed watch keeps no monitor', rules._fileWatch._monitor === null, `${rules._fileWatch._monitor}`);
+        check('a failed watch keeps no monitor', rules._filesWatch._fileWatch._monitor === null, `${rules._filesWatch._fileWatch._monitor}`);
         write(rulesPath, '[{"match":{"class":"app"},"tile":"left"},{"match":{"class":"b"},"tile":"right"}]');
         await sleep(300);
         check('an unwatched rules.json is not read again after a write', rules._rules.length === 1,
@@ -3626,7 +3005,7 @@ export class PopupSeparatorMenuItem {
         pinned.map();
         const other = createWindow({ id: 22, wmClass: 'app' });
         other.map();
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const overlays = rules._overlays;
@@ -3724,11 +3103,11 @@ export class PopupSeparatorMenuItem {
         const late = createWindow({ id: 26, wmClass: 'term' });
         late.connect('notify::skip-taskbar', () => notifies.push(late.skip_taskbar === true));
         late.map();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
         await sleep(100);
         check('a load between the match and the apply makes no overlay from the rule it dropped',
             !overlays._windows.has(late) && !late.above);
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         check('both JS names of skip-taskbar read true on an overlay',
             late.skip_taskbar === true && late.skipTaskbar === true);
         check('becoming an overlay emits no notify::skip-taskbar', notifies.length === 0,
@@ -3736,18 +3115,18 @@ export class PopupSeparatorMenuItem {
         late.make_above();
         late.unmake_above();
         late.make_above();
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"app"},"tile":"left"}]' }]);
         check('a release emits no notify::skip-taskbar and removes both overrides', notifies.length === 0 &&
             !Object.hasOwn(late, 'skip_taskbar') && !Object.hasOwn(late, 'skipTaskbar'),
             JSON.stringify(notifies));
         check('a release keeps an above the user set again after the overlay set its own', late.above);
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
 
         // A load while a matching window is not shown yet: it becomes an
         // overlay when its rule is applied, not before, so no focus change can
         // minimize a window that was never on screen.
         const launching = createWindow({ id: 27, wmClass: 'term' });
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         focus(other);
         await sleep(400);
         check('a load makes no overlay of a window mutter has not shown',
@@ -3759,15 +3138,15 @@ export class PopupSeparatorMenuItem {
 
         // The same for a window created while no rule watched for new ones,
         // so nothing recorded its map: its state shows it is not shown yet.
-        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[]' }]);
         const untracked = createWindow({ id: 35, wmClass: 'term' });
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         focus(other);
         await sleep(400);
         check('a load makes no overlay of an untracked window mutter has not shown',
             !rules._tracked.has(untracked) && !overlays._windows.has(untracked) && !untracked.minimized);
         untracked.map();
-        rules._compile([{ label: 'rules.json', text: OVERLAY_RULES }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: OVERLAY_RULES }]);
         check('that window becomes an overlay at the next load once shown', isOverlay(untracked));
         untracked.emit('unmanaged');
 
@@ -3870,7 +3249,7 @@ export class PopupSeparatorMenuItem {
             { match: { class: 'docked' }, tile: 'right' },
         ]));
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -3896,9 +3275,9 @@ export class PopupSeparatorMenuItem {
         await sleep(200);
         moving.answersLate = true;
         moving.moves.length = 0;
-        placer.resize(moving, 640, 480);
+        placer.requestSize(moving, 640, 480);
         placer.moveToMonitor(moving, 1);
-        rules.applyRules(moving, () => false);
+        rules.applyRules(moving);
         moving.answer();
         await sleep(50);
         check('min_width: the monitor a held move puts the window on is the one tested',
@@ -3946,7 +3325,7 @@ export class PopupSeparatorMenuItem {
             { match: { class: 'pre', min_width: 3000 }, place: ['0', '0', '800', '600'] },
             { match: { class: 'pre' }, place: ['0', '0', '400', '300'] },
         ]));
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const configure = () => ({
@@ -3998,7 +3377,7 @@ export class PopupSeparatorMenuItem {
         };
         Meta.is_wayland_compositor = () => true;
         monitors[0] = { x: 0, y: 0, width: 3840, height: 2160, scale: 2 };
-        const rules = new WindowRules49(new WindowPlacer49());
+        const rules = newRules(new WindowPlacer49(), WindowRules49);
         try {
             rules.enable();
             await sleep(300);
@@ -4035,10 +3414,10 @@ export class PopupSeparatorMenuItem {
         windows.length = 0;
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
         const onSecondary = (id, answersLate) => {
             const win = new FakeWindow({ id, wmClass: 'both' });
             windows.push(win);
@@ -4063,7 +3442,7 @@ export class PopupSeparatorMenuItem {
             };
             return win;
         };
-        const apply = win => rules.applyRules(win, () => false);
+        const apply = win => rules.applyRules(win);
         const moves = win => JSON.stringify(win.workspaceMoves);
 
         const quick = onSecondary(120, false);
@@ -4139,8 +3518,8 @@ export class PopupSeparatorMenuItem {
         check('a newer move to another monitor drops a held workspace', moves(back) === undefined &&
             placer._lateWorkspaces.size === 1, `${moves(back)}, ${placer._lateWorkspaces.size}`);
         const notSent = onSecondary(134, true);
-        placer.resize(notSent, 640, 480);
-        placer.place(notSent, () => {}, 0);
+        placer.requestSize(notSent, 640, 480);
+        placer._place(notSent, () => {}, 0);
         placer.changeWorkspace(notSent, 0, false);
         notSent.maximizeFlags = Meta.MaximizeFlags.BOTH;
         notSent.emit('size-changed');
@@ -4154,7 +3533,7 @@ export class PopupSeparatorMenuItem {
 
         // The restore before a frame ends its wait after 1 s; the window can
         // still answer the frame.
-        rules._compile([{
+        rules.setRuleFiles([{
             label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0,"tile":"left"}]',
         }]);
         const restored = onSecondary(124, true);
@@ -4173,7 +3552,7 @@ export class PopupSeparatorMenuItem {
 
         // No move is on the way, so the change takes a sticky window off all
         // workspaces at once.
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":5}]' }]);
         const sticky = onSecondary(125, true);
         sticky.monitor = 0;
         sticky.is_on_all_workspaces = () => sticky.workspaceMoves === undefined;
@@ -4187,7 +3566,7 @@ export class PopupSeparatorMenuItem {
         const caller = startService(placer);
         const called = onSecondary(126, true);
         check('MoveToWorkspace refuses a window that stays on a secondary monitor', !caller.MoveToWorkspace(126, 0));
-        placer.resize(called, 640, 480);
+        placer.requestSize(called, 640, 480);
         caller.MoveToMonitor(126, 0);
         const accepted = caller.MoveToWorkspace(126, 0);
         const before = moves(called);
@@ -4197,7 +3576,7 @@ export class PopupSeparatorMenuItem {
         caller.unexport();
 
         const pending = onSecondary(123, true);
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
         const lateAtDisable = onSecondary(130, true);
         apply(lateAtDisable);
         await sleep(ANSWER_WAIT_MS + 200);
@@ -4225,16 +3604,16 @@ export class PopupSeparatorMenuItem {
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const applyTo = (id, rule) => {
-            rules._compile([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
+            rules.setRuleFiles([{ label: 'rules.json', text: `[{"match":{"class":"restore"},${rule}}]` }]);
             const win = new FakeWindow({ id, wmClass: 'restore', maximizeFlags: Meta.MaximizeFlags.BOTH });
             windows.push(win);
             win.hidden = false;
             win.frame = { x: 0, y: 0, width: 1920, height: 1080 };
-            rules.applyRules(win, () => false);
+            rules.applyRules(win);
             return win;
         };
         const restore = win => {
@@ -4252,13 +3631,13 @@ export class PopupSeparatorMenuItem {
             JSON.stringify(elsewhere.monitorMoves) === '[1,1]' && moves(elsewhere) === '[[2680,390,400,300]]',
             `monitor moves ${JSON.stringify(elsewhere.monitorMoves)}, moves ${moves(elsewhere)}`);
 
-        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
+        rules.setRuleFiles([{ label: 'rules.json', text: '[{"match":{"class":"axis"},"center":"vertical"}]' }]);
         const axis = new FakeWindow({ id: 138, wmClass: 'axis', maximizeFlags: Meta.MaximizeFlags.BOTH });
         axis.hidden = false;
         axis.monitor = 1;
         axis.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
         windows.push(axis);
-        rules.applyRules(axis, () => false);
+        rules.applyRules(axis);
         restore(axis);
         await sleep(50);
         check('a center on one axis takes both coordinates from one monitor',
@@ -4296,21 +3675,21 @@ export class PopupSeparatorMenuItem {
 
         const again = applyTo(133, '"center":"both"');
         await sleep(1200);
-        rules.applyRules(again, () => false);
+        rules.applyRules(again);
         restore(again);
         await sleep(50);
         check('a second apply waits for the restore too', moves(again) === CENTERED, moves(again));
 
         const silent = applyTo(134, '"center":"both"');
         await sleep(1200);
-        rules.applyRules(silent, () => false);
+        rules.applyRules(silent);
         await sleep(ANSWER_WAIT_MS);
         check('no center when the restore never comes', moves(silent) === '[]' && !placer.awaitsAnswer(silent) &&
             silent.handlerCount() === 0, `${moves(silent)}, ${silent.handlerCount()} handler(s)`);
 
         const movedLater = applyTo(135, '"center":"both"');
         await sleep(1200);
-        placer.place(movedLater, () => placer.move(movedLater, 300, 200), 0, 'position');
+        placer.requestPosition(movedLater, 300, 200);
         restore(movedLater);
         await sleep(50);
         check('a move made while a center waits is the last to run', moves(movedLater).endsWith(',[300,200]]'),
@@ -4348,7 +3727,7 @@ export class PopupSeparatorMenuItem {
             { match: { class: 'far' }, workspace: 7 },
         ]));
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const service = startService(placer, rules);
@@ -4401,7 +3780,7 @@ export class PopupSeparatorMenuItem {
         check('ApplyRules skips a window mutter has not shown', unshown.moves.length === 0);
         check('ApplyRules releases an overlay no rule makes one', !rules.isOverlay(loose));
         check('ApplyRules again replaces the placement waiting for the unmaximize',
-            rules.applyRules(null, win => service._isUnshown(win)) === 5 && maximized.moves.length === 0,
+            rules.applyRules(null) === 5 && maximized.moves.length === 0,
             JSON.stringify(maximized.moves));
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('ApplyRules places a maximized window once, after the unmaximize landed',
@@ -4428,7 +3807,7 @@ export class PopupSeparatorMenuItem {
         placed.moves.length = 0;
         hidden.moves.length = 0;
         quake.moves.length = 0;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         check('applyRulesToAll places the shown, the minimized and the overlay window',
             JSON.stringify(placed.moves) === LEFT && JSON.stringify(hidden.moves) === LEFT &&
             JSON.stringify(quake.moves) === RIGHT,
@@ -4452,7 +3831,7 @@ export class PopupSeparatorMenuItem {
         ]));
         await sleep(5);
         placed.moves.length = 0;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         check('applyRulesToAll waits for a reload that is due', placed.moves.length === 0,
             JSON.stringify(placed.moves));
         await sleep(400);
@@ -4464,7 +3843,7 @@ export class PopupSeparatorMenuItem {
         service.ApplyRulesAsync([0], pending);
         let applies = 0;
         rules.applyRules = () => applies++;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
 
         rules.disable();
         check('an applyRulesToAll pending at disable() applies nothing', applies === 0, `${applies} apply(s)`);
@@ -4500,7 +3879,7 @@ export class PopupSeparatorMenuItem {
             return sources(rules) === expected;
         };
         write(`${configDir}/rules.json`, rule('left'));
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await settled(rules, '[["rules.json","left"]]');
 
@@ -4536,16 +3915,16 @@ export class PopupSeparatorMenuItem {
         const warningsSince = from => consoleLines.slice(from)
             .filter(line => line.level === GLib.LogLevelFlags.LEVEL_WARNING).map(line => line.message);
         write(`${configDir}/rules.json`, '[{"match":{"class":"app"},"tile":"left"}]');
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
-        check('rules.d: no folder means no monitor and no error', rules._dropInWatch._monitor === null &&
+        check('rules.d: no folder means no monitor and no error', rules._filesWatch._dropInWatch._monitor === null &&
             sourcesOf(rules) === '["rules.json#0"]', sourcesOf(rules));
 
         GLib.mkdir_with_parents(dropIns, 0o755);
         await sleep(300);
-        check('rules.d: a folder created after enable() is watched', rules._dropInWatch._monitor !== null,
-            `${rules._dropInWatch._monitor}`);
+        check('rules.d: a folder created after enable() is watched', rules._filesWatch._dropInWatch._monitor !== null,
+            `${rules._filesWatch._dropInWatch._monitor}`);
         const SKIPPED = '[{"match":{"class":"skipped"},"tile":"left"}]';
         for (const name of ['.b.json.tmp', '.hidden.json', 'c.json~', 'c.json.off', 'c.txt'])
             write(`${dropIns}/${name}`, SKIPPED);
@@ -4669,13 +4048,13 @@ export class PopupSeparatorMenuItem {
         // A file saved while the read of an earlier save is in flight: ApplyRules
         // must wait for its reload too, or it applies the older rules.
         rules._load();
-        rules._scheduleReload();
+        rules._filesWatch._scheduleChange();
         let bothLanded = false;
         rules.whenLoaded(() => (bothLanded = true));
         await sleep(50);
         check('whenLoaded waits for a reload that is due when a read ends',
-            !rules._loading && sourceAlive(rules._reloadId) && !bothLanded,
-            `loading ${rules._loading}, reload ${rules._reloadId}, answered ${bothLanded}`);
+            !rules._loading && sourceAlive(rules._filesWatch._changeId) && !bothLanded,
+            `loading ${rules._loading}, reload ${rules._filesWatch._changeId}, answered ${bothLanded}`);
         await sleep(200);
         check('whenLoaded answers once that reload has landed', bothLanded);
 
@@ -4734,11 +4113,11 @@ export class PopupSeparatorMenuItem {
             loopErrors.length > 0, JSON.stringify(consoleLines.slice(linesBeforeLoop)));
         GLib.unlink(rulesJson);
 
-        const watches = [rules._fileWatch, rules._dropInWatch];
+        const watches = [rules._filesWatch._fileWatch, rules._filesWatch._dropInWatch];
         const monitors = watches.map(watch => watch._monitor);
         const ids = watches.map(watch => watch._handlerId);
-        rules._scheduleReload();
-        const reloadId = rules._reloadId;
+        rules._filesWatch._scheduleChange();
+        const reloadId = rules._filesWatch._changeId;
         rules.disable();
         check('rules.d: disable() cancels both monitors and disconnects their handlers',
             watches.every(watch => watch._monitor === null) &&
