@@ -26,7 +26,7 @@ function refuseNonRegular(file) {
 
 // Throws for bytes that are not UTF-8: a lenient decoder puts U+FFFD in their
 // place, and the next save would write that over the file.
-function decode(bytes) {
+function decodeStrict(bytes) {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
@@ -41,7 +41,7 @@ export function readText(file) {
             return null;
         throw e;
     }
-    return decode(bytes);
+    return decodeStrict(bytes);
 }
 
 // A string, because a uint64 inode can lose precision as a JS number.
@@ -121,7 +121,7 @@ function restoreInPlace(file, stream, old) {
 // replace_contents() would put it in place.
 function replaceFile(file, bytes, lastRead) {
     const old = loadOld(file);
-    if ((old === null ? '' : decode(old.bytes)) !== lastRead)
+    if ((old === null ? '' : decodeStrict(old.bytes)) !== lastRead)
         throw new GLib.Error(Gio.IOErrorEnum, Gio.IOErrorEnum.WRONG_ETAG, 'The file was changed since it was read');
     const cancellable = new Gio.Cancellable();
     let stream;
