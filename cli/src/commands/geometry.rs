@@ -140,6 +140,7 @@ const SETTLE_QUIET_MS: i32 = 150;
 /// resizing itself past this is not going to settle. It is longer than the
 /// extension's wait for a window's answer (2 s) plus the quiet period, so a
 /// window that never answers still settles once that wait ends.
+/// docs/user-guide/wctl.md quotes this value.
 const SETTLE_TIMEOUT_MS: i32 = 3000;
 
 /// The client bound of a settle: the extension's timeout plus the grace.
