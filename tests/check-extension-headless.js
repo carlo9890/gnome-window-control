@@ -69,14 +69,48 @@ try {
     const { WindowKeybindings } = await import(`file://${EXT}/keybindings.js`);
     const { SourceSet } = await import(`file://${EXT}/source-set.js`);
     const { ANSWER_WAIT_MS, NEXT_ANSWER_WAIT_MS, WindowPlacer } = await import(`file://${EXT}/window-placer.js`);
+    const { ShownWindows } = await import(`file://${EXT}/shown-windows.js`);
     const { WindowPlacer: WindowPlacer49 } = await import(`file://${EXT49}/window-placer.js`);
     const Main = await import(`file://${EXT}/stub-main.js`);
 
     // An exported service, on a fake export: nothing here may reach a bus.
-    function startService(placer = new WindowPlacer(), rules = { isOverlay: () => false }) {
-        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, rules);
+    // The rules with a record of the shown windows, which the extension starts
+    // before them and stops after them. A service for the same windows takes it.
+    function newRules(placer = new WindowPlacer(), Rules = WindowRules) {
+        const shownWindows = new ShownWindows();
+        const rules = new Rules(placer, shownWindows);
+        rules.enable = () => {
+            shownWindows.enable();
+            Rules.prototype.enable.call(rules);
+        };
+        rules.disable = () => {
+            Rules.prototype.disable.call(rules);
+            shownWindows.disable();
+        };
+        return rules;
+    }
+
+    // What the apply-rules shortcut and the top-bar menu do.
+    function applyRulesToAll(rules) {
+        rules.whenLoaded(loaded => {
+            if (loaded)
+                rules.applyRules(null);
+        });
+    }
+
+    function startService(placer = new WindowPlacer(), rules = null) {
+        const shownWindows = rules?._shownWindows ?? new ShownWindows();
+        const service = new WindowControlService({ version: 0, 'version-name': '0' }, placer, shownWindows,
+            rules ?? { isOverlay: () => false });
         service._dbusImpl = { export() {}, unexport() {} };
         service.export();
+        if (!rules) {
+            shownWindows.enable();
+            service.unexport = () => {
+                WindowControlService.prototype.unexport.call(service);
+                shownWindows.disable();
+            };
+        }
         return service;
     }
 
@@ -436,9 +470,10 @@ try {
             `waiters ${service._waiters.length}, watchers ${service._geometryWatchers.length}, ` +
             `watches ${bus.watches.size}`);
         bus.leave(stays.sender);
-        // What stays on the display is the service's own record of new windows.
+        // What stays on the display is the watch for new windows of the service
+        // and of ShownWindows.
         check('the last caller leaving drops every handler',
-            display.handlerCount() === 1 && win.handlerCount() === 0 && bus.watches.size === 0,
+            display.handlerCount() === 2 && win.handlerCount() === 0 && bus.watches.size === 0,
             `display ${display.handlerCount()}, window ${win.handlerCount()}, ` +
             `watches ${bus.watches.size}`);
 
@@ -453,7 +488,7 @@ try {
         check('a wait whose caller left before it was handled is dropped',
             service._waiters.length === 0 && service._geometryWatchers.length === 0 &&
             leftFirstWindow.replies === 0 && leftFirstGeometry.replies === 0 &&
-            display.handlerCount() === 1 && win.handlerCount() === 0 && bus.watches.size === 0,
+            display.handlerCount() === 2 && win.handlerCount() === 0 && bus.watches.size === 0,
             `waiters ${service._waiters.length}, watchers ${service._geometryWatchers.length}, ` +
             `display ${display.handlerCount()}, window ${win.handlerCount()}, watches ${bus.watches.size}`);
 
@@ -699,7 +734,7 @@ try {
 
     {
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"max"},"tile":"left"}]' }]);
@@ -763,18 +798,18 @@ try {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 61, wmClass: 'flag' });
         win.map();
         await sleep(100);
         win.userOps = [];
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         service.MoveResizeAsync([61, 0, 0, 300, 300], invocation());
         service.ResizeAsync([61, 300, 300], invocation());
         service.MoveAsync([61, 10, 10], invocation());
@@ -803,7 +838,7 @@ try {
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1,"tile":"right"}]' }]);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor moves the window there once, and its frame lands on that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && JSON.stringify(win.moves) === '[[3360,0,480,1080]]',
@@ -812,7 +847,7 @@ try {
         win.monitorMoves = undefined;
         win.moves = [];
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"flag"},"monitor":1}]' }]);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         await sleep(100);
         check("a rule's monitor with no geometry moves the window to that monitor",
             JSON.stringify(win.monitorMoves) === '[1]' && win.moves.length === 0,
@@ -1695,12 +1730,12 @@ try {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"tile":"right"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const LEFT = '[[0,0,480,1080]]';
         const RIGHT = '[[1440,0,480,1080]]';
         const win = createWindow({ id: 60, wmClass: 'race' });
@@ -1718,14 +1753,14 @@ try {
         };
 
         maximize();
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         keybindings.tileWindow('tile-left', win);
         let moves = await settle();
         check('a shortcut after apply-rules replaces the rule\'s pending placement', moves === LEFT, moves);
 
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         moves = await settle();
         check('apply-rules after a shortcut replaces the shortcut\'s pending placement', moves === RIGHT, moves);
 
@@ -1840,7 +1875,7 @@ try {
         toMonitor0();
 
         maximize();
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         service.MoveToMonitor(60, 1);
         moves = await settle();
         check('MoveToMonitor drops a pending rule tile too',
@@ -1871,7 +1906,7 @@ try {
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         moves = await settle();
         check('a rule\'s monitor drops the shortcut\'s pending placement',
             JSON.stringify(win.monitorMoves) === '[1]' && moves === '[]', `${showMonitorMoves()}, moves ${moves}`);
@@ -1880,7 +1915,7 @@ try {
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"race"},"monitor":1,"tile":"right"}]' }]);
         maximize();
         keybindings.tileWindow('tile-left', win);
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         const earlyRuleMoves = JSON.stringify(win.moves);
         moves = await settle();
         check('a rule\'s monitor and tile replace the shortcut\'s pending placement, after the restore',
@@ -1957,12 +1992,12 @@ try {
     {
         windows.length = 0;
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"full"},"workspace":0,"tile":"left"}]' }]);
         const service = startService(placer, rules);
-        const keybindings = new WindowKeybindings(placer, () => service.applyRulesToAll(() => {}));
+        const keybindings = new WindowKeybindings(placer, () => applyRulesToAll(rules));
         const win = createWindow({ id: 110, wmClass: 'full' });
         win.map();
         await sleep(100);
@@ -2219,10 +2254,10 @@ try {
             check('enable() while unlocked serves the shortcuts',
                 adds() === 11 && service.keybindingsServed, `${adds()} bound`);
             let pressed = 0;
-            service.applyRulesToAll = () => pressed++;
+            extension._rules.whenLoaded = () => pressed++;
             boundHandlers.get('apply-rules')?.(display, null);
-            delete service.applyRulesToAll;
-            check('the apply-rules press reaches the service through the extension wiring', pressed === 1,
+            delete extension._rules.whenLoaded;
+            check('the apply-rules press reaches the rules through the extension wiring', pressed === 1,
                 `${pressed} call(s)`);
             Main.sessionMode.setLocked(true);
             check('the lock removes every shortcut', adds() === 0, `${adds()} bound`);
@@ -2460,7 +2495,7 @@ try {
             windows.length = 0;
             display.focus_window = null;
 
-            // The real applyRulesToAll, over a rule set that matches `matched`
+            // The real run, over a rule set that matches `matched`
             // windows.
             let applied = 0;
             let matched = 3;
@@ -2471,7 +2506,7 @@ try {
             Main.osdWindowManager.shown = [];
             global.display.currentMonitor = 1;
             itemLabelled('Apply Rules Again')?.activate();
-            check('Apply Rules Again applies the rules through the service', applied === 1, `${applied} call(s)`);
+            check('Apply Rules Again applies the rules', applied === 1, `${applied} call(s)`);
             const osd = Main.osdWindowManager.shown;
             check('a run shows the count in an OSD on the monitor of the pointer, with the icon',
                 osd.length === 1 && osd[0].label === 'Applied the rules to 3 windows' && osd[0].monitor === 1 &&
@@ -2560,7 +2595,7 @@ try {
             // A run that waits for a read while the screen locks shows no OSD
             // on the lock screen.
             let pending = null;
-            extension._service.applyRulesToAll = done => (pending = done);
+            extension._rules.whenLoaded = callback => (pending = callback);
             itemLabelled('Apply Rules Again')?.activate();
             const lockedButton = shown();
             Main.sessionMode.setLocked(true);
@@ -2572,11 +2607,11 @@ try {
                 SETTINGS.handlers.size === handlerCount + 2,
                 `${SETTINGS.handlers.size - handlerCount} settings handler(s)`);
             const osdBeforeLock = Main.osdWindowManager.shown.length;
-            pending?.(2);
+            pending?.(true);
             check('a run that lands while the screen is locked shows no OSD',
                 pending !== null && Main.osdWindowManager.shown.length === osdBeforeLock,
                 `${Main.osdWindowManager.shown.length - osdBeforeLock} OSD(s)`);
-            delete extension._service.applyRulesToAll;
+            delete extension._rules.whenLoaded;
             Main.sessionMode.setLocked(false);
             check('the unlock adds the icon again', shown() !== undefined);
             check('the icon added again keeps the failed file',
@@ -2641,7 +2676,7 @@ try {
         // runs at every enable() and a reload after every save and every
         // `wctl rules add`, so neither may leave a notice-level journal line
         // (REVIEWING.md).
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         const linesBeforeLoad = consoleLines.length;
         rules.enable();
         await sleep(300);
@@ -2711,7 +2746,7 @@ try {
     {
         windows.length = 0;
         write(`${SCRATCH}/config/gnome-window-control/rules.json`, '[{"match":{"class":"app"},"tile":"left"}]');
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -2720,14 +2755,14 @@ try {
         check('an unmatched window is evaluated while placement is on', rules._tracked.has(unmatched));
         rules.setPlaceNewWindows(false);
         check('switching placement off stops the evaluation and the watch for new windows',
-            !rules._tracked.has(unmatched) && unmatched.handlerCount() === 0 && display.handlerCount() === 0,
+            !rules._tracked.has(unmatched) && unmatched.handlerCount() === 0 && display.handlerCount() === 1,
             `${display.handlerCount()} display handler(s)`);
         const off = createWindow({ id: 31, wmClass: 'app' });
         off.map();
         await sleep(200);
         check('a window that opens while placement is off gets no rule',
             off.moves.length === 0 && !rules._tracked.has(off), JSON.stringify(off.moves));
-        const applied = rules.applyRules(null, () => false);
+        const applied = rules.applyRules(null);
         await sleep(100);
         check('applying the rules again places the window while placement is off',
             applied === 1 && JSON.stringify(off.moves) === LEFT, `${applied}: ${JSON.stringify(off.moves)}`);
@@ -2750,7 +2785,7 @@ try {
 
     {
         windows.length = 0;
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
@@ -2772,6 +2807,35 @@ try {
             JSON.stringify(xterm.moves) === '[[0,0,480,1080]]', JSON.stringify(xterm.moves));
         check('a placed X11 window keeps no handler', xterm.handlerCount() === 0 && xterm.actor.handlerCount() === 0,
             `${xterm.handlerCount()} on the window, ${xterm.actor.handlerCount()} on the actor`);
+
+        // The rules must not take a window that opened minimized for a mapped one,
+        // as the D-Bus methods do: mutter places it at its first map.
+        const iconic = x11Window(83);
+        iconic.minimize();
+        display.emit('window-visibility-updated');
+        await sleep(100);
+        check('an X11 window that opens minimized gets no rule yet', iconic.moves.length === 0,
+            JSON.stringify(iconic.moves));
+        iconic.minimized = false;
+        iconic.hidden = false;
+        iconic.actor.emit('first-frame');
+        await sleep(100);
+        check('an X11 window that opened minimized gets its rule at its first map',
+            JSON.stringify(iconic.moves) === '[[0,0,480,1080]]', JSON.stringify(iconic.moves));
+
+        // An overlay rule that loads before mutter has placed the window. An
+        // overlay is minimized when the focus moves, and this one would then
+        // never show.
+        rules._compile([{ label: 'rules.json', text: '[]' }]);
+        const unplaced = x11Window(84);
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        check('a load makes no overlay of an untracked X11 window mutter has not placed',
+            !rules._tracked.has(unplaced) && !rules.isOverlay(unplaced));
+        unplaced.actor.emit('first-frame');
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"overlay":true}]' }]);
+        check('that X11 window becomes an overlay at the next load once shown', rules.isOverlay(unplaced));
+        unplaced.emit('unmanaged');
+        rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"xapp"},"tile":"left"}]' }]);
 
         const closed = x11Window(81);
         closed.actor.emit('destroy');
@@ -2812,7 +2876,7 @@ try {
         Gio.File.prototype.monitor_directory = () => {
             throw new GLib.Error(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_SUPPORTED, 'no watch here');
         };
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         const linesBeforeEnable = consoleLines.length;
         let error = null;
         try {
@@ -2872,7 +2936,7 @@ try {
         pinned.map();
         const other = createWindow({ id: 22, wmClass: 'app' });
         other.map();
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const overlays = rules._overlays;
@@ -3116,7 +3180,7 @@ try {
             { match: { class: 'docked' }, tile: 'right' },
         ]));
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const LEFT = '[[0,0,480,1080]]';
@@ -3144,7 +3208,7 @@ try {
         moving.moves.length = 0;
         placer.resize(moving, 640, 480);
         placer.moveToMonitor(moving, 1);
-        rules.applyRules(moving, () => false);
+        rules.applyRules(moving);
         moving.answer();
         await sleep(50);
         check('min_width: the monitor a held move puts the window on is the one tested',
@@ -3192,7 +3256,7 @@ try {
             { match: { class: 'pre', min_width: 3000 }, place: ['0', '0', '800', '600'] },
             { match: { class: 'pre' }, place: ['0', '0', '400', '300'] },
         ]));
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         const configure = () => ({
@@ -3244,7 +3308,7 @@ try {
         };
         Meta.is_wayland_compositor = () => true;
         monitors[0] = { x: 0, y: 0, width: 3840, height: 2160, scale: 2 };
-        const rules = new WindowRules49(new WindowPlacer49());
+        const rules = newRules(new WindowPlacer49(), WindowRules49);
         try {
             rules.enable();
             await sleep(300);
@@ -3281,7 +3345,7 @@ try {
         windows.length = 0;
         monitors.push({ x: 1920, y: 0, width: 1920, height: 1080, scale: 1 });
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         rules._compile([{ label: 'rules.json', text: '[{"match":{"class":"both"},"workspace":0,"monitor":0}]' }]);
@@ -3309,7 +3373,7 @@ try {
             };
             return win;
         };
-        const apply = win => rules.applyRules(win, () => false);
+        const apply = win => rules.applyRules(win);
         const moves = win => JSON.stringify(win.workspaceMoves);
 
         const quick = onSecondary(120, false);
@@ -3471,7 +3535,7 @@ try {
         const workareaFor = workspace.get_work_area_for_monitor;
         workspace.get_work_area_for_monitor = index => ({ ...monitors[index] });
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const applyTo = (id, rule) => {
@@ -3480,7 +3544,7 @@ try {
             windows.push(win);
             win.hidden = false;
             win.frame = { x: 0, y: 0, width: 1920, height: 1080 };
-            rules.applyRules(win, () => false);
+            rules.applyRules(win);
             return win;
         };
         const restore = win => {
@@ -3504,7 +3568,7 @@ try {
         axis.monitor = 1;
         axis.frame = { x: 1920, y: 0, width: 1920, height: 1080 };
         windows.push(axis);
-        rules.applyRules(axis, () => false);
+        rules.applyRules(axis);
         restore(axis);
         await sleep(50);
         check('a center on one axis takes both coordinates from one monitor',
@@ -3542,14 +3606,14 @@ try {
 
         const again = applyTo(133, '"center":"both"');
         await sleep(1200);
-        rules.applyRules(again, () => false);
+        rules.applyRules(again);
         restore(again);
         await sleep(50);
         check('a second apply waits for the restore too', moves(again) === CENTERED, moves(again));
 
         const silent = applyTo(134, '"center":"both"');
         await sleep(1200);
-        rules.applyRules(silent, () => false);
+        rules.applyRules(silent);
         await sleep(ANSWER_WAIT_MS);
         check('no center when the restore never comes', moves(silent) === '[]' && !placer.awaitsAnswer(silent) &&
             silent.handlerCount() === 0, `${moves(silent)}, ${silent.handlerCount()} handler(s)`);
@@ -3594,7 +3658,7 @@ try {
             { match: { class: 'far' }, workspace: 7 },
         ]));
         const placer = new WindowPlacer();
-        const rules = new WindowRules(placer);
+        const rules = newRules(placer);
         rules.enable();
         await sleep(300);
         const service = startService(placer, rules);
@@ -3647,7 +3711,7 @@ try {
         check('ApplyRules skips a window mutter has not shown', unshown.moves.length === 0);
         check('ApplyRules releases an overlay no rule makes one', !rules.isOverlay(loose));
         check('ApplyRules again replaces the placement waiting for the unmaximize',
-            rules.applyRules(null, win => service._isUnshown(win)) === 5 && maximized.moves.length === 0,
+            rules.applyRules(null) === 5 && maximized.moves.length === 0,
             JSON.stringify(maximized.moves));
         await sleep(1200);   // past UNMAXIMIZE_SETTLE_MS
         check('ApplyRules places a maximized window once, after the unmaximize landed',
@@ -3674,7 +3738,7 @@ try {
         placed.moves.length = 0;
         hidden.moves.length = 0;
         quake.moves.length = 0;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         check('applyRulesToAll places the shown, the minimized and the overlay window',
             JSON.stringify(placed.moves) === LEFT && JSON.stringify(hidden.moves) === LEFT &&
             JSON.stringify(quake.moves) === RIGHT,
@@ -3698,7 +3762,7 @@ try {
         ]));
         await sleep(5);
         placed.moves.length = 0;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
         check('applyRulesToAll waits for a reload that is due', placed.moves.length === 0,
             JSON.stringify(placed.moves));
         await sleep(400);
@@ -3710,7 +3774,7 @@ try {
         service.ApplyRulesAsync([0], pending);
         let applies = 0;
         rules.applyRules = () => applies++;
-        service.applyRulesToAll(() => {});
+        applyRulesToAll(rules);
 
         rules.disable();
         check('an applyRulesToAll pending at disable() applies nothing', applies === 0, `${applies} apply(s)`);
@@ -3746,7 +3810,7 @@ try {
             return sources(rules) === expected;
         };
         write(`${configDir}/rules.json`, rule('left'));
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await settled(rules, '[["rules.json","left"]]');
 
@@ -3782,7 +3846,7 @@ try {
         const warningsSince = from => consoleLines.slice(from)
             .filter(line => line.level === GLib.LogLevelFlags.LEVEL_WARNING).map(line => line.message);
         write(`${configDir}/rules.json`, '[{"match":{"class":"app"},"tile":"left"}]');
-        const rules = new WindowRules(new WindowPlacer());
+        const rules = newRules();
         rules.enable();
         await sleep(300);
         check('rules.d: no folder means no monitor and no error', rules._dropInWatch._monitor === null &&

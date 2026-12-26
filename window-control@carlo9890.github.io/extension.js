@@ -11,6 +11,7 @@ import { DBUS_OBJECT_PATH, WindowControlService } from './dbus-service.js';
 import { WindowRules } from './rules.js';
 import { WindowKeybindings, tileable } from './keybindings.js';
 import { WindowControlIndicator } from './indicator.js';
+import { ShownWindows } from './shown-windows.js';
 import { WindowPlacer } from './window-placer.js';
 import { appliedMessage, windowRuleText } from './rules-format.js';
 
@@ -53,10 +54,13 @@ export default class WindowControlExtension extends Extension {
         // the newest position and the newest size asked of a window win
         // whichever of them asked.
         this._placer = new WindowPlacer();
-        this._rules = new WindowRules(this._placer);
+        this._shownWindows = new ShownWindows();
+        this._rules = new WindowRules(this._placer, this._shownWindows);
         this._rules.onLoad = () => this._indicator?.setFailedFiles(this._rules.failedFiles);
-        this._service = new WindowControlService(this.metadata, this._placer, this._rules);
+        this._service = new WindowControlService(this.metadata, this._placer, this._shownWindows, this._rules);
+        // The first step that can throw, before anything that disable() would undo.
         this._service.export();
+        this._shownWindows.enable();
         console.log(`[${this.metadata.name}] D-Bus service registered at ${DBUS_OBJECT_PATH}`);
         this._syncPlaceNewWindows();
         this._placeSettingId = this._settings.connect(`changed::${PLACE_NEW_WINDOWS_KEY}`,
@@ -96,6 +100,8 @@ export default class WindowControlExtension extends Extension {
         this._rules = null;
         this._service.unexport();
         this._service = null;
+        this._shownWindows.disable();
+        this._shownWindows = null;
         this._placer.destroy();
         this._placer = null;
         this._settings = null;
@@ -175,7 +181,10 @@ export default class WindowControlExtension extends Extension {
     // The apply-rules shortcut and the top-bar menu say what the run did in
     // an OSD, unless the screen locked while the run waited for a read.
     _applyRulesAgain() {
-        this._service.applyRulesToAll(applied => {
+        this._rules.whenLoaded(loaded => {
+            if (!loaded)
+                return;
+            const applied = this._rules.applyRules(null);
             if (Main.sessionMode.isLocked)
                 return;
             const message = appliedMessage(applied);

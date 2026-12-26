@@ -12,7 +12,7 @@ import { WindowOverlays } from './overlay.js';
 import { centerRect, compileRules, fitsMonitor, resolvePlaceRect, tileRect } from './rules-format.js';
 import { CONFIG_DIR, DROPIN_DIR, DROPIN_PATH, RULES_FILE, readRuleFiles, DirectoryWatch } from './rules-files.js';
 import { SourceSet } from './source-set.js';
-import { looksUnmapped, maximizeFlags, monitorExists, watchFirstShow, workareaOf } from './window-helpers.js';
+import { maximizeFlags, monitorExists, workareaOf } from './window-helpers.js';
 
 // A Wayland client's app_id and first real title can land after the window is
 // shown, so a shown window that matched nothing yet stays under evaluation this
@@ -41,8 +41,9 @@ function logRule(rule, win, outcome) {
 }
 
 export class WindowRules {
-    constructor(placer) {
+    constructor(placer, shownWindows) {
         this._placer = placer;
+        this._shownWindows = shownWindows;
         this._rules = [];
         this._windowCreatedId = 0;
         this._tracked = new Map();
@@ -219,11 +220,11 @@ export class WindowRules {
         if (this._overlays.size === 0 && !this._rules.some(rule => rule.overlay))
             return;
         for (const win of global.display.list_all_windows()) {
-            // A window mutter has not shown yet gets the overlay when its rule
-            // is applied; hiding it before then would keep it from ever
-            // showing. One that is not tracked has no record of its map.
+            // A window mutter has not shown yet gets no overlay: hiding it
+            // before then would keep it from ever showing. A tracked one gets
+            // the overlay when its rule is applied.
             const entry = this._tracked.get(win);
-            if (entry ? !entry.shown : looksUnmapped(win))
+            if (entry ? !entry.mapped : !this._shownWindows.isShown(win))
                 continue;
             if (this._winningRule(win)?.overlay)
                 this._overlays.add(win);
@@ -239,10 +240,10 @@ export class WindowRules {
     // its initial placement would override the frame. A window waiting for
     // its unmaximize is placed again: the newer request replaces the pending
     // one (see WindowPlacer).
-    applyRules(only, isUnshown) {
+    applyRules(only) {
         let applied = 0;
         for (const win of only ? [only] : global.display.list_all_windows()) {
-            if (this._tracked.has(win) || isUnshown(win))
+            if (this._tracked.has(win) || !this._shownWindows.isShown(win))
                 continue;
             const rule = this._winningRule(win);
             if (!rule?.overlay)
@@ -290,7 +291,7 @@ export class WindowRules {
     // initial configuration (see _preplace).
     _track(win) {
         const entry = {
-            ids: [], endFirstShowWatch: null, graceId: 0, graceEnd: 0, applyId: 0, shown: false, headStart: null,
+            ids: [], dropMapCallback: null, graceId: 0, graceEnd: 0, applyId: 0, mapped: false, headStart: null,
         };
         const evaluate = () => this._evaluate(win);
         entry.ids = [
@@ -299,8 +300,8 @@ export class WindowRules {
             win.connect('notify::window-type', evaluate),
             win.connect('unmanaged', () => this._untrack(win)),
         ];
-        entry.endFirstShowWatch = watchFirstShow(win, () => {
-            entry.shown = true;
+        entry.dropMapCallback = this._shownWindows.onFirstMap(win, () => {
+            entry.mapped = true;
             evaluate();
         });
         if (PLACES_BEFORE_FIRST_FRAME)
@@ -312,7 +313,7 @@ export class WindowRules {
         const entry = this._tracked.get(win);
         for (const id of entry.ids)
             win.disconnect(id);
-        entry.endFirstShowWatch();
+        entry.dropMapCallback();
         this._sources.remove(entry.graceId);
         this._sources.remove(entry.applyId);
         this._tracked.delete(win);
@@ -395,7 +396,7 @@ export class WindowRules {
 
     _evaluate(win) {
         const entry = this._tracked.get(win);
-        if (!entry.shown || entry.applyId)
+        if (!entry.mapped || entry.applyId)
             return;
         // A shown window that is not NORMAL matches nothing, so it gets the
         // same grace period as an unmatched one: a retype to NORMAL within it

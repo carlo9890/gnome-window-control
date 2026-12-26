@@ -57,38 +57,6 @@ export function minimizeWindow(win, skipEffect) {
     return true;
 }
 
-// Run `shown` when mutter has mapped and placed `win`, a window it has just
-// created: until then its initial placement overrides a frame request. `shown`
-// can run more than once. Returns the function that ends the watch.
-//
-// An X11 window is not hidden before mutter places it, and one that draws its
-// own title bar emits no 'shown' at its first map. Its actor draws the first
-// frame only after the placement. While the screen is locked or the overview
-// is open, GNOME Shell hides the group of the window actors and no frame comes:
-// the actor is then shown, also after the placement, but not mapped. Mutter can
-// destroy the actor before 'unmanaged'.
-export function watchFirstShow(win, shown) {
-    const shownId = win.connect('shown', shown);
-    if (win.get_client_type() !== Meta.WindowClientType.X11)
-        return () => win.disconnect(shownId);
-    let actor = win.get_compositor_private();
-    const actorIds = [
-        actor.connect('first-frame', shown),
-        actor.connect('show', () => {
-            if (!actor.mapped)
-                shown();
-        }),
-        actor.connect('destroy', () => {
-            actor = null;
-        }),
-    ];
-    return () => {
-        win.disconnect(shownId);
-        for (const id of actorIds)
-            actor?.disconnect(id);
-    };
-}
-
 // Whether mutter shows the window, or would once it is mapped: it is on the
 // active workspace, and neither minimized, nor transient for a minimized
 // window, nor hidden by "show the desktop". is_hidden() is the result of that,
@@ -97,12 +65,6 @@ export function watchFirstShow(win, shown) {
 export function mayBeVisible(win) {
     return win.showing_on_its_workspace() &&
         win.located_on_workspace(global.workspace_manager.get_active_workspace());
-}
-
-// For a window whose map was not watched: is it in the one state a window
-// mutter has not mapped yet can be in, hidden with nothing that hides it?
-export function looksUnmapped(win) {
-    return win.is_hidden() && mayBeVisible(win);
 }
 
 // The workarea a window's geometry resolves against: the workspace the window
